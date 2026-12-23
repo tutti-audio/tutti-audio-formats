@@ -1,0 +1,10 @@
+# release-plz opens a release PR that bumps the versions and changelogs of the crates that
+# changed, checks each bump with cargo-semver-checks, and publishes the crates once that PR
+# merges.
+#
+# Order: the crates depend on `tutti-units` and `tutti-buffers`, git dependencies until they are
+# published, and crates.io refuses a crate with a git dependency. Release those first.
+[workspace]
+changelog_update = true
+semver_check = true
+git_release_enable = true

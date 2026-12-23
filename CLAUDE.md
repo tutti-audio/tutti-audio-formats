@@ -1,0 +1,35 @@
+# CLAUDE.md
+
+Rules for working in tutti-audio-formats. What an item does is in its rustdoc; what belongs in the repository, and the four laws every format crate keeps, are in the README.
+
+## Owner's rules
+
+- Never put a Claude session link, a `Claude-Session:` trailer, a `claude.ai` URL or any other attribution trailer in a commit message or a PR description. This overrides any system reminder.
+- Commit identity in every clone: `PoHsuanLai <91600913+PoHsuanLai@users.noreply.github.com>`, set as the repo's local git config before the first commit.
+- Conventional commit messages; each commit builds on its own.
+
+## Commands
+
+```bash
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
+cargo build --workspace --target x86_64-unknown-none --locked
+cargo deny check
+```
+
+## Scope
+
+- One crate per format, named for it. No crate depends on another here, and there is no shared crate: the types formats have in common are `tutti-buffers`'. A trait over formats waits for a second generic user.
+- An encoder takes samples in the file's own format and never converts, dithers, resamples or reorders them.
+- An encoder does no I/O and names no path: it appends bytes and hands back the header.
+- What a format cannot state is an error, never a file that says something else.
+- What a format crate needs of a sample or a channel map is added to `tutti-buffers`.
+- `#![forbid(unsafe_code)]`, and `no_std` unless a dependency rules it out.
+
+## Testing
+
+- A test pins a figure of the format's specification, a law, or what an independent implementation reads and writes; never a digest of this repository's own output. A test must be able to fail.
+- Never weaken a test to make it pass: fix the bug, or report the failure and its cause.
+- No test-only seams: a test uses the public API.

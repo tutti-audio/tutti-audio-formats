@@ -1,0 +1,19 @@
+#![doc = include_str!("../README.md")]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
+mod channels;
+mod decoder;
+mod encoder;
+mod file;
+mod header;
+mod sample;
+
+pub use decoder::{DecodeError, Decoder};
+pub use encoder::{EncodeError, Encoder, HeaderBytes, SpecError};
+pub use file::{decode, encode};
+pub use header::{Header, HeaderError};
+pub use sample::WavSample;
