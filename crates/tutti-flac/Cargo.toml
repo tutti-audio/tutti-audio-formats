@@ -1,0 +1,33 @@
+[package]
+name = "tutti-flac"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Encoding of FLAC files in memory"
+readme = "README.md"
+license.workspace = true
+repository.workspace = true
+keywords = ["audio", "flac", "lossless", "encoder"]
+categories = ["multimedia::audio", "multimedia::encoding", "compression"]
+exclude = ["tests/"]
+
+[lints]
+workspace = true
+
+[dependencies]
+# The compression of each block of samples.
+flacenc.workspace = true
+# The checksum of the samples, which is stored in the header.
+md-5.workspace = true
+# The sample formats, the channel map and the buffers a file is encoded from.
+tutti-buffers.workspace = true
+# `Frame`, `Samples` and `SampleRate`.
+tutti-units.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+claxon.workspace = true
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]

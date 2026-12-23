@@ -33,6 +33,12 @@ tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "8
 tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "0ff6aa07ce3b47aff8c9daa6374da4c527e5d0e4", version = "0.1.0", default-features = false }
 # `no_std`: the `Error` derive of the crates' error types, with core's `Error`.
 thiserror = { version = "2", default-features = false }
+# The compression of FLAC frames. The default features add threads, logging and `serde`.
+flacenc = { version = "0.5.1", default-features = false }
+# The version that `flacenc` uses.
+md-5 = { version = "0.10.6", default-features = false }
+# A FLAC decoder, for compatibility tests.
+claxon = "0.4.3"
 # Another WAV implementation, for compatibility tests.
 hound = "3.5.1"
 # Another AIFF implementation, for compatibility tests.
