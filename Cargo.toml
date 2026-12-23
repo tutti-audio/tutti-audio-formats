@@ -35,3 +35,5 @@ tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "0ff6a
 thiserror = { version = "2", default-features = false }
 # Another WAV implementation, for compatibility tests.
 hound = "3.5.1"
+# Another AIFF implementation, for compatibility tests.
+aifc = "0.7.0"

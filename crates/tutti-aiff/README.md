@@ -1,0 +1,48 @@
+# tutti-aiff
+
+[![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
+[![rust 1.100+](https://img.shields.io/badge/rust-1.100%2B-orange.svg)](../../Cargo.toml)
+
+Encoding and decoding of AIFF files in memory.
+
+Samples are stored and loaded exactly, without conversion or dither. The crate performs no I/O, so it works with files, sockets and buffers alike. It supports `no_std` with `alloc`.
+
+- `encode` and `decode` convert a whole file.
+- `Encoder` encodes a file block by block.
+- `Header` parses the start of a file, and `Decoder` decodes any range of its frames.
+
+## Example
+
+```rust
+use tutti_buffers::{AnyAudioBuf, AudioBuf, ChannelMap};
+use tutti_units::SampleRate;
+
+let audio = AudioBuf::from_mono(SampleRate::HZ_48000, &[1000i16, -1000, 0]);
+let file: Vec<u8> = tutti_aiff::encode(&audio)?; // `std::fs::write("a.aiff", &file)`
+
+let read = tutti_aiff::decode(&file)?;
+assert_eq!(read.spec().channels, ChannelMap::MONO);
+assert_eq!(read, AnyAudioBuf::from(audio));
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+## Supported files
+
+- **Sample formats:** `i8`, `i16`, `I24`, `i32`, `f32` and `f64`. Floats are stored in the AIFF-C variant of the format. Files of the `sowt` type, which have little-endian samples, can be decoded. Compressed formats are not supported.
+- **Channel maps:** speakers in any order, and `ChannelMap::Discrete`. Ambisonics return an error.
+- **Sample rates:** any positive number, including fractions.
+- **File size:** up to 2 GiB when encoding, because AIFF stores sizes as signed 32-bit integers.
+
+A channel map that is not the default for its channel count is stored in a `CHAN` chunk, which Apple added to the format. When decoding, layout tags for mid-side, matrix, binaural and some uncommon speaker layouts return an error.
+
+## Specifications
+
+- [Audio Interchange File Format, version 1.3](https://www.mmsp.ece.mcgill.ca/Documents/AudioFormats/AIFF/Docs/AIFF-1.3.pdf) (1989).
+- [Audio Interchange File Format AIFF-C](https://www.mmsp.ece.mcgill.ca/Documents/AudioFormats/AIFF/Docs/AIFF-C.9.26.91.pdf) (1991).
+- [Apple Core Audio Format Specification](https://developer.apple.com/library/archive/documentation/MusicAudio/Reference/CAFSpec/CAF_spec/CAF_spec.html): the contents of the `CHAN` chunk.
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT) at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in this crate by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.

@@ -10,6 +10,7 @@ Encoders and decoders for audio file formats, with one crate per format.
 
 | Crate | Description |
 |---|---|
+| [`tutti-aiff`](crates/tutti-aiff) | Encoding and decoding of AIFF and AIFF-C files. Supports `no_std`. |
 | [`tutti-wav`](crates/tutti-wav) | Encoding and decoding of WAV files. Supports `no_std`. |
 
 ## Design

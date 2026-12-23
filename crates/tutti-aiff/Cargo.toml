@@ -1,0 +1,29 @@
+[package]
+name = "tutti-aiff"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Encoding and decoding of AIFF files in memory"
+readme = "README.md"
+license.workspace = true
+repository.workspace = true
+keywords = ["audio", "aiff", "pcm", "encoder", "no_std"]
+categories = ["multimedia::audio", "multimedia::encoding", "no-std"]
+exclude = ["tests/"]
+
+[lints]
+workspace = true
+
+[dependencies]
+# The sample formats, the channel map and the buffers a file is read from and into.
+tutti-buffers.workspace = true
+# `Frame`, `Samples` and `SampleRate`.
+tutti-units.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+aifc.workspace = true
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
