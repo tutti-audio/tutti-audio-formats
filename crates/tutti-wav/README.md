@@ -3,13 +3,13 @@
 [![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
 [![rust 1.100+](https://img.shields.io/badge/rust-1.100%2B-orange.svg)](../../Cargo.toml)
 
-WAV files as bytes: samples to a WAV file and back, bit for bit.
+Encoding and decoding of WAV files in memory.
 
-The crate maps audio to bytes and does nothing else. It opens no file, converts no sample and adds no dither: what you encode is what you decode. It is `no_std` with `alloc`.
+Samples are stored and loaded exactly, without conversion or dither. The crate performs no I/O, so it works with files, sockets and buffers alike. It supports `no_std` with `alloc`.
 
-- `encode` and `decode` take a whole file in memory.
-- `Encoder` takes blocks and appends bytes to a `Vec`. It hands you the header to write at the start of the file, so the file is yours throughout.
-- `Header` reads the start of a file, and `Decoder` says which bytes hold any run of frames and turns them into samples.
+- `encode` and `decode` convert a whole file.
+- `Encoder` encodes a file block by block.
+- `Header` parses the start of a file, and `Decoder` decodes any range of its frames.
 
 ## Example
 
@@ -26,22 +26,21 @@ assert_eq!(read, AnyAudioBuf::from(audio));
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-## What a file can hold
+## Supported files
 
-- **Samples:** `u8`, `i16`, `I24`, `i32`, `f32` and `f64`, the formats `WavSample` names. A compressed WAV (A-law, ADPCM, MP3) is refused when read.
-- **Channels:** speakers in the order of WAV's channel mask, numbered channels with no speaker (`ChannelMap::Discrete`), and full-sphere Furse-Malham ambisonics of order 1 to 3 (name those files `.amb`). A map a file cannot state is an error and not a file with the wrong labels. One such map is `SoundSystem::Surround71`, whose side pair comes before its back pair where WAV's comes after. A plain file of more than two channels is read as `Discrete`, since the format leaves their speakers undefined.
-- **Rate:** whole hertz, and under 4 GiB a second.
-- **Length:** 4 GiB. RF64 is neither written nor read.
+- **Sample formats:** `u8`, `i16`, `I24`, `i32`, `f32` and `f64`. Compressed formats are not supported.
+- **Channel maps:** speakers in the order of the WAV channel mask, `ChannelMap::Discrete`, and full-sphere Furse-Malham ambisonics of order 1 to 3. Other channel maps return an error, including `SoundSystem::Surround71`, which has its side speakers before its back speakers. Ambisonic files should have the extension `.amb`.
+- **Sample rates:** whole numbers of hertz.
+- **File size:** up to 4 GiB. RF64 is not supported.
+
+WAV does not define the speakers of a plain PCM file with more than two channels, so these files are decoded as `ChannelMap::Discrete`.
 
 ## Specifications
 
-The layout follows, and the tests cite:
-
-- Microsoft and IBM, *Multimedia Programming Interface and Data Specifications 1.0* (1991), and Microsoft's *New Multimedia Data Types and Data Techniques* (1994): RIFF, `fmt `, `data` and `fact`.
-- Microsoft, [*Multiple Channel Audio Data and WAVE Files*](https://learn.microsoft.com/en-us/previous-versions/windows/hardware/design/dn653308(v=vs.85)): `WAVE_FORMAT_EXTENSIBLE` and the channel mask.
-- Martin Leese, *File Format for B-Format* (2005): the ambisonic sub-formats.
-
-A `wavl` list of wave data, from the 1991 document, is not read.
+- [Multimedia Programming Interface and Data Specifications 1.0](https://www.mmsp.ece.mcgill.ca/Documents/AudioFormats/WAVE/Docs/riffmci.pdf) (1991): the RIFF structure and PCM format. Wave lists (`wavl`) are not supported.
+- [New Multimedia Data Types and Data Techniques](https://www.mmsp.ece.mcgill.ca/Documents/AudioFormats/WAVE/Docs/RIFFNEW.pdf) (1994): the `fact` chunk.
+- [Multiple Channel Audio Data and WAVE Files](https://learn.microsoft.com/en-us/previous-versions/windows/hardware/design/dn653308(v=vs.85)): `WAVE_FORMAT_EXTENSIBLE` and the channel mask.
+- File Format for B-Format, by Martin Leese (2005): ambisonics.
 
 ## License
 

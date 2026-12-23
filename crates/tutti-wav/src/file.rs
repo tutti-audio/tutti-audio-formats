@@ -1,4 +1,4 @@
-//! [`encode`] and [`decode`]: a whole file in memory.
+//! Encoding and decoding of whole files in memory.
 
 use alloc::vec;
 use alloc::vec::Vec;
@@ -8,19 +8,20 @@ use tutti_buffers::{
 };
 use tutti_units::{Frame, Samples};
 
+use crate::sample::bytes_per_sample;
 use crate::{DecodeError, EncodeError, Encoder, Header, HeaderError, WavSample};
 
-/// The frames converted at a time between a planar buffer and the file's interleaved bytes.
-const CHUNK: usize = 1024;
+/// The number of frames to convert at a time.
+const FRAMES_PER_BLOCK: usize = 1024;
 
-/// Returns `audio` as a WAV file.
+/// Encodes a buffer as a WAV file.
 ///
-/// [`decode`] gives back the same samples, channels and rate.
+/// Decoding the file with [`decode`] returns an equal buffer.
 ///
 /// # Errors
 ///
-/// [`EncodeError::Spec`] when a WAV file cannot state the buffer's channels or rate, and
-/// [`EncodeError::TooLong`] when it is past 4 GiB.
+/// Returns [`EncodeError::Spec`] if a WAV file cannot represent the channel map or sample rate of
+/// `audio`, or [`EncodeError::TooLong`] if the file would be larger than 4 GiB.
 ///
 /// # Examples
 ///
@@ -35,72 +36,87 @@ const CHUNK: usize = 1024;
 /// ```
 #[expect(
     clippy::missing_panics_doc,
-    reason = "each chunk is cut to the samples of its part, so no `expect` can fail"
+    reason = "each block has the length of its frames, so no `expect` can fail"
 )]
 pub fn encode<S: WavSample>(audio: &AudioBuf<S>) -> Result<Vec<u8>, EncodeError> {
     let mut encoder = Encoder::<S>::new(audio.spec())?;
-    let mut file = encoder.header().as_slice().to_vec();
+    let mut file = encoder.header().as_bytes().to_vec();
+    let channel_count = audio.channels();
     let frames = audio.frames().get();
-    let planes = audio.as_planes();
-    let mut chunk = vec![S::SILENCE; CHUNK.min(frames) * audio.channels().count()];
-    for start in (0..frames).step_by(CHUNK) {
-        let part = planes.slice(start..frames.min(start + CHUNK));
-        let samples = &mut chunk[..part.frames().get() * audio.channels().count()];
-        part.interleave_into(samples)
-            .expect("the slice is as long as the part's samples");
-        let block = Interleaved::new(samples, audio.channels())
-            .expect("the slice is whole frames of the buffer's channels");
+    let mut samples = vec![S::SILENCE; FRAMES_PER_BLOCK.min(frames) * channel_count.count()];
+    for start in (0..frames).step_by(FRAMES_PER_BLOCK) {
+        let end = frames.min(start + FRAMES_PER_BLOCK);
+        let samples = &mut samples[..(end - start) * channel_count.count()];
+        audio
+            .as_planes()
+            .slice(start..end)
+            .interleave_into(samples)
+            .expect("`samples` has the length of the block");
+        let block =
+            Interleaved::new(samples, channel_count).expect("`samples` contains complete frames");
         encoder.encode(block, &mut file)?;
     }
     let header = encoder.finish(&mut file);
-    file[..header.as_slice().len()].copy_from_slice(header.as_slice());
+    file[..header.as_bytes().len()].copy_from_slice(header.as_bytes());
     Ok(file)
 }
 
-/// Reads the whole WAV file `file`, in the format its samples are stored in.
+/// Decodes a WAV file.
+///
+/// The returned buffer has the sample format of the file.
 ///
 /// # Errors
 ///
-/// [`DecodeError::Header`] when it is not a WAV file this crate reads, or ends before the samples
-/// it states. To read what a cut file holds, use [`Header::with_file_len`].
+/// Returns [`DecodeError::Header`] if `file` is not a supported WAV file or is incomplete. To
+/// decode an incomplete file, use [`Header::with_file_len`].
+///
+/// # Examples
+///
+/// ```
+/// use tutti_buffers::{AudioBuf, SampleFormat};
+/// use tutti_units::SampleRate;
+///
+/// let file = tutti_wav::encode(&AudioBuf::from_mono(SampleRate::HZ_44100, &[1i16, 2, 3]))?;
+/// let audio = tutti_wav::decode(&file)?;
+/// assert_eq!(audio.format(), SampleFormat::I16);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn decode(file: &[u8]) -> Result<AnyAudioBuf, DecodeError> {
     let header = Header::parse(file)?;
-    match header.format() {
-        SampleFormat::U8 => samples::<u8>(file, header).map(Into::into),
-        SampleFormat::I16 => samples::<i16>(file, header).map(Into::into),
-        SampleFormat::I24 => samples::<I24>(file, header).map(Into::into),
-        SampleFormat::I32 => samples::<i32>(file, header).map(Into::into),
-        SampleFormat::F32 => samples::<f32>(file, header).map(Into::into),
-        SampleFormat::F64 => samples::<f64>(file, header).map(Into::into),
-        other => unreachable!("a header's format is one a WAV file holds, not {other:?}"),
+    match header.sample_format() {
+        SampleFormat::U8 => decode_samples::<u8>(file, header).map(Into::into),
+        SampleFormat::I16 => decode_samples::<i16>(file, header).map(Into::into),
+        SampleFormat::I24 => decode_samples::<I24>(file, header).map(Into::into),
+        SampleFormat::I32 => decode_samples::<i32>(file, header).map(Into::into),
+        SampleFormat::F32 => decode_samples::<f32>(file, header).map(Into::into),
+        SampleFormat::F64 => decode_samples::<f64>(file, header).map(Into::into),
+        other => unreachable!("a header never has the sample format {other:?}"),
     }
 }
 
-fn samples<S: WavSample>(file: &[u8], header: Header) -> Result<AudioBuf<S>, DecodeError> {
+fn decode_samples<S: WavSample>(file: &[u8], header: Header) -> Result<AudioBuf<S>, DecodeError> {
     let decoder = header.decoder::<S>()?;
-    let all = decoder.byte_range(Frame::ZERO..header.frames());
-    let cut = HeaderError::Truncated { needed: all.end };
-    let bytes = usize::try_from(all.start)
+    let range = decoder.byte_range(Frame::ZERO..header.frames());
+    let data = usize::try_from(range.start)
         .ok()
-        .zip(usize::try_from(all.end).ok())
+        .zip(usize::try_from(range.end).ok())
         .and_then(|(start, end)| file.get(start..end))
-        .ok_or(cut)?;
+        .ok_or(HeaderError::Truncated { needed: range.end })?;
 
-    let spec = header.spec();
-    let channels = spec.channels.channels();
-    let mut audio = AudioBuf::with_spec(spec, Origin::Stated);
+    let channel_count = header.spec().channels.channels();
+    let mut audio = AudioBuf::with_spec(header.spec(), Origin::Stated);
     audio.reserve(Samples::saturating_from(header.frames().get()));
-    let mut chunk = vec![S::SILENCE; CHUNK * channels.count()];
-    for bytes in bytes.chunks(size_of_val(chunk.as_slice())) {
-        let samples = &mut chunk[..bytes.len() / size_of::<S>()];
-        let block = InterleavedMut::new(samples, channels)
-            .expect("the bytes are whole frames of the file's channels");
+    let mut samples = vec![S::SILENCE; FRAMES_PER_BLOCK * channel_count.count()];
+    for bytes in data.chunks(samples.len() * bytes_per_sample::<S>()) {
+        let samples = &mut samples[..bytes.len() / bytes_per_sample::<S>()];
+        let block = InterleavedMut::new(samples, channel_count)
+            .expect("`samples` contains complete frames");
         decoder.decode(bytes, block)?;
-        let block = Interleaved::new(samples, channels)
-            .expect("the bytes are whole frames of the file's channels");
+        let block =
+            Interleaved::new(samples, channel_count).expect("`samples` contains complete frames");
         audio
             .append(block)
-            .expect("the block is as wide as the buffer");
+            .expect("the block has the channel count of the buffer");
     }
     Ok(audio)
 }

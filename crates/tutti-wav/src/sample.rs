@@ -1,4 +1,4 @@
-//! [`WavSample`], the sample formats a WAV file holds.
+//! The sample formats a WAV file can store.
 
 use tutti_buffers::{I24, Sample};
 
@@ -6,24 +6,25 @@ mod sealed {
     pub trait Sealed {}
 }
 
-/// A sample format a WAV file holds as it is: `u8`, `i16`, [`I24`], `i32`, `f32` or `f64`.
+/// A sample format that a WAV file can store without conversion.
 ///
-/// WAV stores integers of up to 8 bits as unsigned and wider ones as signed, so `i8`, `u16` and
-/// `u32` are not among them: [`convert`](tutti_buffers::convert) to one that is.
+/// This trait is sealed, and implemented for `u8`, `i16`, [`I24`], `i32`, `f32` and `f64`. WAV
+/// stores 8-bit integers as unsigned and wider integers as signed, so `i8`, `u16` and `u32` must
+/// first be converted with [`convert`](tutti_buffers::convert).
 pub trait WavSample: Sample + sealed::Sealed {}
 
-macro_rules! wav_sample {
-    ($($t:ty),*) => {
+macro_rules! impl_wav_sample {
+    ($($sample:ty),*) => {
         $(
-            impl sealed::Sealed for $t {}
-            impl WavSample for $t {}
+            impl sealed::Sealed for $sample {}
+            impl WavSample for $sample {}
         )*
     };
 }
 
-wav_sample!(u8, i16, I24, i32, f32, f64);
+impl_wav_sample!(u8, i16, I24, i32, f32, f64);
 
-/// The bytes one value takes.
-pub(crate) const fn sample_bytes<S: Sample>() -> usize {
+/// Returns the size of an encoded sample in bytes.
+pub(crate) const fn bytes_per_sample<S: Sample>() -> usize {
     (S::BITS / 8) as usize
 }

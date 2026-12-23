@@ -5,7 +5,7 @@
 
 extern crate alloc;
 
-mod channels;
+mod channel_layout;
 mod decoder;
 mod encoder;
 mod file;

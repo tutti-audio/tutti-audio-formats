@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Rules for working in tutti-audio-formats. What an item does is in its rustdoc; what belongs in the repository, and the four laws every format crate keeps, are in the README.
+Rules for working in tutti-audio-formats. What an item does is in its rustdoc; the design, and the four guarantees of every crate, are in the README.
 
 ## Owner's rules
 
@@ -29,8 +29,14 @@ cargo deny check
 - What a format crate needs of a sample or a channel map is added to `tutti-buffers`.
 - `#![forbid(unsafe_code)]`, and `no_std` unless a dependency rules it out.
 
+## Naming and documentation
+
+- Follow the standard library and the Rust API guidelines. Use plain, complete words: no abbreviations, invented terms or single-letter variables. Names from a file format's specification appear only in documentation.
+- An error variant names what went wrong, such as `ChannelCountMismatch`.
+- A function's summary starts with a verb: "Returns", "Creates", "Encodes". Use the sections `# Errors`, `# Panics` and `# Examples`.
+
 ## Testing
 
-- A test pins a figure of the format's specification, a law, or what an independent implementation reads and writes; never a digest of this repository's own output. A test must be able to fail.
+- A test pins a figure of the format's specification, one of the four guarantees, or what an independent implementation reads and writes; never a digest of this repository's own output. A test must be able to fail.
 - Never weaken a test to make it pass: fix the bug, or report the failure and its cause.
 - No test-only seams: a test uses the public API.

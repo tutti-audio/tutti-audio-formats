@@ -294,7 +294,7 @@ dependencies = [
 [[package]]
 name = "tutti-buffers"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-buffers?rev=f5058ab99fc388e7bd4e0fe52ef8f6d6e3f204ff#f5058ab99fc388e7bd4e0fe52ef8f6d6e3f204ff"
+source = "git+https://github.com/tutti-audio/tutti-buffers?rev=898db6df32dca2a4058cda05138debe214450968#898db6df32dca2a4058cda05138debe214450968"
 dependencies = [
  "bytemuck",
  "libm",

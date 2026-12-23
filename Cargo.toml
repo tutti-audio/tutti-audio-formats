@@ -29,9 +29,9 @@ debug_assert_with_mut_call = "warn"
 [workspace.dependencies]
 # Pinned by revision of their repositories until they are on crates.io. `tutti-units` is the
 # revision `tutti-buffers` pins, or their types do not unify.
-tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "f5058ab99fc388e7bd4e0fe52ef8f6d6e3f204ff", version = "0.1.0", default-features = false }
+tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "898db6df32dca2a4058cda05138debe214450968", version = "0.1.0", default-features = false }
 tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "0ff6aa07ce3b47aff8c9daa6374da4c527e5d0e4", version = "0.1.0", default-features = false }
 # `no_std`: the `Error` derive of the crates' error types, with core's `Error`.
 thiserror = { version = "2", default-features = false }
-# An independent WAV reader and writer, the oracle of the tests.
+# Another WAV implementation, for compatibility tests.
 hound = "3.5.1"

@@ -1,92 +1,98 @@
-//! [`Header`]: what a WAV file says of its samples and where they are.
+//! Parsing of the header of a WAV file.
 
 use tutti_buffers::{ChannelCount, SampleFormat, SignalSpec};
 use tutti_units::{Frame, SampleRate};
 
-use crate::channels::{Stated, map_of_count};
+use crate::channel_layout::{ChannelLayout, default_channel_map};
 use crate::{DecodeError, Decoder, WavSample};
 
-/// `WAVE_FORMAT_PCM`.
-pub(crate) const PCM: u16 = 1;
-/// `WAVE_FORMAT_IEEE_FLOAT`.
-pub(crate) const FLOAT: u16 = 3;
-/// `WAVE_FORMAT_EXTENSIBLE`: the format is in the sub-format GUID, whose first four bytes are a
-/// format tag and whose other twelve say what family it is of.
-pub(crate) const EXTENSIBLE: u16 = 0xFFFE;
-/// The twelve bytes after the tag in `KSDATAFORMAT_SUBTYPE_*`.
-pub(crate) const KSDATAFORMAT_TAIL: [u8; 12] = [
-    0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71,
+/// The format tag of integer PCM (`WAVE_FORMAT_PCM`).
+pub(crate) const FORMAT_PCM: u16 = 0x0001;
+/// The format tag of floating-point PCM (`WAVE_FORMAT_IEEE_FLOAT`).
+pub(crate) const FORMAT_FLOAT: u16 = 0x0003;
+/// The format tag of an extensible header (`WAVE_FORMAT_EXTENSIBLE`).
+///
+/// The actual format is a GUID, whose first two bytes are a format tag.
+pub(crate) const FORMAT_EXTENSIBLE: u16 = 0xFFFE;
+/// The bytes after the format tag in a standard GUID (`KSDATAFORMAT_SUBTYPE_*`).
+pub(crate) const STANDARD_GUID_SUFFIX: [u8; 14] = [
+    0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71,
 ];
-/// The twelve bytes after the tag in `SUBTYPE_AMBISONIC_B_FORMAT_*`.
-pub(crate) const AMBISONIC_TAIL: [u8; 12] = [
-    0x21, 0x07, 0xD3, 0x11, 0x86, 0x44, 0xC8, 0xC1, 0xCA, 0x00, 0x00, 0x00,
+/// The bytes after the format tag in an ambisonic GUID (`SUBTYPE_AMBISONIC_B_FORMAT_*`).
+pub(crate) const AMBISONIC_GUID_SUFFIX: [u8; 14] = [
+    0x00, 0x00, 0x21, 0x07, 0xD3, 0x11, 0x86, 0x44, 0xC8, 0xC1, 0xCA, 0x00, 0x00, 0x00,
 ];
 
-/// Why bytes are not the start of a WAV file this crate reads.
+/// An error returned when the header of a WAV file cannot be parsed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum HeaderError {
-    /// The bytes do not start with `RIFF` and `WAVE`.
+    /// The data does not start with the `RIFF` and `WAVE` identifiers.
     #[error("not a WAV file")]
-    NotWave,
-    /// The bytes end too soon: at least the first `needed` of the file are. A file that has no
-    /// more is cut short, or has no samples chunk.
-    #[error("the first {needed} bytes of the file are needed")]
+    NotWav,
+    /// The data ends too early.
+    ///
+    /// If the file has at least `needed` bytes, try again with more of it. Otherwise, the file is
+    /// incomplete.
+    #[error("at least {needed} bytes of the file are needed")]
     Truncated {
-        /// How many bytes from the start of the file to pass.
+        /// The minimum number of bytes needed, counted from the start of the file.
         needed: u64,
     },
-    /// The samples come before the chunk that says what they are.
-    #[error("the file has no format chunk before its samples")]
-    NoFormat,
-    /// The format chunk is shorter than its own format takes.
-    #[error("a format chunk of {0} bytes is too short")]
-    ShortFormat(u32),
-    /// The extension of an extensible format chunk states fewer than its 22 bytes.
-    #[error("a format extension of {0} bytes is too short")]
-    ShortExtension(u16),
-    /// The file states more bits of precision than its samples have.
-    #[error("{valid} valid bits do not fit samples of {container}")]
-    ValidBits {
-        /// The stated bits of precision.
-        valid: u16,
-        /// The bits of a sample.
-        container: u16,
+    /// There is no `fmt ` chunk before the `data` chunk.
+    #[error("there is no `fmt ` chunk before the `data` chunk")]
+    MissingFormatChunk,
+    /// The `fmt ` chunk is too short for its format.
+    #[error("a `fmt ` chunk of {0} bytes is too short")]
+    FormatChunkTooShort(u32),
+    /// The extension of the `fmt ` chunk is shorter than 22 bytes.
+    #[error("a `fmt ` extension of {0} bytes is too short")]
+    ExtensionTooShort(u16),
+    /// The sample format is not supported.
+    ///
+    /// The supported formats are integers of up to 32 bits, and floats of 32 or 64 bits.
+    #[error("format {format_tag:#06x} with {bits_per_sample} bits per sample is not supported")]
+    UnsupportedFormat {
+        /// The format tag.
+        format_tag: u16,
+        /// The number of bits per sample.
+        bits_per_sample: u16,
     },
-    /// The file is B-format of a channel count that is not a full-sphere order: horizontal or
-    /// mixed-order (3, 5, 6, 7, 8 or 11 channels), which a
-    /// [`ChannelMap`](tutti_buffers::ChannelMap) cannot state, or a count B-format does not have.
-    #[error("B-format of {0:?} is not a full-sphere order")]
-    BFormatChannels(ChannelCount),
-    /// The samples are in a format this crate does not read: a compressed one, or a width that is
-    /// not 8, 16, 24 or 32 bits of integer or 32 or 64 of float.
-    #[error("format {tag:#06x} at {bits} bits is not one this crate reads")]
-    Unsupported {
-        /// The format tag, from the sub-format of an extensible file.
-        tag: u16,
-        /// The bits of a sample.
-        bits: u16,
+    /// The number of valid bits is greater than the number of bits per sample.
+    #[error("{valid_bits} valid bits do not fit in {bits_per_sample} bits per sample")]
+    TooManyValidBits {
+        /// The number of valid bits.
+        valid_bits: u16,
+        /// The number of bits per sample.
+        bits_per_sample: u16,
     },
-    /// The file states no channels.
-    #[error("the file states no channels")]
+    /// The file has no channels.
+    #[error("the file has no channels")]
     NoChannels,
-    /// The file states a rate of 0.
-    #[error("the file states no sample rate")]
-    NoSampleRate,
-    /// The stated bytes of a frame are not its channels' samples.
-    #[error("the file states frames of {found} bytes where its format takes {expected}")]
-    FrameBytes {
-        /// The channels times the bytes of a sample.
+    /// The ambisonic channel count is not supported.
+    ///
+    /// Only full-sphere ambisonics of 4, 9 or 16 channels are supported. A
+    /// [`ChannelMap`](tutti_buffers::ChannelMap) cannot represent horizontal and mixed-order
+    /// ambisonics.
+    #[error("ambisonics with {0:?} are not supported")]
+    UnsupportedAmbisonicChannels(ChannelCount),
+    /// The sample rate is zero.
+    #[error("the sample rate is zero")]
+    ZeroSampleRate,
+    /// The frame size does not match the channel count and sample format.
+    #[error("the frame size is {found} bytes, but should be {expected}")]
+    FrameSizeMismatch {
+        /// The frame size computed from the channel count and sample format, in bytes.
         expected: u32,
-        /// What the file states.
+        /// The frame size stored in the file, in bytes.
         found: u16,
     },
 }
 
-/// What a WAV file says of its samples, and where in the file they are.
+/// The parsed header of a WAV file.
 ///
-/// Samples are stored at a fixed size, so where any frame lies is arithmetic: read a header once
-/// and [`Decoder::byte_range`] says which bytes to fetch, in any order.
+/// The header describes the samples and where they are in the file. Every frame has the same size,
+/// so once the header is parsed, frames can be read in any order with a [`Decoder`].
 ///
 /// # Examples
 ///
@@ -97,205 +103,236 @@ pub enum HeaderError {
 ///
 /// let file = tutti_wav::encode(&AudioBuf::from_mono(SampleRate::HZ_48000, &[1i16, 2, 3]))?;
 /// let header = Header::parse(&file)?;
-/// assert_eq!(header.format(), SampleFormat::I16);
+/// assert_eq!(header.sample_format(), SampleFormat::I16);
 /// assert_eq!(header.frames(), Frame::new(3));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Header {
-    format: Format,
+    format: FormatChunk,
     data_start: u64,
     data_len: u64,
 }
 
-/// What a `fmt ` chunk says.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Format {
-    spec: SignalSpec,
-    sample: SampleFormat,
-    frame_bytes: u16,
-}
-
 impl Header {
-    /// Reads the header at the start of `file`, which is the whole file or its first bytes.
+    /// Parses the header at the start of `bytes`.
     ///
-    /// The header ends where the samples start. Most take under 100 bytes, but a file may keep
-    /// other chunks (a title, a cover) before its samples.
+    /// `bytes` can be the whole file or only the start of it. The header ends where the samples
+    /// begin. It is usually shorter than 100 bytes, but can be longer if the file stores metadata
+    /// before the samples.
     ///
     /// # Errors
     ///
-    /// [`HeaderError::Truncated`] when `file` ends before the header does: pass at least as many
-    /// bytes as it says. Any other [`HeaderError`] is final.
-    pub fn parse(file: &[u8]) -> Result<Self, HeaderError> {
-        let known = file.len().min(4);
-        let form = file.get(8..file.len().min(12)).unwrap_or_default();
-        if file[..known] != b"RIFF"[..known] || form != &b"WAVE"[..form.len()] {
-            return Err(HeaderError::NotWave);
+    /// Returns [`HeaderError::Truncated`] if `bytes` ends before the header does. Returns another
+    /// error if the header is invalid or not supported.
+    pub fn parse(bytes: &[u8]) -> Result<Self, HeaderError> {
+        // Compare the bytes that are present, so that other files are rejected early.
+        let riff_id = &bytes[..bytes.len().min(4)];
+        let wave_id = bytes.get(8..bytes.len().min(12)).unwrap_or_default();
+        if !b"RIFF".starts_with(riff_id) || !b"WAVE".starts_with(wave_id) {
+            return Err(HeaderError::NotWav);
         }
         let mut format = None;
-        let mut at = 12u64;
+        let mut chunk_start = 12;
         loop {
-            let head: [u8; 8] = array(file, at)?;
-            let size = u32_at(&head, 4);
-            let body = at + 8;
-            match &head[..4] {
-                b"fmt " if format.is_none() => format = Some(Format::parse(file, body, size)?),
+            let chunk_header: [u8; 8] = read_array(bytes, chunk_start)?;
+            let chunk_len = read_u32(&chunk_header, 4);
+            let body_start = chunk_start + 8;
+            match &chunk_header[..4] {
+                b"fmt " if format.is_none() => {
+                    format = Some(FormatChunk::parse(bytes, body_start, chunk_len)?);
+                }
                 b"data" => {
                     return Ok(Self {
-                        format: format.ok_or(HeaderError::NoFormat)?,
-                        data_start: body,
-                        data_len: u64::from(size),
+                        format: format.ok_or(HeaderError::MissingFormatChunk)?,
+                        data_start: body_start,
+                        data_len: u64::from(chunk_len),
                     });
                 }
                 _ => {}
             }
-            // A chunk of odd length is followed by a byte of padding.
-            at = body + u64::from(size) + u64::from(size % 2);
+            // Chunks are padded to an even length.
+            chunk_start = body_start + u64::from(chunk_len).next_multiple_of(2);
         }
     }
 
-    /// The header with its samples cut to those a file of `file_len` bytes holds, when it states
-    /// more: a file cut short, or one whose sizes were unknown when its header was written.
+    /// Returns this header with its samples limited to those in a file of `file_len` bytes.
+    ///
+    /// Use this method to read an incomplete file, whose header describes more samples than the
+    /// file contains.
     #[must_use]
     pub fn with_file_len(mut self, file_len: u64) -> Self {
         self.data_len = self.data_len.min(file_len.saturating_sub(self.data_start));
         self
     }
 
-    /// The channels and the sample rate.
+    /// Returns the channel map and sample rate.
     ///
-    /// The channels are [`Discrete`](tutti_buffers::ChannelMap::Discrete) when the file does not
-    /// say what they are. A plain header of more than two channels does not: their speakers are
-    /// undefined, and [`ChannelMap::default_for`](tutti_buffers::ChannelMap::default_for) is a
-    /// guess for the caller to make.
+    /// The channel map is [`Discrete`] if the file does not specify the speakers. This includes
+    /// every plain PCM file with more than two channels, for which WAV does not define the
+    /// speakers.
+    ///
+    /// [`Discrete`]: tutti_buffers::ChannelMap::Discrete
     #[must_use]
     pub const fn spec(&self) -> SignalSpec {
         self.format.spec
     }
 
-    /// The format the samples are stored in: the `S` that [`decoder`](Self::decoder) takes.
+    /// Returns the format of the samples.
     #[must_use]
-    pub const fn format(&self) -> SampleFormat {
-        self.format.sample
+    pub const fn sample_format(&self) -> SampleFormat {
+        self.format.sample_format
     }
 
-    /// The end of the samples: how many whole frames there are.
+    /// Returns the number of complete frames, which is also the position of the end of the file.
     #[must_use]
     pub fn frames(&self) -> Frame {
-        Frame::new(self.data_len / self.frame_bytes())
+        Frame::new(self.data_len / self.bytes_per_frame())
     }
 
-    /// The decoder of the file's samples as `S`, the format they are stored in.
+    /// Returns a decoder for the samples.
     ///
     /// # Errors
     ///
-    /// [`DecodeError::Format`] when they are stored in another.
+    /// Returns [`DecodeError::SampleFormatMismatch`] if `S` is not the
+    /// [`sample_format`](Self::sample_format) of the file.
     pub fn decoder<S: WavSample>(&self) -> Result<Decoder<S>, DecodeError> {
         Decoder::new(*self)
     }
 
-    /// Where the samples start in the file.
+    /// Returns the position of the first sample in the file, in bytes.
     pub(crate) const fn data_start(&self) -> u64 {
         self.data_start
     }
 
-    /// The bytes of a frame; at least one.
-    pub(crate) fn frame_bytes(&self) -> u64 {
-        u64::from(self.format.frame_bytes)
+    /// Returns the size of a frame in bytes, which is never zero.
+    pub(crate) fn bytes_per_frame(&self) -> u64 {
+        u64::from(self.format.bytes_per_frame)
     }
 }
 
-impl Format {
-    /// Reads the `fmt ` chunk of `size` bytes at `body`.
-    fn parse(file: &[u8], body: u64, size: u32) -> Result<Self, HeaderError> {
-        if size < 16 {
-            return Err(HeaderError::ShortFormat(size));
+/// The contents of a `fmt ` chunk.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct FormatChunk {
+    spec: SignalSpec,
+    sample_format: SampleFormat,
+    bytes_per_frame: u16,
+}
+
+impl FormatChunk {
+    /// Parses the chunk whose body is `len` bytes long and starts at `start`.
+    fn parse(bytes: &[u8], start: u64, len: u32) -> Result<Self, HeaderError> {
+        if len < 16 {
+            return Err(HeaderError::FormatChunkTooShort(len));
         }
-        let plain: [u8; 16] = array(file, body)?;
-        let count = ChannelCount::from(u16_at(&plain, 2));
-        let bits = u16_at(&plain, 14);
-        let mut tag = u16_at(&plain, 0);
-        let mut stated = None;
-        if tag == EXTENSIBLE {
-            if size < 40 {
-                return Err(HeaderError::ShortFormat(size));
+        let fields: [u8; 16] = read_array(bytes, start)?;
+        let mut format_tag = read_u16(&fields, 0);
+        let channel_count = ChannelCount::from(read_u16(&fields, 2));
+        let sample_rate = read_u32(&fields, 4);
+        let bytes_per_frame = read_u16(&fields, 12);
+        let bits_per_sample = read_u16(&fields, 14);
+
+        let mut channel_layout = None;
+        if format_tag == FORMAT_EXTENSIBLE {
+            if len < 40 {
+                return Err(HeaderError::FormatChunkTooShort(len));
             }
-            let extension: [u8; 24] = array(file, body + 16)?;
-            let extension_size = u16_at(&extension, 0);
-            if extension_size < 22 {
-                return Err(HeaderError::ShortExtension(extension_size));
+            let extension: [u8; 24] = read_array(bytes, start + 16)?;
+            let extension_len = read_u16(&extension, 0);
+            let valid_bits = read_u16(&extension, 2);
+            let speaker_mask = read_u32(&extension, 4);
+            format_tag = read_u16(&extension, 8);
+            let guid_suffix = &extension[10..];
+
+            if extension_len < 22 {
+                return Err(HeaderError::ExtensionTooShort(extension_len));
             }
-            let valid = u16_at(&extension, 2);
-            if valid > bits {
-                return Err(HeaderError::ValidBits {
-                    valid,
-                    container: bits,
+            if valid_bits > bits_per_sample {
+                return Err(HeaderError::TooManyValidBits {
+                    valid_bits,
+                    bits_per_sample,
                 });
             }
-            tag = u16_at(&extension, 8);
-            let family = &extension[10..];
-            // Here the bits are those of the container, whole bytes by definition.
-            stated = Some(if family[..2] != [0, 0] || !bits.is_multiple_of(8) {
-                return Err(HeaderError::Unsupported { tag, bits });
-            } else if family[2..] == KSDATAFORMAT_TAIL {
-                Stated::Mask(u32_at(&extension, 4))
-            } else if family[2..] == AMBISONIC_TAIL {
-                Stated::AmbisonicB
+            channel_layout = if !bits_per_sample.is_multiple_of(8) {
+                None
+            } else if guid_suffix == STANDARD_GUID_SUFFIX {
+                Some(ChannelLayout::SpeakerMask(speaker_mask))
+            } else if guid_suffix == AMBISONIC_GUID_SUFFIX {
+                Some(ChannelLayout::Ambisonic)
             } else {
-                return Err(HeaderError::Unsupported { tag, bits });
-            });
+                None
+            };
+            if channel_layout.is_none() {
+                return Err(HeaderError::UnsupportedFormat {
+                    format_tag,
+                    bits_per_sample,
+                });
+            }
         }
-        // A sample narrower than its bytes fills their high bits, so the whole bytes hold its
-        // value at full scale.
-        let sample = match (tag, bits.div_ceil(8)) {
-            (PCM, 1) => SampleFormat::U8,
-            (PCM, 2) => SampleFormat::I16,
-            (PCM, 3) => SampleFormat::I24,
-            (PCM, 4) => SampleFormat::I32,
-            (FLOAT, _) if bits == 32 => SampleFormat::F32,
-            (FLOAT, _) if bits == 64 => SampleFormat::F64,
-            _ => return Err(HeaderError::Unsupported { tag, bits }),
+
+        // Samples are stored in whole bytes. A narrower sample occupies the most significant bits,
+        // so reading the whole bytes gives the correct value.
+        let bytes_per_sample = bits_per_sample.div_ceil(8);
+        let sample_format = match (format_tag, bytes_per_sample) {
+            (FORMAT_PCM, 1) => SampleFormat::U8,
+            (FORMAT_PCM, 2) => SampleFormat::I16,
+            (FORMAT_PCM, 3) => SampleFormat::I24,
+            (FORMAT_PCM, 4) => SampleFormat::I32,
+            (FORMAT_FLOAT, _) if bits_per_sample == 32 => SampleFormat::F32,
+            (FORMAT_FLOAT, _) if bits_per_sample == 64 => SampleFormat::F64,
+            _ => {
+                return Err(HeaderError::UnsupportedFormat {
+                    format_tag,
+                    bits_per_sample,
+                });
+            }
         };
-        if count.count() == 0 {
+
+        if channel_count.count() == 0 {
             return Err(HeaderError::NoChannels);
         }
-        let rate = SampleRate::from_hz(u32_at(&plain, 4)).ok_or(HeaderError::NoSampleRate)?;
-        let frame_bytes = u16_at(&plain, 12);
-        let expected = u32::from(bits.div_ceil(8)) * u32::from(u16::from(count));
-        if u32::from(frame_bytes) != expected {
-            return Err(HeaderError::FrameBytes {
+        let sample_rate = SampleRate::from_hz(sample_rate).ok_or(HeaderError::ZeroSampleRate)?;
+        let expected = u32::from(bytes_per_sample) * u32::from(u16::from(channel_count));
+        if u32::from(bytes_per_frame) != expected {
+            return Err(HeaderError::FrameSizeMismatch {
                 expected,
-                found: frame_bytes,
+                found: bytes_per_frame,
             });
         }
-        let channels = match stated {
-            Some(stated) => stated
-                .map(count)
-                .ok_or(HeaderError::BFormatChannels(count))?,
-            None => map_of_count(count),
+        let channel_map = match channel_layout {
+            Some(channel_layout) => channel_layout
+                .to_channel_map(channel_count)
+                .ok_or(HeaderError::UnsupportedAmbisonicChannels(channel_count))?,
+            None => default_channel_map(channel_count),
         };
         Ok(Self {
-            spec: SignalSpec::new(channels, rate),
-            sample,
-            frame_bytes,
+            spec: SignalSpec::new(channel_map, sample_rate),
+            sample_format,
+            bytes_per_frame,
         })
     }
 }
 
-/// The `N` bytes of `file` at `at`.
-fn array<const N: usize>(file: &[u8], at: u64) -> Result<[u8; N], HeaderError> {
-    let end = at + N as u64;
-    usize::try_from(at)
+/// Reads `N` bytes of the file, starting at `offset`.
+fn read_array<const N: usize>(bytes: &[u8], offset: u64) -> Result<[u8; N], HeaderError> {
+    usize::try_from(offset)
         .ok()
-        .and_then(|at| file.get(at..)?.first_chunk())
+        .and_then(|offset| bytes.get(offset..)?.first_chunk())
         .copied()
-        .ok_or(HeaderError::Truncated { needed: end })
+        .ok_or(HeaderError::Truncated {
+            needed: offset + N as u64,
+        })
 }
 
-fn u16_at(bytes: &[u8], at: usize) -> u16 {
-    u16::from_le_bytes([bytes[at], bytes[at + 1]])
+fn read_u16(bytes: &[u8], offset: usize) -> u16 {
+    u16::from_le_bytes([bytes[offset], bytes[offset + 1]])
 }
 
-fn u32_at(bytes: &[u8], at: usize) -> u32 {
-    u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
+fn read_u32(bytes: &[u8], offset: usize) -> u32 {
+    u32::from_le_bytes([
+        bytes[offset],
+        bytes[offset + 1],
+        bytes[offset + 2],
+        bytes[offset + 3],
+    ])
 }

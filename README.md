@@ -4,26 +4,24 @@
 [![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
 [![rust 1.100+](https://img.shields.io/badge/rust-1.100%2B-orange.svg)](Cargo.toml)
 
-Audio file formats as maps between samples and bytes, one crate per format.
+Encoders and decoders for audio file formats, with one crate per format.
 
 ## Crates
 
-| Crate | What it is |
+| Crate | Description |
 |---|---|
-| [`tutti-wav`](crates/tutti-wav) | WAV, both ways: an encoder from blocks of samples to bytes, a header reader, and a decoder of any run of frames. `no_std`. |
+| [`tutti-wav`](crates/tutti-wav) | Encoding and decoding of WAV files. Supports `no_std`. |
 
-## What belongs here
+## Design
 
-A crate here maps a `SignalSpec` and samples to the bytes of one file format, and back. Four laws say what that means, and each crate's tests hold it to them:
+Each crate converts between samples and the bytes of one file format, and guarantees that:
 
-1. **Round trip.** For a lossless format, decoding an encoded buffer gives the same samples, channels and rate.
-2. **Blocks do not matter.** The bytes are the same however the samples were cut into blocks.
-3. **A seek is a slice.** Decoding from frame `n` gives the whole decode from frame `n` on.
-4. **Nothing changes silently.** What a format cannot hold is an error.
+1. Decoding an encoded buffer returns an equal buffer, if the format is lossless.
+2. Splitting the samples into different blocks does not change the encoded bytes.
+3. Decoding a range of frames returns the same samples as decoding the whole file.
+4. A signal that the format cannot represent returns an error.
 
-What is not that map belongs elsewhere. Opening, replacing and syncing files is the app's. Dither, resampling, gain and folding channels are [tutti-dsp](https://github.com/tutti-audio/tutti-dsp)'s: quantize with `tutti-dsp-quantization` and encode the result. Sample formats, channel maps and buffers are [tutti-buffers](https://github.com/tutti-audio/tutti-buffers)'.
-
-The crates share no types of their own and no traits: `SignalSpec`, `AudioBuf` and `Sample` are what they have in common. No crate depends on another here.
+The crates do not open files or convert samples. Use [tutti-dsp](https://github.com/tutti-audio/tutti-dsp) for dither, resampling and channel conversion. The sample, channel map and buffer types are from [tutti-buffers](https://github.com/tutti-audio/tutti-buffers).
 
 ## Minimum Rust version
 
