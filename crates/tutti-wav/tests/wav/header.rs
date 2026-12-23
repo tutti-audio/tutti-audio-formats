@@ -1,6 +1,6 @@
 //! Reading headers other programs write, and refusing what is not one.
 
-use tutti_buffers::{ChannelMap, SampleFormat};
+use tutti_buffers::{ChannelMap, I24, SampleFormat};
 use tutti_units::Frame;
 use tutti_wav::{DecodeError, Header, HeaderError, decode, encode};
 
@@ -161,5 +161,33 @@ fn samples_are_read_only_as_what_they_are() {
             expected: SampleFormat::F32,
             found: SampleFormat::I16
         })
+    );
+}
+
+/// The rules `WAVEFORMATEXTENSIBLE` adds: an extension of 22 bytes or more, a container of whole
+/// bytes, and no more valid bits than it holds. Fewer are only information.
+#[test]
+fn an_extensible_format_is_held_to_its_rules() {
+    let with = |at: usize, value: u16| {
+        let mut file = encode(&audio::<I24>(spec(ChannelMap::STEREO), 1)).unwrap();
+        file[at..at + 2].copy_from_slice(&value.to_le_bytes());
+        Header::parse(&file).map(|header| header.format())
+    };
+    assert_eq!(with(36, 21), Err(HeaderError::ShortExtension(21)));
+    assert_eq!(
+        with(38, 25),
+        Err(HeaderError::ValidBits {
+            valid: 25,
+            container: 24
+        })
+    );
+    assert_eq!(with(38, 20), Ok(SampleFormat::I24));
+
+    let mut file = encode(&audio::<I24>(spec(ChannelMap::STEREO), 1)).unwrap();
+    file[34..36].copy_from_slice(&20u16.to_le_bytes());
+    file[38..40].copy_from_slice(&20u16.to_le_bytes());
+    assert_eq!(
+        Header::parse(&file),
+        Err(HeaderError::Unsupported { tag: 1, bits: 20 })
     );
 }

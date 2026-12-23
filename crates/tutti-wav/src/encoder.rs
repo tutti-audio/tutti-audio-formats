@@ -23,8 +23,11 @@ pub enum SpecError {
     /// The rate is not a whole number of hertz that fits 32 bits.
     #[error("a WAV file states its rate in whole hertz up to 4294967295, not {}", .0.get())]
     SampleRate(SampleRate),
+    /// A second of the signal is more bytes than the 32-bit field that states them holds.
+    #[error("a second of the signal is more than 4294967295 bytes")]
+    ByteRate,
     /// The file cannot say what the channels are. A WAV file lists speakers in the order of its
-    /// mask's bits and has no bit for some, and its ambisonic form is Furse-Malham's.
+    /// mask's bits and has no bit for some, and its ambisonic form is Furse-Malham's of order 1 to 3.
     ///
     /// Reorder the channels, or write them as [`ChannelMap::Discrete`], which says only how many
     /// there are.
@@ -138,6 +141,7 @@ impl AsRef<[u8]> for HeaderBytes {
 pub struct Encoder<S: WavSample> {
     channels: ChannelCount,
     rate: u32,
+    bytes_per_second: u32,
     /// `None` for the plain form, which states mono or stereo by the count.
     extensible: Option<Stated>,
     frame_bytes: u16,
@@ -163,6 +167,9 @@ impl<S: WavSample> Encoder<S> {
         if rate == 0 || f64::from(rate) != hz {
             return Err(SpecError::SampleRate(spec.rate));
         }
+        let bytes_per_second = rate
+            .checked_mul(u32::from(frame_bytes))
+            .ok_or(SpecError::ByteRate)?;
         let stated = Stated::of(&spec.channels).ok_or(SpecError::ChannelMap)?;
         let plain = !S::IS_FLOAT
             && S::BITS <= 16
@@ -170,6 +177,7 @@ impl<S: WavSample> Encoder<S> {
         Ok(Self {
             channels,
             rate,
+            bytes_per_second,
             extensible: (!plain).then_some(stated),
             frame_bytes,
             frames: 0,
@@ -294,9 +302,7 @@ impl<S: WavSample> Encoder<S> {
         h.put(&self.extensible.map_or(tag, |_| EXTENSIBLE).to_le_bytes());
         h.put(&(self.channels.count() as u16).to_le_bytes());
         h.put(&self.rate.to_le_bytes());
-        // A figure for sizing a player's buffer; no reader takes the samples by it.
-        let bytes_per_second = self.rate.saturating_mul(u32::from(self.frame_bytes));
-        h.put(&bytes_per_second.to_le_bytes());
+        h.put(&self.bytes_per_second.to_le_bytes());
         h.put(&self.frame_bytes.to_le_bytes());
         h.put(&bits.to_le_bytes());
         if let Some(stated) = self.extensible {

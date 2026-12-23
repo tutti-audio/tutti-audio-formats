@@ -1,6 +1,6 @@
 //! [`Header`]: what a WAV file says of its samples and where they are.
 
-use tutti_buffers::{ChannelCount, Origin, SampleFormat, SignalSpec};
+use tutti_buffers::{ChannelCount, SampleFormat, SignalSpec};
 use tutti_units::{Frame, SampleRate};
 
 use crate::channels::{Stated, map_of_count};
@@ -42,6 +42,22 @@ pub enum HeaderError {
     /// The format chunk is shorter than its own format takes.
     #[error("a format chunk of {0} bytes is too short")]
     ShortFormat(u32),
+    /// The extension of an extensible format chunk states fewer than its 22 bytes.
+    #[error("a format extension of {0} bytes is too short")]
+    ShortExtension(u16),
+    /// The file states more bits of precision than its samples have.
+    #[error("{valid} valid bits do not fit samples of {container}")]
+    ValidBits {
+        /// The stated bits of precision.
+        valid: u16,
+        /// The bits of a sample.
+        container: u16,
+    },
+    /// The file is B-format of a channel count that is not a full-sphere order: horizontal or
+    /// mixed-order (3, 5, 6, 7, 8 or 11 channels), which a
+    /// [`ChannelMap`](tutti_buffers::ChannelMap) cannot state, or a count B-format does not have.
+    #[error("B-format of {0:?} is not a full-sphere order")]
+    BFormatChannels(ChannelCount),
     /// The samples are in a format this crate does not read: a compressed one, or a width that is
     /// not 8, 16, 24 or 32 bits of integer or 32 or 64 of float.
     #[error("format {tag:#06x} at {bits} bits is not one this crate reads")]
@@ -96,7 +112,6 @@ pub struct Header {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Format {
     spec: SignalSpec,
-    origin: Origin,
     sample: SampleFormat,
     frame_bytes: u16,
 }
@@ -148,15 +163,14 @@ impl Header {
     }
 
     /// The channels and the sample rate.
+    ///
+    /// The channels are [`Discrete`](tutti_buffers::ChannelMap::Discrete) when the file does not
+    /// say what they are. A plain header of more than two channels does not: their speakers are
+    /// undefined, and [`ChannelMap::default_for`](tutti_buffers::ChannelMap::default_for) is a
+    /// guess for the caller to make.
     #[must_use]
     pub const fn spec(&self) -> SignalSpec {
         self.format.spec
-    }
-
-    /// Whether the file states what its channels are, or gives only a count above two.
-    #[must_use]
-    pub const fn origin(&self) -> Origin {
-        self.format.origin
     }
 
     /// The format the samples are stored in: the `S` that [`decoder`](Self::decoder) takes.
@@ -207,9 +221,21 @@ impl Format {
                 return Err(HeaderError::ShortFormat(size));
             }
             let extension: [u8; 24] = array(file, body + 16)?;
+            let extension_size = u16_at(&extension, 0);
+            if extension_size < 22 {
+                return Err(HeaderError::ShortExtension(extension_size));
+            }
+            let valid = u16_at(&extension, 2);
+            if valid > bits {
+                return Err(HeaderError::ValidBits {
+                    valid,
+                    container: bits,
+                });
+            }
             tag = u16_at(&extension, 8);
             let family = &extension[10..];
-            stated = Some(if family[..2] != [0, 0] {
+            // Here the bits are those of the container, whole bytes by definition.
+            stated = Some(if family[..2] != [0, 0] || !bits.is_multiple_of(8) {
                 return Err(HeaderError::Unsupported { tag, bits });
             } else if family[2..] == KSDATAFORMAT_TAIL {
                 Stated::Mask(u32_at(&extension, 4))
@@ -242,13 +268,14 @@ impl Format {
                 found: frame_bytes,
             });
         }
-        let (channels, origin) = match stated {
-            Some(stated) => (stated.map(count), Origin::Stated),
+        let channels = match stated {
+            Some(stated) => stated
+                .map(count)
+                .ok_or(HeaderError::BFormatChannels(count))?,
             None => map_of_count(count),
         };
         Ok(Self {
             spec: SignalSpec::new(channels, rate),
-            origin,
             sample,
             frame_bytes,
         })

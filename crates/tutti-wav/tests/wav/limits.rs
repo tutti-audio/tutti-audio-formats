@@ -82,8 +82,18 @@ fn a_rate_that_is_not_whole_hertz_is_refused() {
             Some(SpecError::SampleRate(rate))
         );
     }
-    let fastest = SampleRate::from_hz(u32::MAX).unwrap();
-    assert!(Encoder::<i16>::new(SignalSpec::new(ChannelMap::MONO, fastest)).is_ok());
+}
+
+/// The bytes of a second are a 32-bit field, and always the product of the rate and a frame's.
+#[test]
+fn a_second_fits_its_field() {
+    let at = |hz| SignalSpec::new(ChannelMap::MONO, SampleRate::from_hz(hz).unwrap());
+    let header = Encoder::<i16>::new(at(0x7FFF_FFFF)).unwrap().header();
+    assert_eq!(u32_at(header.as_slice(), 28), 0xFFFF_FFFE);
+    assert_eq!(
+        Encoder::<i16>::new(at(0x8000_0000)).err(),
+        Some(SpecError::ByteRate)
+    );
 }
 
 /// The bytes of a frame are a 16-bit field: 32767 channels of 16 bits.

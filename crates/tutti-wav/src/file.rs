@@ -3,7 +3,9 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use tutti_buffers::{AnyAudioBuf, AudioBuf, I24, Interleaved, InterleavedMut, SampleFormat};
+use tutti_buffers::{
+    AnyAudioBuf, AudioBuf, I24, Interleaved, InterleavedMut, Origin, SampleFormat,
+};
 use tutti_units::{Frame, Samples};
 
 use crate::{DecodeError, EncodeError, Encoder, Header, HeaderError, WavSample};
@@ -86,7 +88,7 @@ fn samples<S: WavSample>(file: &[u8], header: Header) -> Result<AudioBuf<S>, Dec
 
     let spec = header.spec();
     let channels = spec.channels.channels();
-    let mut audio = AudioBuf::with_spec(spec, header.origin());
+    let mut audio = AudioBuf::with_spec(spec, Origin::Stated);
     audio.reserve(Samples::saturating_from(header.frames().get()));
     let mut chunk = vec![S::SILENCE; CHUNK * channels.count()];
     for bytes in bytes.chunks(size_of_val(chunk.as_slice())) {

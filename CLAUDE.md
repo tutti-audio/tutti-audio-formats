@@ -21,6 +21,7 @@ cargo deny check
 
 ## Scope
 
+- A crate follows its format's published specification, which its README names. What another codec or an earlier version of this one did is no reason for a choice.
 - One crate per format, named for it. No crate depends on another here, and there is no shared crate: the types formats have in common are `tutti-buffers`'. A trait over formats waits for a second generic user.
 - An encoder takes samples in the file's own format and never converts, dithers, resamples or reorders them.
 - An encoder does no I/O and names no path: it appends bytes and hands back the header.
