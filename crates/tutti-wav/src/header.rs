@@ -170,7 +170,8 @@ impl Header {
     ///
     /// The channel map is [`Discrete`] if the file does not specify the speakers. This includes
     /// every plain PCM file with more than two channels, for which WAV does not define the
-    /// speakers.
+    /// speakers, and files with speakers for more than 64 channels, which a channel map cannot
+    /// hold.
     ///
     /// [`Discrete`]: tutti_buffers::ChannelMap::Discrete
     #[must_use]

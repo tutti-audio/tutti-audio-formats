@@ -216,6 +216,10 @@ impl<S: WavSample> Encoder<S> {
     /// returned encoder describes those frames, so this method can also repair a file whose header
     /// was never updated.
     ///
+    /// The file must have been written by an encoder with the same `spec` and sample format. Write
+    /// the next block directly after the existing frames, at `position * bytes_per_frame` bytes
+    /// after the header, not at the end of the file: a finished file can end with a padding byte.
+    ///
     /// # Errors
     ///
     /// Returns [`EncodeError::Spec`] if a WAV file cannot represent `spec` exactly, or
@@ -363,7 +367,8 @@ impl<S: WavSample> Encoder<S> {
             header.extend_from_slice(&guid_suffix);
         }
 
-        // A `fact` chunk is required for every format other than PCM.
+        // A `fact` chunk is required for formats other than PCM. Integer samples are PCM, also in an
+        // extensible file.
         if S::IS_FLOAT {
             header.extend_from_slice(b"fact");
             header.push_u32(4);

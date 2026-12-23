@@ -106,7 +106,11 @@ fn decode_samples<S: WavSample>(file: &[u8], header: Header) -> Result<AudioBuf<
     let channel_count = header.spec().channels.channels();
     let mut audio = AudioBuf::with_spec(header.spec(), Origin::Stated);
     audio.reserve(Samples::saturating_from(header.frames().get()));
-    let mut samples = vec![S::SILENCE; FRAMES_PER_BLOCK * channel_count.count()];
+    // The header is not trusted, so do not allocate more than the file needs.
+    let frames_per_block = Samples::saturating_from(header.frames().get())
+        .get()
+        .clamp(1, FRAMES_PER_BLOCK);
+    let mut samples = vec![S::SILENCE; frames_per_block * channel_count.count()];
     for bytes in data.chunks(samples.len() * bytes_per_sample::<S>()) {
         let samples = &mut samples[..bytes.len() / bytes_per_sample::<S>()];
         let block = InterleavedMut::new(samples, channel_count)

@@ -2,9 +2,9 @@
 
 use tutti_buffers::{ChannelCount, ChannelMap, I24, Interleaved, InterleavedMut, SignalSpec};
 use tutti_units::{Frame, SampleRate, Samples};
-use tutti_wav::{DecodeError, EncodeError, Encoder, Header, SpecError, encode};
+use tutti_wav::{DecodeError, EncodeError, Encoder, Header, SpecError, decode, encode};
 
-use crate::{discrete, read_u32, spec, test_audio};
+use crate::{discrete, read_u32, spec, test_audio, test_samples};
 
 /// The maximum number of frames in a mono 16-bit file.
 ///
@@ -36,6 +36,22 @@ fn max_frames() {
     let header = encoder.finish(&mut buf);
     assert_eq!(read_u32(header.as_bytes(), 40), 4_294_967_258, "data size");
     assert_eq!(read_u32(header.as_bytes(), 4), 4_294_967_294, "RIFF size");
+}
+
+/// The padding byte of a finished file must be overwritten.
+#[test]
+fn resume_after_padding() {
+    let mut file = encode(&test_audio::<u8>(spec(ChannelMap::MONO), 3)).unwrap();
+    let mut encoder = Encoder::<u8>::resume(spec(ChannelMap::MONO), Frame::new(3)).unwrap();
+    file.truncate(encoder.header().as_bytes().len() + 3);
+    encoder.encode(Interleaved::mono(&[40]), &mut file).unwrap();
+    let header = encoder.finish(&mut file);
+    file[..44].copy_from_slice(header.as_bytes());
+
+    let audio = decode(&file).unwrap().into_audio_buf::<u8>();
+    let samples = audio.as_planes().plane(0).to_vec();
+    assert_eq!(samples[..3], test_samples::<u8>(ChannelCount::MONO, 3));
+    assert_eq!(samples[3..], [40]);
 }
 
 /// Another 8-bit frame would fit, but its padding byte would not.
