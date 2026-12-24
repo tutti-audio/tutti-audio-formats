@@ -6,7 +6,8 @@ use core::ops::Range;
 
 use tutti_units::{Cents, Frame};
 
-use crate::header::read_u32;
+use crate::chunk::Chunk;
+use crate::header::{read_u32, stated_file_len};
 
 /// The size of the fields of a `smpl` chunk before its loops, in bytes.
 const FIELDS_LEN: u64 = 36;
@@ -40,10 +41,20 @@ pub enum InstrumentError {
     },
 }
 
-/// An invalid field of an instrument, which does not affect the other fields.
+/// A problem of an instrument that does not prevent using its valid fields.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum InstrumentFault {
+    /// The file does not have the size that its header states.
+    ///
+    /// The instrument was found, but the file may be incomplete or not updated correctly.
+    #[error("the file has {found} bytes, but its header states {stated}")]
+    FileLenMismatch {
+        /// The size that the header states, in bytes.
+        stated: u64,
+        /// The size of the file, in bytes.
+        found: u64,
+    },
     /// The base note is not a MIDI note, which is between 0 and 127.
     #[error("the base note {0} is not between 0 and 127")]
     InvalidBaseNote(u32),
@@ -102,6 +113,8 @@ pub struct Instrument {
     /// The valid loops, in the order of the file.
     pub loops: Vec<Loop>,
     /// The invalid fields, in the order of the file.
+    ///
+    /// A wrong size of the file is also a fault.
     pub faults: Vec<InstrumentFault>,
 }
 
@@ -142,8 +155,14 @@ impl Instrument {
     /// Parses the instrument in a WAV file.
     ///
     /// `file` is the whole file, because the instrument usually follows the samples. Returns `None`
-    /// if the file has no `smpl` chunk. Only the first one is used, and anything after the end of the
-    /// `RIFF` chunk is ignored.
+    /// if the file has no `smpl` chunk. Only the first one is used.
+    ///
+    /// The chunks are read up to the end of `file`, even if the header states another size: some
+    /// programs append the instrument without updating it. A different size is a
+    /// [fault](InstrumentFault::FileLenMismatch). If there is no instrument, compare the size with
+    /// [`Header::stated_file_len`](crate::Header::stated_file_len).
+    ///
+    /// Incomplete chunks after the stated end are ignored, except those of the instrument.
     ///
     /// # Errors
     ///
@@ -153,22 +172,34 @@ impl Instrument {
         if !file.starts_with(b"RIFF") || file.get(8..12) != Some(b"WAVE") {
             return Err(InstrumentError::NotWav);
         }
-        let riff_end = 8 + u64::from(read_u32(file, 4));
-        let mut chunk_start = 12;
-        while chunk_start < riff_end {
-            let body_start = chunk_start + 8;
-            // Some programs store the size of the whole file, which is 8 bytes too large. Such a
-            // file is complete, because only an empty chunk would fit in the missing bytes.
-            if riff_end <= body_start && (file.len() as u64) < body_start {
-                break;
+        let stated_len = stated_file_len(file);
+        let file_len = file.len() as u64;
+        let mut offset = Chunk::FIRST;
+        while offset < file_len {
+            let chunk = Chunk::parse(file, offset);
+            if let Some(chunk) = &chunk
+                && &chunk.id == b"smpl"
+            {
+                let mut instrument = Self::parse_chunk(file, chunk.start, chunk.len)?;
+                if stated_len != file_len {
+                    let fault = InstrumentFault::FileLenMismatch {
+                        stated: stated_len,
+                        found: file_len,
+                    };
+                    instrument.faults.insert(0, fault);
+                }
+                return Ok(Some(instrument));
             }
-            let chunk_header = read_slice(file, chunk_start, 8)?;
-            let chunk_len = read_u32(chunk_header, 4);
-            if chunk_header.starts_with(b"smpl") {
-                return Self::parse_chunk(file, body_start, chunk_len).map(Some);
+            let needed = chunk.as_ref().map_or(offset + 8, Chunk::end);
+            if needed > file_len {
+                // The contents would be after the stated end, so these are other bytes, such as an ID3
+                // tag.
+                if offset + 8 >= stated_len {
+                    break;
+                }
+                return Err(InstrumentError::Truncated { needed });
             }
-            // Chunks are padded to an even length.
-            chunk_start = body_start + u64::from(chunk_len).next_multiple_of(2);
+            offset = chunk.map_or(file_len, |chunk| chunk.next());
         }
         Ok(None)
     }

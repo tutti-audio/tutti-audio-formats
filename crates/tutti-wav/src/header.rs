@@ -4,6 +4,7 @@ use tutti_buffers::{ChannelCount, SampleFormat, SignalSpec};
 use tutti_units::{Frame, SampleRate};
 
 use crate::channel_layout::{ChannelLayout, default_channel_map};
+use crate::chunk::Chunk;
 use crate::{DecodeError, Decoder, WavSample};
 
 /// The format tag of integer PCM (`WAVE_FORMAT_PCM`).
@@ -112,6 +113,7 @@ pub struct Header {
     format: FormatChunk,
     data_start: u64,
     data_len: u64,
+    stated_file_len: u64,
 }
 
 impl Header {
@@ -120,6 +122,9 @@ impl Header {
     /// `bytes` can be the whole file or only the start of it. The header ends where the samples
     /// begin. It is usually shorter than 100 bytes, but can be longer if the file stores metadata
     /// before the samples.
+    ///
+    /// The size of the file that the header states does not affect the result, because it is often
+    /// wrong. [`stated_file_len`](Self::stated_file_len) returns it.
     ///
     /// # Errors
     ///
@@ -133,26 +138,25 @@ impl Header {
             return Err(HeaderError::NotWav);
         }
         let mut format = None;
-        let mut chunk_start = 12;
+        let mut offset = Chunk::FIRST;
         loop {
-            let chunk_header: [u8; 8] = read_array(bytes, chunk_start)?;
-            let chunk_len = read_u32(&chunk_header, 4);
-            let body_start = chunk_start + 8;
-            match &chunk_header[..4] {
+            let chunk =
+                Chunk::parse(bytes, offset).ok_or(HeaderError::Truncated { needed: offset + 8 })?;
+            match &chunk.id {
                 b"fmt " if format.is_none() => {
-                    format = Some(FormatChunk::parse(bytes, body_start, chunk_len)?);
+                    format = Some(FormatChunk::parse(bytes, chunk.start, chunk.len)?);
                 }
                 b"data" => {
                     return Ok(Self {
                         format: format.ok_or(HeaderError::MissingFormatChunk)?,
-                        data_start: body_start,
-                        data_len: u64::from(chunk_len),
+                        data_start: chunk.start,
+                        data_len: u64::from(chunk.len),
+                        stated_file_len: stated_file_len(bytes),
                     });
                 }
                 _ => {}
             }
-            // Chunks are padded to an even length.
-            chunk_start = body_start + u64::from(chunk_len).next_multiple_of(2);
+            offset = chunk.next();
         }
     }
 
@@ -164,6 +168,17 @@ impl Header {
     pub fn with_file_len(mut self, file_len: u64) -> Self {
         self.data_len = self.data_len.min(file_len.saturating_sub(self.data_start));
         self
+    }
+
+    /// Returns the size of the file that the header states, in bytes.
+    ///
+    /// This is the size of the `RIFF` chunk with its header. It differs from the size of the actual
+    /// file if the file is incomplete, if a program appended data without updating the header, or if
+    /// the size was not known when the header was written. In the last case it is often 8 or
+    /// 4,294,967,303 bytes, for a stored size of 0 or `u32::MAX`.
+    #[must_use]
+    pub const fn stated_file_len(&self) -> u64 {
+        self.stated_file_len
     }
 
     /// Returns the channel map and sample rate.
@@ -323,6 +338,11 @@ fn read_array<const N: usize>(bytes: &[u8], offset: u64) -> Result<[u8; N], Head
         .ok_or(HeaderError::Truncated {
             needed: offset + N as u64,
         })
+}
+
+/// Returns the size of the file that its first 8 bytes state, in bytes.
+pub(crate) fn stated_file_len(bytes: &[u8]) -> u64 {
+    8 + u64::from(read_u32(bytes, 4))
 }
 
 fn read_u16(bytes: &[u8], offset: usize) -> u16 {

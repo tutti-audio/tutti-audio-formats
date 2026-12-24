@@ -3,7 +3,7 @@
 use std::num::NonZeroU32;
 
 use tutti_units::{Cents, Frame};
-use tutti_wav::{Instrument, InstrumentError, InstrumentFault, LoopKind, decode};
+use tutti_wav::{Header, Instrument, InstrumentError, InstrumentFault, LoopKind, decode};
 
 use crate::parse_header::{format_chunk, wav_file};
 
@@ -80,6 +80,25 @@ fn base_note_and_loops() {
         play_counts,
         [NonZeroU32::new(3), None, NonZeroU32::new(1), None]
     );
+}
+
+/// `instrument.wav` was written by libsndfile 1.2.2, with loops that end before frames 9 and 5.
+#[test]
+fn file_of_another_program() {
+    let file = include_bytes!("../data/instrument.wav");
+    let instrument = Instrument::parse(file).unwrap().unwrap();
+    assert_eq!(instrument.base_note, Some(61));
+    assert_eq!(instrument.base_note_offset, Cents::new(25.0));
+    let [first, second] = &instrument.loops[..] else {
+        panic!("the file has two loops");
+    };
+    assert_eq!(first.kind, LoopKind::Forward);
+    assert_eq!(first.frames, Frame::new(2)..Frame::new(9));
+    assert_eq!(first.play_count, None);
+    assert_eq!(second.kind, LoopKind::Alternating);
+    assert_eq!(second.frames, Frame::new(3)..Frame::new(5));
+    assert_eq!(second.play_count, NonZeroU32::new(3));
+    assert_eq!(instrument.faults, []);
 }
 
 #[test]
@@ -169,25 +188,65 @@ fn short_chunks() {
     }
 }
 
-/// Some programs store the size of the whole file, instead of the size after this field.
+/// The stored size does not change which chunks are read, but a wrong one is a fault.
 #[test]
-fn size_of_the_whole_file() {
-    let mut file = file_with(&sampler_chunk(60, 0, &[]));
-    let file_len = file.len() as u32;
-    file[4..8].copy_from_slice(&file_len.to_le_bytes());
-    assert!(Instrument::parse(&file).unwrap().is_some());
+fn size_of_the_file() {
+    let sampler_chunk = sampler_chunk(128, 0, &[[0, 0, 1, 0, 0]]);
+    let mut file = file_with(&sampler_chunk);
+    let found = file.len() as u64;
+    let exact = found as u32 - 8;
+    // The size before the `smpl` chunk was appended.
+    let old = exact - 8 - sampler_chunk.len() as u32;
+    for stored in [exact, 0, 4, old, exact - 1, exact + 8, u32::MAX] {
+        file[4..8].copy_from_slice(&stored.to_le_bytes());
+        let stated = u64::from(stored) + 8;
+        let header = Header::parse(&file).unwrap();
+        assert_eq!(header.stated_file_len(), stated);
+        assert_eq!(header.frames(), Frame::new(2));
 
-    let end = file.len() - 44;
-    file.truncate(end);
-    file[4..8].copy_from_slice(&(end as u32).to_le_bytes());
-    assert_eq!(Instrument::parse(&file), Ok(None));
-    file[4..8].copy_from_slice(&(end as u32 + 1).to_le_bytes());
-    assert_eq!(
+        let mut faults = vec![InstrumentFault::InvalidBaseNote(128)];
+        if stored != exact {
+            faults.insert(0, InstrumentFault::FileLenMismatch { stated, found });
+        }
+        let instrument = Instrument::parse(&file).unwrap().unwrap();
+        assert_eq!(instrument.loops.len(), 1);
+        assert_eq!(instrument.faults, faults, "stored size {stored}");
+    }
+}
+
+/// Bytes after the stated end are not an error, even if they look like an incomplete chunk.
+#[test]
+fn bytes_after_the_stated_end() {
+    let file = wav_file(&[(b"fmt ", &format_chunk(1, 1, 2, 16)), (b"data", &[1, 0])]);
+    for bytes in [&b"TAG"[..], b"TAG with a title"] {
+        let file = [&file, bytes].concat();
+        assert_eq!(Instrument::parse(&file), Ok(None));
+    }
+    // Before the stated end, it is an incomplete chunk.
+    let mut file = [&file, &b"TAG with a title"[..]].concat();
+    let stored = file.len() as u32 - 8;
+    file[4..8].copy_from_slice(&stored.to_le_bytes());
+    assert!(matches!(
         Instrument::parse(&file),
-        Err(InstrumentError::Truncated {
-            needed: end as u64 + 8
-        })
-    );
+        Err(InstrumentError::Truncated { .. })
+    ));
+}
+
+/// The stated size can include a few bytes that are too few for a chunk, or a missing padding byte.
+#[test]
+fn end_of_the_file() {
+    let format = format_chunk(1, 1, 1, 8);
+    let file = wav_file(&[(b"fmt ", &format), (b"data", &[1, 2])]);
+    for extra in 1..8 {
+        let mut file = file.clone();
+        file.resize(file.len() + extra, 0);
+        let stored = file.len() as u32 - 8;
+        file[4..8].copy_from_slice(&stored.to_le_bytes());
+        assert_eq!(Instrument::parse(&file), Ok(None), "{extra} bytes");
+    }
+    let mut file = wav_file(&[(b"fmt ", &format), (b"data", &[1, 2, 3])]);
+    assert_eq!(file.pop(), Some(0));
+    assert_eq!(Instrument::parse(&file), Ok(None));
 }
 
 #[test]
@@ -225,7 +284,14 @@ fn incomplete_files() {
             Err(InstrumentError::NotWav)
         );
     }
-    for len in 12..file.len() {
+    // Between chunks, only the stated size shows that the file is incomplete.
+    let chunk_starts = [12, 36, 48];
+    for len in chunk_starts {
+        assert_eq!(Instrument::parse(&file[..len]), Ok(None));
+    }
+    let header = Header::parse(&file[..48]).unwrap();
+    assert_eq!(header.stated_file_len(), file.len() as u64);
+    for len in (12..file.len()).filter(|len| !chunk_starts.contains(len)) {
         let Err(InstrumentError::Truncated { needed }) = Instrument::parse(&file[..len]) else {
             panic!("{len} bytes are not enough");
         };
