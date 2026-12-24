@@ -13,14 +13,24 @@ use std::io::Cursor;
 use gungraun::{library_benchmark, library_benchmark_group, main};
 use tutti_audio_formats_benchmarks::{Decoder, MUSIC_FLAC, MUSIC_MP3, MUSIC_OGG, music};
 use tutti_buffers::{
-    AnyAudioBuf, AudioBuf, ChannelMap, Interleaved, Origin, PlanesBuf, SignalSpec,
+    AnyAudioBuf, AudioBuf, ChannelMap, Interleaved, Origin, PlanesBuf, Sample, SignalSpec,
 };
 use tutti_units::{Frame, SampleRate};
+use tutti_vorbis::Quality;
 
 fn audio() -> AudioBuf<i16> {
+    audio_buf(&music(100_000))
+}
+
+fn float_audio() -> AudioBuf<f32> {
+    let samples = music(100_000).into_iter();
+    let samples: Vec<_> = samples.map(|sample| f32::from(sample) / 32768.0).collect();
+    audio_buf(&samples)
+}
+
+fn audio_buf<S: Sample>(samples: &[S]) -> AudioBuf<S> {
     let spec = SignalSpec::new(ChannelMap::STEREO, SampleRate::HZ_44100);
-    let samples = music(100_000);
-    let block = Interleaved::new(&samples, spec.channels.channels()).unwrap();
+    let block = Interleaved::new(samples, spec.channels.channels()).unwrap();
     AudioBuf::from_parts(PlanesBuf::from_interleaved(block), spec, Origin::Stated).unwrap()
 }
 
@@ -85,6 +95,12 @@ fn encode_flac(audio: AudioBuf<i16>) -> Vec<u8> {
 }
 
 #[library_benchmark]
+#[bench::audio(float_audio())]
+fn encode_vorbis(audio: AudioBuf<f32>) -> Vec<u8> {
+    tutti_vorbis::encode(black_box(&audio), Quality::new(0.5).unwrap()).unwrap()
+}
+
+#[library_benchmark]
 #[bench::audio(audio())]
 fn encode_wav(audio: AudioBuf<i16>) -> Vec<u8> {
     tutti_wav::encode(black_box(&audio)).unwrap()
@@ -117,6 +133,7 @@ library_benchmark_group!(
         decode,
         seek,
         encode_flac,
+        encode_vorbis,
         encode_wav,
         encode_aiff,
         decode_wav,
