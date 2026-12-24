@@ -29,8 +29,8 @@ debug_assert_with_mut_call = "warn"
 [workspace.dependencies]
 # Pinned by revision of their repositories until they are on crates.io. `tutti-units` is the
 # revision `tutti-buffers` pins, or their types do not unify.
-tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "898db6df32dca2a4058cda05138debe214450968", version = "0.1.0", default-features = false }
-tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "0ff6aa07ce3b47aff8c9daa6374da4c527e5d0e4", version = "0.1.0", default-features = false }
+tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "6b6103b60c386cda41a25a20eab3824edba67e45", version = "0.1.0", default-features = false }
+tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "6dbc46f1d487a0f70e2555514f097f1fdb8f4acd", version = "0.1.0", default-features = false }
 # The mathematical functions that `core` does not have.
 libm = "0.2.15"
 # `no_std`: the `Error` derive of the crates' error types, with core's `Error`.
