@@ -37,8 +37,6 @@ let decoder = Decoder::new(SliceReader::new(file))?;
 # Ok::<(), tutti_flac::DecodeError>(())
 ```
 
-The target needs 64-bit atomic operations, which a dependency uses. Many small microcontrollers, such as the Cortex-M4, do not have them.
-
 The same code also works with `std`, for example if another crate enables the feature.
 
 ## Supported files
