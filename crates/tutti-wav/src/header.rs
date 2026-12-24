@@ -4,7 +4,7 @@ use tutti_buffers::{ChannelCount, SampleFormat, SignalSpec};
 use tutti_units::{Frame, SampleRate, Samples};
 
 use crate::channel_layout::{ChannelLayout, default_channel_map};
-use crate::chunk::{ChunkError, ChunkReader, FILE_IDS, read_u32};
+use crate::chunk::{ChunkError, ChunkRange, ChunkReader, FILE_IDS, read_u32};
 use crate::compression::{Adpcm, PREDICTORS};
 use crate::{Compression, DecodeError, Decoder, WavSample};
 
@@ -59,6 +59,18 @@ pub enum HeaderError {
         expected: u64,
         /// The size of the chunk, in bytes.
         found: u32,
+    },
+    /// The samples are in a wave list. Use [`segments`](crate::segments) to decode them.
+    #[error("the samples are in a wave list")]
+    WaveList,
+    /// A chunk of silence is too short for its length.
+    #[error("a `slnt` chunk of {0} bytes is too short")]
+    SilenceChunkTooShort(u64),
+    /// A chunk in a wave list is larger than the rest of the list.
+    #[error("a chunk at byte {position} ends after the wave list")]
+    ChunkExceedsWaveList {
+        /// The position of the chunk in the file, in bytes.
+        position: u64,
     },
     /// There is no `fmt ` chunk before the `data` chunk.
     #[error("there is no `fmt ` chunk before the `data` chunk")]
@@ -178,8 +190,9 @@ impl Header {
     ///
     /// # Errors
     ///
-    /// Returns [`HeaderError::Truncated`] if `bytes` ends before the header does. Returns another
-    /// error if the header is invalid or not supported.
+    /// Returns [`HeaderError::Truncated`] if `bytes` ends before the header does, or
+    /// [`HeaderError::WaveList`] if the samples are in a wave list. Returns another error if the
+    /// header is invalid or not supported.
     pub fn parse(bytes: &[u8]) -> Result<Self, HeaderError> {
         // Compare the bytes that are present, so that other files are rejected early.
         let file_id = &bytes[..bytes.len().min(4)];
@@ -188,6 +201,16 @@ impl Header {
             return Err(HeaderError::NotWav);
         }
         let chunks = ChunkReader::new(bytes)?;
+        let (header, is_wave_list) = Self::find(&chunks)?;
+        if is_wave_list {
+            return Err(HeaderError::WaveList);
+        }
+        Ok(header)
+    }
+
+    /// Returns the header with the first `data` chunk or wave list, and whether it is a wave list.
+    pub(crate) fn find(chunks: &ChunkReader<'_>) -> Result<(Self, bool), HeaderError> {
+        let bytes = chunks.bytes;
         let mut format = None;
         let mut stated_frames = None;
         let mut offset = ChunkReader::FIRST;
@@ -203,14 +226,21 @@ impl Header {
                     let frames = read_array(bytes, chunk.start)?;
                     stated_frames = Some(chunks.stated_frames(u32::from_le_bytes(frames)));
                 }
-                b"data" => {
-                    return Ok(Self {
-                        format: format.ok_or(HeaderError::MissingFormatChunk)?,
-                        data_start: chunk.start,
-                        data_len: chunk.end() - chunk.start,
-                        stated_frames,
-                        stated_file_len: chunks.stated_file_len(),
-                    });
+                b"data" | b"LIST" => {
+                    let is_wave_list = &chunk.id == b"LIST";
+                    // The other lists have texts.
+                    if !is_wave_list
+                        || chunk.len >= 4 && read_array(bytes, chunk.start)? == *b"wavl"
+                    {
+                        let header = Self {
+                            format: format.ok_or(HeaderError::MissingFormatChunk)?,
+                            data_start: chunk.start,
+                            data_len: chunk.end() - chunk.start,
+                            stated_frames,
+                            stated_file_len: chunks.stated_file_len(),
+                        };
+                        return Ok((header, is_wave_list));
+                    }
                 }
                 _ => {}
             }
@@ -225,6 +255,15 @@ impl Header {
     #[must_use]
     pub fn with_file_len(mut self, file_len: u64) -> Self {
         self.data_len = self.data_len.min(file_len.saturating_sub(self.data_start));
+        self
+    }
+
+    /// Returns this header with the samples of a `data` chunk in its wave list.
+    pub(crate) fn with_chunk(mut self, chunk: &ChunkRange) -> Self {
+        self.data_start = chunk.start;
+        self.data_len = chunk.end() - chunk.start;
+        // This is the number of all frames in the list.
+        self.stated_frames = None;
         self
     }
 
@@ -518,7 +557,10 @@ fn parse_adpcm_fields(
 }
 
 /// Reads `N` bytes of the file, starting at `offset`.
-fn read_array<const N: usize>(bytes: &[u8], offset: u64) -> Result<[u8; N], HeaderError> {
+pub(crate) fn read_array<const N: usize>(
+    bytes: &[u8],
+    offset: u64,
+) -> Result<[u8; N], HeaderError> {
     usize::try_from(offset)
         .ok()
         .and_then(|offset| bytes.get(offset..)?.first_chunk())

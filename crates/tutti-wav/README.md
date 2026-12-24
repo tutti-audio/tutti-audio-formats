@@ -45,6 +45,7 @@ tutti-wav = { version = "0.1", default-features = false }
 
 - **Sample formats:** `u8`, `i16`, `I24`, `i32`, `f32` and `f64`.
 - **Compressed formats:** A-law, µ-law, Microsoft ADPCM and IMA ADPCM. They are decoded as `i16`. ADPCM with an extensible header is not supported.
+- **Wave lists:** files with several `data` chunks and silence between them can be decoded with `segments`, but not with `decode` and `Reader`.
 - **Channel maps:** speakers in the order of the WAV channel mask, `ChannelMap::Discrete`, and Furse-Malham ambisonics up to third order, also with fewer or no vertical components. Other channel maps return an error, including `SoundSystem::Surround71`, which has its side speakers before its back speakers. Ambisonic files should have the extension `.amb`.
 - **Sample rates:** whole numbers of hertz.
 - **File size:** up to 4 GiB, or more in the RF64 variant of the format, which `Encoder::new_rf64` encodes. BW64 files can be decoded.
@@ -53,7 +54,7 @@ WAV does not define the speakers of a plain PCM file with more than two channels
 
 ## Specifications
 
-- [Multimedia Programming Interface and Data Specifications 1.0](https://www.mmsp.ece.mcgill.ca/Documents/AudioFormats/WAVE/Docs/riffmci.pdf) (1991): the RIFF structure, the PCM format and the `INFO` list. Wave lists (`wavl`) are not supported.
+- [Multimedia Programming Interface and Data Specifications 1.0](https://www.mmsp.ece.mcgill.ca/Documents/AudioFormats/WAVE/Docs/riffmci.pdf) (1991): the RIFF structure, the PCM format and the `INFO` list.
 - [New Multimedia Data Types and Data Techniques](https://www.mmsp.ece.mcgill.ca/Documents/AudioFormats/WAVE/Docs/RIFFNEW.pdf) (1994): the `fact` and `smpl` chunks, and the compressed formats.
 - [Recommendation ITU-T G.711](https://www.itu.int/rec/T-REC-G.711) (1988): A-law and µ-law.
 - [Multiple Channel Audio Data and WAVE Files](https://learn.microsoft.com/en-us/previous-versions/windows/hardware/design/dn653308(v=vs.85)): `WAVE_FORMAT_EXTENSIBLE` and the channel mask.

@@ -267,6 +267,57 @@ pub fn check_wav_file(file: &[u8]) {
     }
     check_wav_metadata(file);
     check_wav_samples(file);
+    check_wav_segments(file);
+}
+
+/// Checks that all parts of `file` are in it and can be decoded.
+fn check_wav_segments(file: &[u8]) {
+    let header = tutti_wav::Header::parse(file);
+    let Ok(segments) = tutti_wav::segments(file) else {
+        assert!(header.is_err());
+        return;
+    };
+    if let Ok(header) = header {
+        let mut segments = segments.clone();
+        if let Some(Ok(segment)) = segments.next() {
+            assert_eq!(segment, tutti_wav::Segment::Samples(header));
+        }
+        assert_eq!(segments.next(), None);
+    } else {
+        assert_eq!(header, Err(tutti_wav::HeaderError::WaveList));
+    }
+    let mut end = 0;
+    for segment in segments {
+        // Only the last item can be an error.
+        assert!(end < file.len() as u64);
+        let Ok(segment) = segment else {
+            end = u64::MAX;
+            continue;
+        };
+        if let tutti_wav::Segment::Samples(header) = segment {
+            let last = Frame::new(header.frames().get().saturating_sub(1));
+            macro_rules! decode_last {
+                ($($sample:ty),*) => {$(
+                    if let Ok(decoder) = header.decoder::<$sample>() {
+                        let range = decoder.byte_range(Frame::ZERO..header.frames());
+                        assert!(end < range.start && range.end <= file.len() as u64);
+                        end = range.end;
+                        let range = decoder.byte_range(last..header.frames());
+                        let bytes = &file[range.start as usize..range.end as usize];
+                        let channels = header.spec().channels.channels();
+                        let len = if bytes.is_empty() { 0 } else { channels.count() };
+                        let mut samples = vec![<$sample>::default(); len];
+                        let block = InterleavedMut::new(&mut samples, channels).unwrap();
+                        let result = decoder.decode(last, bytes, block);
+                        let is_damaged =
+                            matches!(result, Err(tutti_wav::DecodeError::InvalidBlock { .. }));
+                        assert!(result.is_ok() || is_damaged, "{result:?}");
+                    }
+                )*};
+            }
+            decode_last!(u8, i16, I24, i32, f32, f64);
+        }
+    }
 }
 
 file_check!(

@@ -7,7 +7,7 @@ use tutti_units::{Frame, Samples};
 
 use crate::chunk::{ChunkError, ChunkRange, ChunkReader, is_wav, read_u32, read_u64, until_null};
 use crate::metadata::{check_text, encode_chunk};
-use crate::{Header, MetadataError};
+use crate::{Header, HeaderError, MetadataError};
 
 /// The size of a cue point, in bytes.
 const CUE_POINT_LEN: usize = 24;
@@ -86,6 +86,9 @@ pub enum MarkerFault {
         /// The identifier of the chunk.
         chunk: [u8; 4],
     },
+    /// The file has a wave list, in which the positions of markers cannot be found.
+    #[error("the position of marker {0} in the wave list is not supported")]
+    InWaveList(u32),
     /// Several markers have this identifier.
     ///
     /// All of them are used, but only the first one can have a name, comment and length.
@@ -237,10 +240,9 @@ impl Markers {
             parse_rf64_markers(contents, &mut texts, &mut faults)
         } else {
             // The markers of a file with an invalid header are parsed as if it was not compressed.
-            let header = Header::parse(file).ok();
-            let header = header.filter(|header| header.compression().is_some());
+            let header = Header::parse(file);
             let contents = cue_points.unwrap_or(&[0; 4]);
-            let markers = parse_cue_points(contents, header.as_ref(), &mut texts, &mut faults);
+            let markers = parse_cue_points(contents, header, &mut texts, &mut faults);
             faults.extend(texts.into_keys().map(MarkerFault::MissingMarker));
             markers
         };
@@ -326,10 +328,10 @@ fn set_first<T>(field: &mut Option<T>, value: T) -> bool {
 
 /// Parses the contents of a `cue ` chunk, and removes the texts of its markers.
 ///
-/// `header` is that of a compressed file.
+/// `header` is that of the file.
 fn parse_cue_points(
     contents: &[u8],
-    header: Option<&Header>,
+    header: Result<Header, HeaderError>,
     texts: &mut BTreeMap<u32, Texts<'_>>,
     faults: &mut Vec<MarkerFault>,
 ) -> Vec<Marker> {
@@ -352,15 +354,22 @@ fn parse_cue_points(
         // Only the first marker with an identifier gets the texts.
         let texts = texts.remove(&id).unwrap_or_default();
         let chunk = [point[8], point[9], point[10], point[11]];
-        if &chunk != b"data" {
+        if &chunk != b"data" && header != Err(HeaderError::WaveList) {
             faults.push(MarkerFault::NotInSamples { id, chunk });
             continue;
         }
-        let block_start = header.map_or(0, |header| {
-            let block = u64::from(read_u32(point, 16)) / header.bytes_per_block();
-            block * header.frames_per_block().get() as u64
-        });
-        // The other fields are for several `data` chunks and playlists.
+        let block_start = match header {
+            Ok(header) if header.compression().is_some() => {
+                let block = u64::from(read_u32(point, 16)) / header.bytes_per_block();
+                block * header.frames_per_block().get() as u64
+            }
+            Err(HeaderError::WaveList) => {
+                faults.push(MarkerFault::InWaveList(id));
+                continue;
+            }
+            _ => 0,
+        };
+        // The other fields are for wave lists and playlists.
         let position = block_start + u64::from(read_u32(point, 20));
         markers.push(texts.into_marker(Frame::new(position)));
     }
