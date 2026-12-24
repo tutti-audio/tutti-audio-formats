@@ -132,7 +132,7 @@ impl AsRef<[u8]> for HeaderBytes {
 /// recording readable, overwrite the header periodically while encoding.
 ///
 /// Mono and stereo files of up to 16 bits use the plain PCM format. All other files use
-/// `WAVE_FORMAT_EXTENSIBLE`. The maximum file size is 4 GiB; RF64 is not supported.
+/// `WAVE_FORMAT_EXTENSIBLE`. The maximum file size is 4 GiB; RF64 files can only be decoded.
 ///
 /// # Examples
 ///

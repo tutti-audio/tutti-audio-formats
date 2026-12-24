@@ -113,7 +113,7 @@ fn not_a_wav_file() {
     assert_eq!(parse_error(b"RIFF\0\0\0\0AVI "), HeaderError::NotWav);
     assert_eq!(parse_error(b"RI"), HeaderError::Truncated { needed: 20 });
     assert_eq!(
-        parse_error(b"RF64\xFF\xFF\xFF\xFFWAVE"),
+        parse_error(b"RIFX\xFF\xFF\xFF\xFFWAVE"),
         HeaderError::NotWav
     );
     assert_eq!(

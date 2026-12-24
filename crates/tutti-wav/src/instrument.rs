@@ -6,8 +6,7 @@ use core::ops::Range;
 
 use tutti_units::{Cents, Frame};
 
-use crate::chunk::Chunk;
-use crate::header::{read_u32, stated_file_len};
+use crate::chunk::{Chunk, ChunkError, ChunkReader, FILE_IDS, read_u32};
 
 /// The size of the fields of a `smpl` chunk before its loops, in bytes.
 const FIELDS_LEN: u64 = 36;
@@ -22,7 +21,7 @@ const FRACTIONS_PER_UNIT: f64 = 4_294_967_296.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum InstrumentError {
-    /// The data does not start with the `RIFF` and `WAVE` identifiers.
+    /// The data does not start with `RIFF`, `RF64` or `BW64`, followed by `WAVE`.
     #[error("not a WAV file")]
     NotWav,
     /// The file ends too early.
@@ -31,14 +30,37 @@ pub enum InstrumentError {
         /// The minimum number of bytes needed, counted from the start of the file.
         needed: u64,
     },
+    /// The file has 64-bit sizes, but does not start with the `ds64` chunk that contains them.
+    #[error("there is no `ds64` chunk at the start of the file")]
+    MissingSizeChunk,
+    /// The `ds64` chunk is too short for its fields and table.
+    #[error("the `ds64` chunk has {found} bytes, but needs {expected}")]
+    SizeChunkTooShort {
+        /// The size needed, in bytes.
+        expected: u64,
+        /// The size of the chunk, in bytes.
+        found: u32,
+    },
     /// The `smpl` chunk is too short for its fields and loops.
     #[error("the `smpl` chunk has {found} bytes, but needs {expected}")]
     ChunkTooShort {
         /// The size needed for the fields and loops, in bytes.
         expected: u64,
         /// The size of the chunk, in bytes.
-        found: u32,
+        found: u64,
     },
+}
+
+impl From<ChunkError> for InstrumentError {
+    fn from(error: ChunkError) -> Self {
+        match error {
+            ChunkError::Truncated { needed } => Self::Truncated { needed },
+            ChunkError::MissingSizeChunk => Self::MissingSizeChunk,
+            ChunkError::SizeChunkTooShort { expected, found } => {
+                Self::SizeChunkTooShort { expected, found }
+            }
+        }
+    }
 }
 
 /// A problem of an instrument that does not prevent using its valid fields.
@@ -169,14 +191,16 @@ impl Instrument {
     /// Returns an error if `file` is not a WAV file, if it ends before the instrument is found, or
     /// if the `smpl` chunk is too short. An invalid field is not an error, but one of the [`faults`](Self::faults).
     pub fn parse(file: &[u8]) -> Result<Option<Self>, InstrumentError> {
-        if !file.starts_with(b"RIFF") || file.get(8..12) != Some(b"WAVE") {
+        let has_file_id = FILE_IDS.iter().any(|id| file.starts_with(*id));
+        if !has_file_id || file.get(8..12) != Some(b"WAVE") {
             return Err(InstrumentError::NotWav);
         }
-        let stated_len = stated_file_len(file);
+        let chunks = ChunkReader::new(file)?;
+        let stated_len = chunks.stated_file_len();
         let file_len = file.len() as u64;
-        let mut offset = Chunk::FIRST;
+        let mut offset = ChunkReader::FIRST;
         while offset < file_len {
-            let chunk = Chunk::parse(file, offset);
+            let chunk = chunks.chunk(offset);
             if let Some(chunk) = &chunk
                 && &chunk.id == b"smpl"
             {
@@ -205,9 +229,9 @@ impl Instrument {
     }
 
     /// Parses the chunk whose body is `len` bytes long and starts at `start`.
-    fn parse_chunk(file: &[u8], start: u64, len: u32) -> Result<Self, InstrumentError> {
+    fn parse_chunk(file: &[u8], start: u64, len: u64) -> Result<Self, InstrumentError> {
         let check_len = |expected| {
-            if u64::from(len) < expected {
+            if len < expected {
                 return Err(InstrumentError::ChunkTooShort {
                     expected,
                     found: len,

@@ -1,5 +1,9 @@
 # Bytes that the fuzzer rarely finds on its own.
 "RIFF"
+"RF64"
+"BW64"
+"ds64"
+"\xFF\xFF\xFF\xFF"
 "WAVE"
 "fmt "
 "data"
