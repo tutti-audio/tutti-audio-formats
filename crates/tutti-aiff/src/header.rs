@@ -1,10 +1,11 @@
 //! Parsing of the header of an AIFF file.
 
 use tutti_buffers::{ChannelCount, SampleFormat, SignalSpec};
-use tutti_units::{Frame, SampleRate};
+use tutti_units::{Frame, SampleRate, Samples};
 
 use crate::chunk::ChunkRange;
-use crate::{AiffSample, DecodeError, Decoder, channel_layout, extended};
+use crate::compression::{FRAMES_PER_PACKET, PACKET_LEN};
+use crate::{AiffSample, Compression, DecodeError, Decoder, channel_layout, extended};
 
 /// The version of the AIFF-C specification (`AIFCVersion1`).
 pub(crate) const AIFF_C_VERSION: u32 = 0xA280_5140;
@@ -48,7 +49,8 @@ pub enum HeaderError {
     },
     /// The compression type is not supported.
     ///
-    /// The supported types are `NONE`, `sowt`, `fl32`, `FL32`, `fl64` and `FL64`.
+    /// The supported types are `NONE`, `sowt`, `fl32`, `FL32`, `fl64`, `FL64` and those of
+    /// [`Compression`].
     #[error("compression type `{}` is not supported", .0.escape_ascii())]
     UnsupportedCompression([u8; 4]),
     /// The number of bits per sample is not between 1 and 32.
@@ -68,17 +70,46 @@ pub enum HeaderError {
     UnsupportedChannelLayout(u32),
 }
 
-/// The byte order of the samples.
+/// How the samples are stored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ByteOrder {
-    BigEndian,
-    LittleEndian,
+pub(crate) enum Encoding {
+    BigEndian(SampleFormat),
+    LittleEndian(SampleFormat),
+    Compressed(Compression),
+}
+
+impl Encoding {
+    /// Returns the number of frames that are stored together.
+    const fn frames_per_packet(self) -> usize {
+        match self {
+            Self::Compressed(Compression::ImaAdpcm) => FRAMES_PER_PACKET,
+            _ => 1,
+        }
+    }
+
+    /// Returns the size of these frames in bytes, which is not zero.
+    fn bytes_per_packet(self, channel_count: ChannelCount) -> u64 {
+        let bytes_per_channel = match self {
+            Self::BigEndian(sample_format) | Self::LittleEndian(sample_format) => {
+                match sample_format {
+                    SampleFormat::I8 => 1,
+                    SampleFormat::I16 => 2,
+                    SampleFormat::I24 => 3,
+                    SampleFormat::F64 => 8,
+                    _ => 4,
+                }
+            }
+            Self::Compressed(Compression::ALaw | Compression::MuLaw) => 1,
+            Self::Compressed(Compression::ImaAdpcm) => PACKET_LEN as u64,
+        };
+        channel_count.count() as u64 * bytes_per_channel
+    }
 }
 
 /// The parsed header of an AIFF file.
 ///
-/// The header describes the samples and where they are in the file. Every frame has the same size,
-/// so once the header is parsed, frames can be read in any order with a [`Decoder`].
+/// The header describes the samples and where they are in the file. Once it is parsed, frames can be
+/// read in any order with a [`Decoder`].
 ///
 /// # Examples
 ///
@@ -96,8 +127,7 @@ pub(crate) enum ByteOrder {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Header {
     spec: SignalSpec,
-    sample_format: SampleFormat,
-    byte_order: ByteOrder,
+    encoding: Encoding,
     frames: u64,
     data_start: u64,
     stated_file_len: u64,
@@ -171,10 +201,20 @@ impl Header {
         }
 
         let common = common.ok_or(HeaderError::MissingCommonChunk)?;
+        let frames_per_packet = common.encoding.frames_per_packet() as u64;
+        let bytes_per_packet = common.encoding.bytes_per_packet(common.channel_count);
+        let mut frames = u64::from(common.frames);
         let data_start = match sound_data {
             Some(sound_data) => {
-                let expected = u64::from(common.frames) * common.bytes_per_frame();
                 let found = sound_data.end.saturating_sub(sound_data.data_start);
+                // Many programs store the number of packets instead of the number of frames, and
+                // libsndfile half of it for stereo.
+                let packets = found / bytes_per_packet;
+                let is_in_last_packet = frames.div_ceil(frames_per_packet) >= packets;
+                if frames_per_packet > 1 && (frames == packets || !is_in_last_packet) {
+                    frames = packets * frames_per_packet;
+                }
+                let expected = frames.div_ceil(frames_per_packet) * bytes_per_packet;
                 if found < expected {
                     return Err(HeaderError::SoundDataChunkTooShort { expected, found });
                 }
@@ -189,9 +229,8 @@ impl Header {
         };
         Ok(Self {
             spec: SignalSpec::new(channel_map, common.sample_rate),
-            sample_format: common.sample_format,
-            byte_order: common.byte_order,
-            frames: u64::from(common.frames),
+            encoding: common.encoding,
+            frames,
             data_start,
             stated_file_len,
         })
@@ -204,7 +243,8 @@ impl Header {
     #[must_use]
     pub fn with_file_len(mut self, file_len: u64) -> Self {
         let data_len = file_len.saturating_sub(self.data_start);
-        self.frames = self.frames.min(data_len / self.bytes_per_frame());
+        let frames = data_len / self.bytes_per_packet() * self.frames_per_packet().get() as u64;
+        self.frames = self.frames.min(frames);
         self
     }
 
@@ -230,16 +270,43 @@ impl Header {
         self.spec
     }
 
-    /// Returns the format of the samples.
+    /// Returns the format of the samples. This is `i16` for a compressed file.
     #[must_use]
     pub const fn sample_format(&self) -> SampleFormat {
-        self.sample_format
+        match self.encoding {
+            Encoding::BigEndian(sample_format) | Encoding::LittleEndian(sample_format) => {
+                sample_format
+            }
+            Encoding::Compressed(_) => SampleFormat::I16,
+        }
+    }
+
+    /// Returns the compression format, or `None` if the samples are not compressed.
+    #[must_use]
+    pub const fn compression(&self) -> Option<Compression> {
+        match self.encoding {
+            Encoding::Compressed(compression) => Some(compression),
+            Encoding::BigEndian(_) | Encoding::LittleEndian(_) => None,
+        }
     }
 
     /// Returns the number of frames, which is also the position of the end of the file.
+    ///
+    /// The header of an ADPCM file states this number according to the specification, but many
+    /// programs store the number of packets instead. If the stated number is not that of a frame in
+    /// the last packet, or is the number of packets, this method returns the number of frames in all packets.
     #[must_use]
     pub const fn frames(&self) -> Frame {
         Frame::new(self.frames)
+    }
+
+    /// Returns the number of frames that can only be decoded together.
+    ///
+    /// This is 1, except for ADPCM. Each packet of ADPCM needs to be decoded from its start, so it is
+    /// faster to decode a multiple of this number of frames, starting at a multiple of it.
+    #[must_use]
+    pub const fn frames_per_packet(&self) -> Samples {
+        Samples::new(self.encoding.frames_per_packet())
     }
 
     /// Returns a decoder for the samples.
@@ -252,9 +319,8 @@ impl Header {
         Decoder::new(*self)
     }
 
-    /// Returns the byte order of the samples.
-    pub(crate) const fn byte_order(&self) -> ByteOrder {
-        self.byte_order
+    pub(crate) const fn encoding(&self) -> Encoding {
+        self.encoding
     }
 
     /// Returns the position of the first sample in the file, in bytes.
@@ -262,9 +328,11 @@ impl Header {
         self.data_start
     }
 
-    /// Returns the size of a frame in bytes, which is never zero.
-    pub(crate) fn bytes_per_frame(&self) -> u64 {
-        bytes_per_frame(self.spec.channels.channels(), self.sample_format)
+    /// Returns the size in bytes of the [`frames_per_packet`](Self::frames_per_packet), which is
+    /// never zero.
+    pub(crate) fn bytes_per_packet(&self) -> u64 {
+        self.encoding
+            .bytes_per_packet(self.spec.channels.channels())
     }
 }
 
@@ -277,9 +345,9 @@ struct SoundDataChunk {
 /// The contents of a `COMM` chunk.
 struct CommonChunk {
     channel_count: ChannelCount,
+    /// The number of frames, or of packets of ADPCM.
     frames: u32,
-    sample_format: SampleFormat,
-    byte_order: ByteOrder,
+    encoding: Encoding,
     sample_rate: SampleRate,
 }
 
@@ -302,24 +370,24 @@ impl CommonChunk {
             return Err(HeaderError::InvalidChannelCount(channel_count));
         }
         let bits_per_sample = read_u16(&fields, 6);
-        let sample_format = match &compression_type {
-            // Samples are stored in whole bytes. A narrower sample occupies the most significant
-            // bits, so reading the whole bytes gives the correct value.
-            b"NONE" | b"sowt" => match bits_per_sample {
-                1..=8 => SampleFormat::I8,
-                9..=16 => SampleFormat::I16,
-                17..=24 => SampleFormat::I24,
-                25..=32 => SampleFormat::I32,
-                _ => return Err(HeaderError::InvalidBitsPerSample(bits_per_sample)),
-            },
-            COMPRESSION_FLOAT_32 | b"FL32" => SampleFormat::F32,
-            COMPRESSION_FLOAT_64 | b"FL64" => SampleFormat::F64,
-            _ => return Err(HeaderError::UnsupportedCompression(compression_type)),
+        // Samples are stored in whole bytes. A narrower sample occupies the most significant bits, so
+        // reading the whole bytes gives the correct value.
+        let integer_format = match bits_per_sample {
+            1..=8 => Ok(SampleFormat::I8),
+            9..=16 => Ok(SampleFormat::I16),
+            17..=24 => Ok(SampleFormat::I24),
+            25..=32 => Ok(SampleFormat::I32),
+            _ => Err(HeaderError::InvalidBitsPerSample(bits_per_sample)),
         };
-        let byte_order = if &compression_type == b"sowt" {
-            ByteOrder::LittleEndian
-        } else {
-            ByteOrder::BigEndian
+        let encoding = match &compression_type {
+            b"NONE" => Encoding::BigEndian(integer_format?),
+            b"sowt" => Encoding::LittleEndian(integer_format?),
+            COMPRESSION_FLOAT_32 | b"FL32" => Encoding::BigEndian(SampleFormat::F32),
+            COMPRESSION_FLOAT_64 | b"FL64" => Encoding::BigEndian(SampleFormat::F64),
+            b"alaw" | b"ALAW" => Encoding::Compressed(Compression::ALaw),
+            b"ulaw" | b"ULAW" => Encoding::Compressed(Compression::MuLaw),
+            b"ima4" => Encoding::Compressed(Compression::ImaAdpcm),
+            _ => return Err(HeaderError::UnsupportedCompression(compression_type)),
         };
         let sample_rate = extended::decode(sample_rate)
             .and_then(SampleRate::new)
@@ -327,26 +395,10 @@ impl CommonChunk {
         Ok(Self {
             channel_count,
             frames: read_u32(&fields, 2),
-            sample_format,
-            byte_order,
+            encoding,
             sample_rate,
         })
     }
-
-    fn bytes_per_frame(&self) -> u64 {
-        bytes_per_frame(self.channel_count, self.sample_format)
-    }
-}
-
-fn bytes_per_frame(channel_count: ChannelCount, sample_format: SampleFormat) -> u64 {
-    let bytes_per_sample = match sample_format {
-        SampleFormat::I8 => 1,
-        SampleFormat::I16 => 2,
-        SampleFormat::I24 => 3,
-        SampleFormat::F64 => 8,
-        _ => 4,
-    };
-    channel_count.count() as u64 * bytes_per_sample
 }
 
 /// Returns `len` bytes of the file, starting at `offset`.

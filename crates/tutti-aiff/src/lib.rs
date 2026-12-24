@@ -10,6 +10,7 @@ extern crate std;
 mod channel_layout;
 mod chunk;
 mod chunks;
+mod compression;
 mod decoder;
 mod encoder;
 mod extended;
@@ -26,6 +27,7 @@ mod text_chunks;
 mod writer;
 
 pub use chunks::{Chunk, ChunkError, Chunks, chunks};
+pub use compression::Compression;
 pub use decoder::{DecodeError, Decoder};
 pub use encoder::{EncodeError, Encoder, HeaderBytes, SpecError};
 pub use file::{decode, encode};

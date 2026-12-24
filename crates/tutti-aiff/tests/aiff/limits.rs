@@ -119,7 +119,7 @@ fn block_shape_mismatch() {
     let decoder = header.decoder::<i16>().unwrap();
     let mut block = [7i16; 2];
     assert_eq!(
-        decoder.decode(&file[54..58], InterleavedMut::mono(&mut block)),
+        decoder.decode(Frame::ZERO, &file[54..58], InterleavedMut::mono(&mut block)),
         Err(DecodeError::ChannelCountMismatch {
             expected: mismatch.0,
             found: mismatch.1
@@ -127,7 +127,7 @@ fn block_shape_mismatch() {
     );
     let stereo = InterleavedMut::new(&mut block, ChannelCount::STEREO).unwrap();
     assert_eq!(
-        decoder.decode(&file[54..57], stereo),
+        decoder.decode(Frame::ZERO, &file[54..57], stereo),
         Err(DecodeError::LengthMismatch {
             expected: 4,
             found: 3
