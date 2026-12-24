@@ -41,3 +41,7 @@ cargo deny check
 - Never weaken a test to make it pass: fix the bug, or report the failure and its cause.
 - No test-only seams: a test uses the public API.
 - A change of a decoder or an encoder is fuzzed with `fuzz/run.sh <target>`. `fuzz/README.md` says when a run is believable.
+
+## Speed
+
+- A claim about speed names the command in `benchmarks/README.md` that shows it. A comparison with FFmpeg uses `compare speed`, never the `ffmpeg` command.
