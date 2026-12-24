@@ -34,8 +34,8 @@ pub enum SpecError {
     ByteRateTooHigh,
     /// A WAV file cannot represent the channel map.
     ///
-    /// Speakers must be in the order of the WAV channel mask, and ambisonics must be Furse-Malham
-    /// of order 1 to 3. Reorder the channels, or use [`ChannelMap::Discrete`] to store them
+    /// Speakers must be in the order of the WAV channel mask, and ambisonics must be Furse-Malham.
+    /// Reorder the channels, or use [`ChannelMap::Discrete`] to store them
     /// without speakers.
     #[error("a WAV file cannot represent the channel map")]
     UnsupportedChannelMap,

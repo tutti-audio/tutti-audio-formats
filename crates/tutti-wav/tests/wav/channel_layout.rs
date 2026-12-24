@@ -60,10 +60,6 @@ fn unsupported_channel_maps() {
         speakers(&[Unassigned, FrontLeft]),
         speakers(&[FrontLeft, TopSideLeft]),
         speakers(&[FrontLeft, Unknown(3)]),
-        // The sub-format is not defined below first order.
-        AmbisonicFormat::fuma(AmbisonicOrder::new(0).unwrap())
-            .unwrap()
-            .into(),
         AmbisonicFormat::ambix(AmbisonicOrder::new(1).unwrap()).into(),
     ] {
         assert_eq!(
@@ -129,7 +125,8 @@ fn plain_pcm_with_six_channels() {
     assert_eq!(Header::parse(&file).unwrap().spec(), spec(discrete(6)));
 }
 
-/// Only full-sphere ambisonics are supported.
+/// The table of "The AMB Ambisonic File Format" by Richard Dobson: the channel count determines the
+/// horizontal and the vertical order. One channel is `W` alone, which is order 0.
 #[test]
 fn ambisonic_channel_counts() {
     let read = |count: u16| {
@@ -140,14 +137,32 @@ fn ambisonic_channel_counts() {
         ]);
         Header::parse(&file).map(|header| header.spec().channels)
     };
-    for (count, order) in [(4, 1), (9, 2), (16, 3)] {
-        let order = AmbisonicOrder::new(order).unwrap();
+    for (count, order, vertical_order) in [
+        (1, 0, 0),
+        (3, 1, 0),
+        (4, 1, 1),
+        (5, 2, 0),
+        (6, 2, 1),
+        (7, 3, 0),
+        (8, 3, 1),
+        (9, 2, 2),
+        (11, 3, 2),
+        (16, 3, 3),
+    ] {
+        let [order, vertical_order] =
+            [order, vertical_order].map(|n| AmbisonicOrder::new(n).unwrap());
+        let format = AmbisonicFormat::fuma_mixed(order, vertical_order).unwrap();
+        assert_eq!(read(count), Ok(format.into()));
+        let audio = test_audio::<i16>(spec(ChannelMap::Ambisonic(format)), 2);
+        let file = encode(&audio).unwrap();
         assert_eq!(
-            read(count),
-            Ok(AmbisonicFormat::fuma(order).unwrap().into())
+            file[40..44],
+            [0; 4],
+            "the channel mask of ambisonics is zero"
         );
+        assert_eq!(tutti_wav::decode(&file).unwrap(), audio.into());
     }
-    for count in [1, 2, 3, 5, 6, 7, 8, 11, 25] {
+    for count in [2, 10, 12, 13, 14, 15, 17, 25] {
         let refused = HeaderError::UnsupportedAmbisonicChannels(ChannelCount::from(count));
         assert_eq!(read(count), Err(refused));
     }

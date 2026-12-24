@@ -83,9 +83,9 @@ pub enum HeaderError {
     NoChannels,
     /// The ambisonic channel count is not supported.
     ///
-    /// Only full-sphere ambisonics of 4, 9 or 16 channels are supported. A
-    /// [`ChannelMap`](tutti_buffers::ChannelMap) cannot represent horizontal and mixed-order
-    /// ambisonics.
+    /// The supported counts are 1, 3 to 9, 11 and 16. The two channels of
+    /// a mid-side recording are not an [`AmbisonicFormat`](tutti_buffers::AmbisonicFormat), and the
+    /// file format does not define other counts.
     #[error("ambisonics with {0:?} are not supported")]
     UnsupportedAmbisonicChannels(ChannelCount),
     /// The sample rate is zero.

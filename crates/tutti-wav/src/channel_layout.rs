@@ -39,8 +39,8 @@ pub(crate) enum ChannelLayout {
     SpeakerMask(u32),
     /// Furse-Malham B-format.
     ///
-    /// The channel count determines the components: 4, 9 and 16 channels are full-sphere orders
-    /// 1 to 3, while 3, 5, 6, 7, 8 and 11 channels omit some vertical components.
+    /// The channel count determines the components: 1, 4, 9 and 16 channels are full-sphere orders
+    /// 0 to 3, while 3, 5, 6, 7, 8 and 11 channels omit some or all vertical components.
     Ambisonic,
 }
 
@@ -98,13 +98,17 @@ pub(crate) fn default_channel_map(channel_count: ChannelCount) -> ChannelMap {
     }
 }
 
-/// Returns the full-sphere Furse-Malham format with `channel_count` channels.
+/// Returns the Furse-Malham format with `channel_count` channels.
 ///
-/// Returns `None` below first order, which the WAV sub-format does not define.
+/// Returns `None` if there is none. Two channels are `W` and `Y`, which [`AmbisonicFormat`] does not
+/// have.
 fn ambisonic_format(channel_count: ChannelCount) -> Option<AmbisonicFormat> {
-    AmbisonicOrder::from_channels(channel_count)
-        .filter(|_| channel_count.count() > 1)
-        .and_then(AmbisonicFormat::fuma)
+    let orders = || (0..=AmbisonicOrder::FUMA_MAX.get()).filter_map(AmbisonicOrder::new);
+    // No two of these formats have the same channel count.
+    orders()
+        .flat_map(|order| orders().map(move |vertical_order| (order, vertical_order)))
+        .filter_map(|(order, vertical_order)| AmbisonicFormat::fuma_mixed(order, vertical_order))
+        .find(|format| format.channels() == channel_count)
 }
 
 /// Returns the channel mask of `speakers`.
