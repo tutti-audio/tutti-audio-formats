@@ -142,6 +142,10 @@ macro_rules! file_check {
                     assert!(each.frames.start < each.frames.end);
                 }
             }
+            if let Ok(Some(markers)) = $crate_name::Markers::parse(file) {
+                let texts = markers.markers.iter().map(|each| each.name.len() + each.comment.len());
+                assert!(texts.sum::<usize>() <= file.len(), "a text is copied several times");
+            }
             let Ok(audio) = $crate_name::decode(file) else {
                 return;
             };

@@ -11,6 +11,7 @@ Samples are stored and loaded exactly, without conversion or dither. The crate p
 - `Encoder` encodes a file block by block.
 - `Header` parses the start of a file, and `Decoder` decodes any range of its frames.
 - `Instrument` parses the base note and the loops for a sampler, from the `smpl` chunk. It cannot be encoded.
+- `Markers` parses named positions and regions, from the `cue `, `LIST` and `r64m` chunks. They cannot be encoded.
 
 ## Example
 

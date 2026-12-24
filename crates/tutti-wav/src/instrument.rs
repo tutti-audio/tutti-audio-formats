@@ -6,7 +6,7 @@ use core::ops::Range;
 
 use tutti_units::{Cents, Frame};
 
-use crate::chunk::{Chunk, ChunkError, ChunkReader, FILE_IDS, read_u32};
+use crate::chunk::{Chunk, ChunkError, ChunkReader, is_wav, read_u32};
 
 /// The size of the fields of a `smpl` chunk before its loops, in bytes.
 const FIELDS_LEN: u64 = 36;
@@ -191,60 +191,42 @@ impl Instrument {
     /// Returns an error if `file` is not a WAV file, if it ends before the instrument is found, or
     /// if the `smpl` chunk is too short. An invalid field is not an error, but one of the [`faults`](Self::faults).
     pub fn parse(file: &[u8]) -> Result<Option<Self>, InstrumentError> {
-        let has_file_id = FILE_IDS.iter().any(|id| file.starts_with(*id));
-        if !has_file_id || file.get(8..12) != Some(b"WAVE") {
+        if !is_wav(file) {
             return Err(InstrumentError::NotWav);
         }
         let chunks = ChunkReader::new(file)?;
-        let stated_len = chunks.stated_file_len();
-        let file_len = file.len() as u64;
-        let mut offset = ChunkReader::FIRST;
-        while offset < file_len {
-            let chunk = chunks.chunk(offset);
-            if let Some(chunk) = &chunk
-                && &chunk.id == b"smpl"
-            {
-                let mut instrument = Self::parse_chunk(file, chunk.start, chunk.len)?;
-                if stated_len != file_len {
-                    let fault = InstrumentFault::FileLenMismatch {
-                        stated: stated_len,
-                        found: file_len,
-                    };
-                    instrument.faults.insert(0, fault);
-                }
-                return Ok(Some(instrument));
-            }
-            let needed = chunk.as_ref().map_or(offset + 8, Chunk::end);
-            if needed > file_len {
-                // The contents would be after the stated end, so these are other bytes, such as an ID3
-                // tag.
-                if offset + 8 >= stated_len {
-                    break;
-                }
-                return Err(InstrumentError::Truncated { needed });
-            }
-            offset = chunk.map_or(file_len, |chunk| chunk.next());
+        let Some(chunk) = chunks.find(ChunkReader::FIRST, |chunk| &chunk.id == b"smpl")? else {
+            return Ok(None);
+        };
+        let mut instrument = Self::parse_chunk(&chunks, &chunk)?;
+        let stated = chunks.stated_file_len();
+        let found = file.len() as u64;
+        if stated != found {
+            let fault = InstrumentFault::FileLenMismatch { stated, found };
+            instrument.faults.insert(0, fault);
         }
-        Ok(None)
+        Ok(Some(instrument))
     }
 
-    /// Parses the chunk whose body is `len` bytes long and starts at `start`.
-    fn parse_chunk(file: &[u8], start: u64, len: u64) -> Result<Self, InstrumentError> {
+    /// Parses a `smpl` chunk.
+    fn parse_chunk(chunks: &ChunkReader<'_>, chunk: &Chunk) -> Result<Self, InstrumentError> {
         let check_len = |expected| {
-            if len < expected {
+            if chunk.len < expected {
                 return Err(InstrumentError::ChunkTooShort {
                     expected,
-                    found: len,
+                    found: chunk.len,
                 });
             }
             Ok(())
         };
         check_len(FIELDS_LEN)?;
-        let fields = read_slice(file, start, FIELDS_LEN)?;
+        let fields = chunks.slice(chunk.start, FIELDS_LEN)?;
         let base_note = read_u32(fields, 12);
         let loops_len = u64::from(read_u32(fields, 28)) * LOOP_LEN as u64;
         check_len(FIELDS_LEN + loops_len)?;
-        let (loop_fields, _) = read_slice(file, start + FIELDS_LEN, loops_len)?.as_chunks();
+        let (loop_fields, _) = chunks
+            .slice(chunk.start + FIELDS_LEN, loops_len)?
+            .as_chunks();
 
         let mut faults = Vec::new();
         let valid_base_note = u8::try_from(base_note).ok().filter(|note| *note <= 127);
@@ -292,14 +274,4 @@ impl Loop {
 /// Converts a 32-bit fraction to a number from 0 up to but not including 1.
 fn fraction(value: u32) -> f64 {
     f64::from(value) / FRACTIONS_PER_UNIT
-}
-
-/// Returns `len` bytes of the file, starting at `offset`.
-fn read_slice(file: &[u8], offset: u64, len: u64) -> Result<&[u8], InstrumentError> {
-    let end = offset + len;
-    usize::try_from(offset)
-        .ok()
-        .zip(usize::try_from(end).ok())
-        .and_then(|(start, end)| file.get(start..end))
-        .ok_or(InstrumentError::Truncated { needed: end })
 }

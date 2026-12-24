@@ -5,6 +5,7 @@ mod channel_layout;
 mod encoded_header;
 mod instrument;
 mod limits;
+mod markers;
 mod parse_header;
 mod round_trip;
 

@@ -6,6 +6,7 @@ mod hound;
 mod instrument;
 mod large_files;
 mod limits;
+mod markers;
 mod parse_header;
 mod round_trip;
 
