@@ -138,6 +138,15 @@ impl Residue {
         interleaved.clear();
         interleaved.resize(len * channels.len(), 0.0);
         let _ = self.decode_vectors(bits, codebooks, &mut [&mut interleaved[..]], classes);
+        if let [(first, _), (second, _)] = *channels
+            && let Ok([first, second]) = spectra.get_disjoint_mut([first, second])
+        {
+            let elements = interleaved.as_chunks::<2>().0;
+            for ((first, second), element) in first.iter_mut().zip(second).zip(elements) {
+                [*first, *second] = *element;
+            }
+            return;
+        }
         for (index, &(channel, _)) in channels.iter().enumerate() {
             let elements = interleaved.iter().skip(index).step_by(channels.len());
             for (output, element) in spectra[channel].iter_mut().zip(elements) {
@@ -210,10 +219,19 @@ impl Residue {
                 }
             }
         } else {
-            for elements in partition.chunks_exact_mut(codebook.dimensions()) {
-                let vector = codebook.read_vector(bits)?;
-                for (element, addend) in elements.iter_mut().zip(vector) {
-                    *element += addend;
+            // The compiler creates faster code for a fixed size.
+            match codebook.dimensions() {
+                1 => codebook.add_vectors(bits, partition.as_chunks_mut::<1>().0)?,
+                2 => codebook.add_vectors(bits, partition.as_chunks_mut::<2>().0)?,
+                4 => codebook.add_vectors(bits, partition.as_chunks_mut::<4>().0)?,
+                8 => codebook.add_vectors(bits, partition.as_chunks_mut::<8>().0)?,
+                dimensions => {
+                    for elements in partition.chunks_exact_mut(dimensions) {
+                        let vector = codebook.read_vector(bits)?;
+                        for (element, addend) in elements.iter_mut().zip(vector) {
+                            *element += addend;
+                        }
+                    }
                 }
             }
         }

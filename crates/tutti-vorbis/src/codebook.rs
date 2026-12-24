@@ -1,6 +1,6 @@
 //! Codebooks, which store the codes of numbers and vectors (Vorbis I specification, section 3).
 
-use crate::bit_reader::{BitReader, EndOfPacket, bit_width};
+use crate::bit_reader::{BitReader, EndOfPacket, WORD_BITS, bit_width};
 use crate::setup::SetupError;
 
 /// The bytes at the start of every codebook.
@@ -97,17 +97,24 @@ impl Codebook {
         let next = bits.peek();
         let mut entry = self.table[next as usize & (self.table.len() - 1)];
         if entry.len == 0 {
-            // Every sequence of bits starts with a code, which is the last one that is not larger.
-            let index = self
-                .codes
-                .partition_point(|&code| code <= next.reverse_bits());
-            entry = *index
-                .checked_sub(1)
-                .and_then(|index| self.entries.get(index))
-                .ok_or(EndOfPacket)?;
+            entry = self.find_long_code(next)?;
         }
         bits.skip(entry.len)?;
         Ok(entry.number as usize)
+    }
+
+    /// Returns the code at the start of `next`, if it is not in the table.
+    #[cold]
+    fn find_long_code(&self, next: u32) -> Result<TableEntry, EndOfPacket> {
+        // Every sequence of bits starts with a code, which is the last one that is not larger.
+        let index = self
+            .codes
+            .partition_point(|&code| code <= next.reverse_bits());
+        index
+            .checked_sub(1)
+            .and_then(|index| self.entries.get(index))
+            .copied()
+            .ok_or(EndOfPacket)
     }
 
     /// Reads one code, and returns its vector. The codebook must have vectors.
@@ -115,6 +122,38 @@ impl Codebook {
     pub(crate) fn read_vector(&self, bits: &mut BitReader<'_>) -> Result<&[f32], EndOfPacket> {
         let start = self.read_number(bits)? * self.dimensions;
         Ok(&self.vectors[start..start + self.dimensions])
+    }
+
+    /// Reads a vector for each element of `sums`, and adds it. The codebook must have vectors with
+    /// `N` elements.
+    #[inline]
+    pub(crate) fn add_vectors<const N: usize>(
+        &self,
+        bits: &mut BitReader<'_>,
+        sums: &mut [[f32; N]],
+    ) -> Result<(), EndOfPacket> {
+        debug_assert_eq!(self.dimensions, N);
+        let vectors = self.vectors.as_chunks::<N>().0;
+        // Reading several codes from one word is faster than reading the bytes for each.
+        let mut word = bits.peek_word();
+        let mut valid_bits = WORD_BITS;
+        for sum in sums {
+            if valid_bits < u32::BITS {
+                word = bits.peek_word();
+                valid_bits = WORD_BITS;
+            }
+            let mut entry = self.table[word as usize & (self.table.len() - 1)];
+            if entry.len == 0 {
+                entry = self.find_long_code(word as u32)?;
+            }
+            bits.skip(entry.len)?;
+            word >>= entry.len;
+            valid_bits -= entry.len;
+            for (sum, element) in sum.iter_mut().zip(&vectors[entry.number as usize]) {
+                *sum += element;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -380,5 +419,50 @@ mod tests {
         assert_eq!(unpack_float(788 << 21 | 1), 1.0);
         assert_eq!(unpack_float(1 << 31 | 787 << 21 | 3), -1.5);
         assert_eq!(unpack_float(0), 0.0);
+    }
+
+    /// Codes of up to 32 bits, several of which do not fit in one word.
+    #[test]
+    fn added_vectors() {
+        let lens: Vec<u8> = (1..=32).chain([32]).collect();
+        let entries = assign_codes(&lens).unwrap();
+        let codebook = Codebook {
+            dimensions: 2,
+            entry_count: lens.len(),
+            table: build_table(&entries),
+            codes: entries.iter().map(|&(code, _)| code).collect(),
+            entries: entries.into_iter().map(|(_, entry)| entry).collect(),
+            vectors: (0..lens.len() * 2).map(|element| element as f32).collect(),
+            has_vectors: true,
+        };
+        // Many zeros or ones in a row, so that all lengths occur.
+        let bytes: Vec<u8> = (0..400u32)
+            .map(|index| match index * index % 7 {
+                0 | 1 => 0xFF,
+                2 => 0,
+                _ => (index * 151 % 256) as u8,
+            })
+            .collect();
+        for len in [0, 1, 3, 4, 7, 8, 9, 50, 399, 400] {
+            for start in 0..8 {
+                let reader = || {
+                    let mut bits = BitReader::new(&bytes[..len]);
+                    let _ = bits.skip(start);
+                    bits
+                };
+                let (mut bits, mut expected_bits) = (reader(), reader());
+                let mut sums = vec![[1.0; 2]; 1000];
+                let mut expected = sums.clone();
+                let result = codebook.add_vectors(&mut bits, &mut sums);
+                let expected_result = expected.iter_mut().try_for_each(|sum| {
+                    let vector = codebook.read_vector(&mut expected_bits)?;
+                    *sum = [sum[0] + vector[0], sum[1] + vector[1]];
+                    Ok(())
+                });
+                assert_eq!(result, expected_result);
+                assert_eq!(sums, expected, "{len} bytes from bit {start}");
+                assert_eq!(bits.peek_word(), expected_bits.peek_word());
+            }
+        }
     }
 }
