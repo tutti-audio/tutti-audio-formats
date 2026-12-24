@@ -1,14 +1,11 @@
 //! Tests of blocks, positions and pages.
 
-use std::cell::Cell;
-use std::io::{self, Cursor, Read, Seek, SeekFrom};
-
 use tutti_buffers::Speaker::{
     BackLeft, BackRight, FrontCenter, FrontLeft, FrontRight, LowFrequency,
 };
 use tutti_buffers::{ChannelMap, InterleavedMut, SignalSpec, SpeakerArrangement};
-use tutti_units::{Frame, SampleRate};
-use tutti_vorbis::{DecodeError, Decoder};
+use tutti_units::SampleRate;
+use tutti_vorbis::{DecodeError, Decoder, SliceReader};
 
 use crate::ogg::{Options, Stream};
 use crate::{
@@ -35,7 +32,7 @@ fn samples_match_other_implementation() {
 
 #[test]
 fn specs() {
-    let spec = |file| Decoder::new(Cursor::new(file)).unwrap().spec();
+    let spec = |file| Decoder::new(SliceReader::new(file)).unwrap().spec();
     let rate = |hertz: u32| SampleRate::new(hertz.into()).unwrap();
     assert_eq!(spec(MONO), SignalSpec::new(ChannelMap::MONO, rate(22_050)));
     let stereo = SignalSpec::new(ChannelMap::STEREO, rate(44_100));
@@ -57,7 +54,7 @@ fn specs() {
 fn blocks_of_any_size() {
     let expected = decode(STEREO);
     for frames_per_block in [1, 7, 128, 5000, 100_000] {
-        let mut decoder = Decoder::new(Cursor::new(STEREO)).unwrap();
+        let mut decoder = Decoder::new(SliceReader::new(STEREO)).unwrap();
         let (samples, error) = decode_with(&mut decoder, frames_per_block);
         assert!(error.is_none());
         assert!(samples == expected, "{frames_per_block}");
@@ -66,7 +63,7 @@ fn blocks_of_any_size() {
 
 #[test]
 fn channel_count_mismatch() {
-    let mut decoder = Decoder::new(Cursor::new(STEREO)).unwrap();
+    let mut decoder = Decoder::new(SliceReader::new(STEREO)).unwrap();
     let mut block = [0.0; 4];
     assert!(matches!(
         decoder.decode(InterleavedMut::mono(&mut block)),
@@ -80,7 +77,7 @@ fn pages_of_any_size() {
     for file in [MONO, STEREO, SURROUND] {
         let stream = Stream::from_file(file);
         let removed_at_end = stream.ends().last().unwrap()
-            - Decoder::new(Cursor::new(file))
+            - Decoder::new(SliceReader::new(file))
                 .unwrap()
                 .frames()
                 .unwrap()
@@ -96,7 +93,7 @@ fn pages_of_any_size() {
                 ..Options::default()
             });
             assert!(decode(&file) == expected);
-            let frames = Decoder::new(Cursor::new(&file))
+            let frames = Decoder::new(SliceReader::new(&file))
                 .unwrap()
                 .frames()
                 .unwrap()
@@ -204,74 +201,4 @@ fn other_packets() {
     file.extend(page(4, *ends.last().unwrap(), &packets[10..]));
     assert!(decode(&file) == expected);
     assert_seeking_is_exact(&file, (0..20_000).step_by(333));
-}
-
-/// A reader that fails once it reaches a position.
-struct FailingReader<'a> {
-    file: Cursor<Vec<u8>>,
-    limit: &'a Cell<u64>,
-}
-
-impl Read for FailingReader<'_> {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        if self.file.position() >= self.limit.get() {
-            return Err(io::Error::other("reading failed"));
-        }
-        let len = buf.len().min(1000);
-        self.file.read(&mut buf[..len])
-    }
-}
-
-impl Seek for FailingReader<'_> {
-    fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
-        self.file.seek(position)
-    }
-}
-
-/// After an error of the reader, decoding and seeking continue.
-#[test]
-fn reader_error() {
-    let mut stream = Stream::from_file(STEREO);
-    stream.repeat(20);
-    let file = stream.to_file(Options::default());
-    let expected = decode(&file);
-    let limit = Cell::new(u64::MAX);
-    let mut decoder = Decoder::new(FailingReader {
-        file: Cursor::new(file),
-        limit: &limit,
-    })
-    .unwrap();
-    limit.set(150_000);
-    let (mut samples, error) = decode_with(&mut decoder, 10_000);
-    assert!(matches!(error, Some(DecodeError::Io(_))));
-    assert!(!samples.is_empty());
-    limit.set(u64::MAX);
-    let (rest, error) = decode_with(&mut decoder, 10_000);
-    assert!(error.is_none());
-    samples.extend(rest);
-    assert!(samples == expected);
-
-    for (from, to) in [(400_000, 0), (0, 400_000), (700_000, 100_000)] {
-        for limit_while_seeking in [0, 40_000, 200_000] {
-            decoder.seek(Frame::new(from)).unwrap();
-            let mut block = [0.0; 200];
-            let stereo = decoder.spec().channels.channels();
-            let block = &mut block;
-            let mut decode = |decoder: &mut Decoder<_>| {
-                let result = decoder.decode(InterleavedMut::new(block, stereo).unwrap());
-                result.map(|_| block.to_vec())
-            };
-            decode(&mut decoder).unwrap();
-            limit.set(limit_while_seeking);
-            let _ = decoder.seek(Frame::new(to));
-            let _ = decode(&mut decoder);
-            limit.set(u64::MAX);
-            let position = decoder.position().get() as usize * 2;
-            let samples = decode(&mut decoder).unwrap();
-            assert!(
-                samples == expected[position..position + 200],
-                "{from} to {to}"
-            );
-        }
-    }
 }

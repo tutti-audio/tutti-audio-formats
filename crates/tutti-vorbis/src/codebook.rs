@@ -1,7 +1,11 @@
 //! Codebooks, which store the codes of numbers and vectors (Vorbis I specification, section 3).
 
 use crate::bit_reader::{BitReader, EndOfPacket, WORD_BITS, bit_width};
+#[cfg(not(any(feature = "std", test)))]
+use crate::float::Float;
 use crate::setup::SetupError;
+use alloc::vec;
+use alloc::vec::Vec;
 
 /// The bytes at the start of every codebook.
 const SYNC_PATTERN: u32 = 0x56_4342;

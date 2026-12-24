@@ -46,6 +46,8 @@ pub(crate) fn crc32(crc: u32, bytes: &[u8]) -> u32 {
 
 #[cfg(test)]
 mod tests {
+    use alloc::vec::Vec;
+
     use super::*;
 
     /// Compares the checksum with the division of the bytes, one bit at a time.

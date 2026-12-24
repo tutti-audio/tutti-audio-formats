@@ -1,10 +1,14 @@
 //! Floors, the coarse shape of a spectrum (Vorbis I specification, sections 6 and 7).
 
-use std::f64::consts::PI;
+use alloc::vec;
+use alloc::vec::Vec;
+use core::f64::consts::PI;
 
 use crate::bit_reader::{BitReader, EndOfPacket, bit_width};
 use crate::codebook::Codebook;
 use crate::decibel_table::DECIBELS;
+#[cfg(not(any(feature = "std", test)))]
+use crate::float::{Float, SingleFloat};
 use crate::setup::{SetupError, codebook_index};
 
 /// The configuration of a floor.

@@ -3,6 +3,7 @@
 use crate::bit_reader::{BitReader, EndOfPacket};
 use crate::codebook::Codebook;
 use crate::setup::{SetupError, codebook_index};
+use alloc::vec::Vec;
 
 /// The number of times that a residue is refined.
 const PASS_COUNT: usize = 8;

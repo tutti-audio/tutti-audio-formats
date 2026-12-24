@@ -1,6 +1,7 @@
 //! Parsing of Ogg pages (RFC 3533, section 6).
 
 use crate::checksum::crc32;
+use alloc::vec::Vec;
 
 /// The bytes at the start of every page.
 pub(crate) const CAPTURE_PATTERN: &[u8; 4] = b"OggS";

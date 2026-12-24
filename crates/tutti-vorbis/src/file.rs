@@ -1,10 +1,9 @@
 //! Decoding of a whole file.
 
-use std::io::Cursor;
-
+use alloc::vec::Vec;
 use tutti_buffers::{AudioBuf, Interleaved, InterleavedMut, Origin, PlanesBuf};
 
-use crate::{DecodeError, Decoder};
+use crate::{DecodeError, Decoder, SliceReader};
 
 /// The number of frames to decode at a time.
 const FRAMES_PER_BLOCK: usize = 4096;
@@ -34,7 +33,7 @@ const MAX_RESERVED_SAMPLES: usize = 1 << 24;
     reason = "the blocks contain complete frames"
 )]
 pub fn decode(file: &[u8]) -> Result<AudioBuf<f32>, DecodeError> {
-    let mut decoder = Decoder::new(Cursor::new(file))?;
+    let mut decoder = Decoder::new(SliceReader::new(file))?;
     let spec = decoder.spec();
     let channel_count = spec.channels.channels();
     let mut samples = Vec::new();
