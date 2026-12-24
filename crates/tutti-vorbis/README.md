@@ -1,7 +1,8 @@
 # tutti-vorbis
 
-Decoding of [Ogg Vorbis](https://xiph.org/vorbis/) files, as part of [Tutti](https://github.com/tutti-audio), a Rust audio stack.
+Encoding and decoding of [Ogg Vorbis](https://xiph.org/vorbis/) files, as part of [Tutti](https://github.com/tutti-audio), a Rust audio stack.
 
+- **Small files for short recordings:** the encoder makes the codebooks for each file, so its headers need about a kilobyte or less.
 - **Any storage:** the decoder reads from any `Read + Seek`, or from memory without `std`.
 - **Streaming:** samples can be decoded in blocks of any size, and the block size does not change the result.
 - **Exact seeking:** decoding from any position returns the same samples as decoding the whole file.
@@ -16,11 +17,25 @@ println!("{} at {:?}", audio.frames(), audio.spec());
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
+`encode` returns a file for a buffer, with a quality from 0 to 1:
+
+```rust
+use tutti_buffers::AudioBuf;
+use tutti_units::SampleRate;
+use tutti_vorbis::Quality;
+
+let audio = AudioBuf::from_mono(SampleRate::HZ_48000, &[0.0; 4800]);
+let file = tutti_vorbis::encode(&audio, Quality::default())?;
+# Ok::<(), tutti_vorbis::EncodeError>(())
+```
+
+It needs all samples at the same time, and does not store comments such as a title.
+
 Use `Decoder` to decode a file in blocks or from any position. `Decoder::with_reader` creates more decoders for the same file without reading it again, for example to decode its parts on several threads.
 
 ## Without `std`
 
-The feature `std` is enabled by default. Without it, the crate needs only `alloc`, and decodes files in memory:
+The feature `std` is enabled by default. Without it, the crate needs only `alloc`, and encodes and decodes files in memory:
 
 ```toml
 tutti-vorbis = { version = "0.1", default-features = false }
@@ -42,9 +57,9 @@ The same code also works with `std`, for example if another crate enables the fe
 - **Channel maps:** the speakers that the specification defines for 1 to 8 channels. Files with more channels have the map `ChannelMap::Discrete`.
 - **Features:** all features of Vorbis I, including both floor types and all three residue types.
 
-**Not supported:** encoding, and files with several streams, which follow each other or alternate. They return an error.
+**Not supported:** encoding a file in blocks, and decoding files with several streams, which follow each other or alternate. They return an error.
 
-Opening a file reads all of it, because a page can only be checked with the ones before it. The decoder is part of this crate and is written in Rust without `unsafe` code.
+Opening a file reads all of it, because a page can only be checked with the ones before it. The encoder and the decoder are part of this crate and are written in Rust without `unsafe` code.
 
 ## Specification
 

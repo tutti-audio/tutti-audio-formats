@@ -85,6 +85,13 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "vorbis_round_trip"
+path = "fuzz_targets/vorbis_round_trip.rs"
+test = false
+doc = false
+bench = false
+
 # Its own workspace, apart from the crates it fuzzes: `cargo fuzz` builds it on a nightly
 # toolchain, which the pinned stable is not. `fuzz/run.sh` runs a target.
 [workspace]

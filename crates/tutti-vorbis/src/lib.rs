@@ -11,27 +11,37 @@ extern crate std;
 use std::io;
 
 mod bit_reader;
+mod bit_writer;
+mod block_plan;
 mod byte_reader;
 mod channel_layout;
 mod checksum;
 mod codebook;
+mod codebook_builder;
 mod decibel_table;
 mod decoder;
+mod encoder;
 mod file;
 #[cfg(not(any(feature = "std", test)))]
 mod float;
 mod floor;
+mod floor_builder;
 #[cfg(not(feature = "std"))]
 mod io;
+mod masking;
 mod packet_decoder;
 mod packet_reader;
 mod page;
+mod page_writer;
 mod residue;
+mod residue_builder;
 mod setup;
 mod slice_reader;
+mod stream_builder;
 mod stream_index;
 mod transform;
 
 pub use decoder::{DecodeError, Decoder};
+pub use encoder::{EncodeError, Quality, encode};
 pub use file::decode;
 pub use slice_reader::SliceReader;

@@ -9,8 +9,9 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 /// The type of each header packet.
-const IDENTIFICATION: u8 = 1;
-const SETUP: u8 = 5;
+pub(crate) const IDENTIFICATION: u8 = 1;
+pub(crate) const COMMENT: u8 = 3;
+pub(crate) const SETUP: u8 = 5;
 
 /// An error in the headers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

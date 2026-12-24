@@ -8,7 +8,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 /// The bytes at the start of every codebook.
-const SYNC_PATTERN: u32 = 0x56_4342;
+pub(crate) const SYNC_PATTERN: u32 = 0x56_4342;
 /// The maximum number of codes and of vector elements in all codebooks of a file.
 ///
 /// A codebook of a few bytes can state any size, so this limits the memory. The codebooks of
@@ -34,8 +34,8 @@ pub(crate) struct Codebook {
 }
 
 #[derive(Clone, Copy, Debug, Default)]
-struct TableEntry {
-    number: u32,
+pub(crate) struct TableEntry {
+    pub(crate) number: u32,
     /// The number of bits in the code.
     len: u32,
 }
@@ -196,8 +196,8 @@ fn read_code_lens(bits: &mut BitReader<'_>, entry_count: usize) -> Result<Vec<u8
 ///
 /// Each number has the lowest code that is available, in the order of the numbers. The first bit of
 /// a code is its most significant bit.
-fn assign_codes(lens: &[u8]) -> Result<Vec<(u32, TableEntry)>, SetupError> {
-    let mut entries = Vec::new();
+pub(crate) fn assign_codes(lens: &[u8]) -> Result<Vec<(u32, TableEntry)>, SetupError> {
+    let mut entries = Vec::with_capacity(lens.len());
     // The available codes, of which there is at most one of each length. All others start with one
     // of them.
     let mut available = [None; 33];
@@ -212,10 +212,9 @@ fn assign_codes(lens: &[u8]) -> Result<Vec<(u32, TableEntry)>, SetupError> {
             .find(|&prefix_len| available[prefix_len].is_some())
             .ok_or(SetupError::Invalid("a codebook has too many codes"))?;
         let code = available[prefix_len].take().unwrap_or_default();
-        for (longer, available) in available.iter_mut().enumerate().take(len + 1) {
-            if longer > prefix_len {
-                *available = Some(code | 1 << (32 - longer));
-            }
+        let longer_lens = prefix_len + 1..=len;
+        for (available, longer) in available[longer_lens.clone()].iter_mut().zip(longer_lens) {
+            *available = Some(code | 1 << (32 - longer));
         }
         let entry = TableEntry {
             number: number as u32,

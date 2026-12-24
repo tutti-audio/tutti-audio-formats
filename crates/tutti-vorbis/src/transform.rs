@@ -127,11 +127,46 @@ impl Transform {
         }
     }
 
+    /// Transforms the two halves of a block to `spectrum`.
+    ///
+    /// The inverse of the spectrum is the block and its aliases, which the adjacent blocks cancel.
+    pub(crate) fn forward(&mut self, first: &[f32], second: &[f32], spectrum: &mut [f32]) {
+        let half = spectrum.len() / 2;
+        let (low, high) = spectrum.split_at_mut(half);
+        for (index, (low, high)) in low.iter_mut().zip(high).enumerate() {
+            *low = -second[half - 1 - index] - second[half + index];
+            *high = first[index] - first[2 * half - 1 - index];
+        }
+        self.transform_cosine(spectrum);
+        let scale = 1.0 / half as f32;
+        for (element, value) in spectrum.iter_mut().zip(&self.cosine) {
+            *element = value * scale;
+        }
+    }
+
     /// Transforms `spectrum`, and writes the two halves of the block.
     pub(crate) fn invert(&mut self, spectrum: &[f32], first: &mut [f32], second: &mut [f32]) {
+        self.transform_cosine(spectrum);
+        // The rest of the block follows from the symmetry of the cosine.
+        let half = self.cosine.len() / 2;
+        let (low, high) = self.cosine.split_at(half);
+        first[..half].copy_from_slice(high);
+        for (sample, value) in first[half..].iter_mut().zip(high.iter().rev()) {
+            *sample = -value;
+        }
+        for (sample, value) in second[..half].iter_mut().zip(low.iter().rev()) {
+            *sample = -value;
+        }
+        for (sample, value) in second[half..].iter_mut().zip(low) {
+            *sample = -value;
+        }
+    }
+
+    /// Writes the discrete cosine transform of type IV of `spectrum` to `cosine`.
+    fn transform_cosine(&mut self, spectrum: &[f32]) {
         const PAIRS: usize = 2 * LANES;
-        // A discrete cosine transform of type IV, as a complex transform of half the size. The real
-        // parts are the elements with an even index, and the imaginary parts the others in reverse.
+        // A complex transform of half the size. The real parts are the elements with an even index,
+        // and the imaginary parts the others in reverse.
         let spectrum = spectrum.as_chunks::<PAIRS>().0;
         let pairs = spectrum.iter().zip(spectrum.iter().rev());
         let values = self.input.iter_mut().zip(&self.twiddles);
@@ -153,19 +188,6 @@ impl Transform {
             for (lane, pair) in elements.as_chunks_mut::<2>().0.iter_mut().enumerate() {
                 *pair = [even.re[lane], -odd.im[LANES - 1 - lane]];
             }
-        }
-        // The rest of the block follows from the symmetry of the cosine.
-        let half = self.cosine.len() / 2;
-        let (low, high) = self.cosine.split_at(half);
-        first[..half].copy_from_slice(high);
-        for (sample, value) in first[half..].iter_mut().zip(high.iter().rev()) {
-            *sample = -value;
-        }
-        for (sample, value) in second[..half].iter_mut().zip(low.iter().rev()) {
-            *sample = -value;
-        }
-        for (sample, value) in second[half..].iter_mut().zip(low) {
-            *sample = -value;
         }
     }
 }
@@ -285,6 +307,34 @@ mod tests {
                     (f64::from(*sample) - expected).abs() < 1e-3,
                     "sample {index} of {len}: {sample}, {expected}"
                 );
+            }
+        }
+    }
+    /// The spectrum is the one whose inverse is the block and its aliases: the mirror image of each
+    /// half, which is subtracted from the first and added to the second.
+    #[test]
+    fn forward() {
+        for len in [32, 64, 1024, 4096] {
+            let half = |seed: usize| -> Vec<f32> {
+                (0..len)
+                    .map(|index| ((index * index * 7 + seed) % 31) as f32 - 15.0)
+                    .collect()
+            };
+            let (first, second) = (half(3), half(11));
+            let mut spectrum = vec![0.0; len];
+            let mut transform = Transform::new(len);
+            transform.forward(&first, &second, &mut spectrum);
+            let mut inverse = [vec![0.0; len], vec![0.0; len]];
+            let [first_inverse, second_inverse] = &mut inverse;
+            transform.invert(&spectrum, first_inverse, second_inverse);
+            for index in 0..len {
+                let expected = [
+                    first[index] - first[len - 1 - index],
+                    second[index] + second[len - 1 - index],
+                ];
+                for (inverse, expected) in inverse.iter().zip(expected) {
+                    assert!((inverse[index] - expected).abs() < 1e-3, "{index} of {len}");
+                }
             }
         }
     }

@@ -228,7 +228,7 @@ fn decouple(magnitude: &mut [f32], angle: &mut [f32]) {
 }
 
 /// Returns the rising half of a window, whose size is `len` (section 4.3.1).
-fn window(len: usize) -> Vec<f32> {
+pub(crate) fn window(len: usize) -> Vec<f32> {
     (0..len)
         .map(|index| {
             let sine = ((index as f64 + 0.5) / len as f64 * FRAC_PI_2).sin();

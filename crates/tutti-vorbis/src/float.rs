@@ -41,10 +41,25 @@ impl Float for f64 {
 /// The functions of `f32`.
 pub(crate) trait SingleFloat {
     fn cos(self) -> Self;
+    fn sqrt(self) -> Self;
+    fn exp(self) -> Self;
+    fn ln(self) -> Self;
 }
 
 impl SingleFloat for f32 {
     fn cos(self) -> Self {
         libm::cosf(self)
+    }
+
+    fn sqrt(self) -> Self {
+        libm::sqrtf(self)
+    }
+
+    fn exp(self) -> Self {
+        libm::expf(self)
+    }
+
+    fn ln(self) -> Self {
+        libm::logf(self)
     }
 }
