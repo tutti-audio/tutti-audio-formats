@@ -79,6 +79,7 @@ fn decode_frame_range() {
         let mut block = vec![0i16; (end - start) * 2];
         decoder
             .decode(
+                Frame::new(start as u64),
                 &file[bytes.start as usize..bytes.end as usize],
                 InterleavedMut::new(&mut block, channels).unwrap(),
             )

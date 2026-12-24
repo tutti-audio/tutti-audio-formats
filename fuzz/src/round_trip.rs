@@ -193,7 +193,17 @@ pub fn check_aiff_file(file: &[u8]) {
     check_aiff_samples(file);
 }
 
-/// Creates a function that checks a file whose samples are not compressed.
+/// Decodes `$bytes`. The decoder for WAV files also needs the position of the first frame.
+macro_rules! decode_bytes {
+    (tutti_wav, $decoder:expr, $start:expr, $bytes:expr, $block:expr) => {
+        $decoder.decode($start, $bytes, $block)
+    };
+    (tutti_aiff, $decoder:expr, $start:expr, $bytes:expr, $block:expr) => {
+        $decoder.decode($bytes, $block)
+    };
+}
+
+/// Creates a function that checks a file whose frames can be decoded in any order.
 macro_rules! file_check {
     ($name:ident, $crate_name:ident, $loops:expr, [$($variant:ident),*]) => {
         /// Checks the parts of `file` and encodes its samples again, if it can be decoded.
@@ -228,9 +238,9 @@ macro_rules! file_check {
                 $(AnyAudioBuf::$variant(audio) => {
                     let decoder = header.decoder().unwrap();
                     check_parts(audio, Random::new(file), |frames, block| {
-                        let range = decoder.byte_range(frames);
+                        let range = decoder.byte_range(frames.clone());
                         let bytes = &file[range.start as usize..range.end as usize];
-                        decoder.decode(bytes, block).unwrap();
+                        decode_bytes!($crate_name, decoder, frames.start, bytes, block).unwrap();
                     });
                     check_parts(audio, Random::new(file), |frames, block| {
                         let mut reader = reader.borrow_mut();

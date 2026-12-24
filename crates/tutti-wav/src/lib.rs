@@ -11,6 +11,7 @@ mod broadcast;
 mod channel_layout;
 mod chunk;
 mod chunks;
+mod compression;
 mod decoder;
 mod encoder;
 mod file;
@@ -30,6 +31,7 @@ pub use broadcast::{
 };
 pub use chunk::ChunkError;
 pub use chunks::{Chunk, Chunks, chunks};
+pub use compression::Compression;
 pub use decoder::{DecodeError, Decoder};
 pub use encoder::{EncodeError, Encoder, HeaderBytes, SpecError};
 pub use file::{decode, encode};

@@ -8,7 +8,6 @@ use tutti_buffers::{
 };
 use tutti_units::{Frame, Samples};
 
-use crate::sample::bytes_per_sample;
 use crate::{DecodeError, EncodeError, Encoder, Header, HeaderError, WavSample};
 
 /// The number of frames to convert at a time.
@@ -69,7 +68,8 @@ pub fn encode<S: WavSample>(audio: &AudioBuf<S>) -> Result<Vec<u8>, EncodeError>
 /// # Errors
 ///
 /// Returns [`DecodeError::Header`] if `file` is not a supported WAV file or is incomplete. To
-/// decode an incomplete file, use [`Header::with_file_len`].
+/// decode an incomplete file, use [`Header::with_file_len`]. Returns
+/// [`DecodeError::InvalidBlock`] if a block of ADPCM is damaged.
 ///
 /// # Examples
 ///
@@ -105,17 +105,21 @@ fn decode_samples<S: WavSample>(file: &[u8], header: Header) -> Result<AudioBuf<
         .ok_or(HeaderError::Truncated { needed: range.end })?;
 
     let channel_count = header.spec().channels.channels();
-    // The file contains all of these frames, so this does not allocate more than the file needs.
+    // The file contains all of these frames, so its size limits what this allocates.
     let frames = Samples::saturating_from(header.frames().get());
     let mut planes = PlanesBuf::zero(channel_count, frames);
-    let mut samples = vec![S::SILENCE; frames.get().min(FRAMES_PER_BLOCK) * channel_count.count()];
-    for start in (0..frames.get()).step_by(FRAMES_PER_BLOCK) {
-        let end = frames.get().min(start + FRAMES_PER_BLOCK);
+    // Each block of compressed samples is only decoded once.
+    let frames_per_block = FRAMES_PER_BLOCK.next_multiple_of(header.frames_per_block().get());
+    let mut samples = vec![S::SILENCE; frames.get().min(frames_per_block) * channel_count.count()];
+    for start in (0..frames.get()).step_by(frames_per_block) {
+        let end = frames.get().min(start + frames_per_block);
         let samples = &mut samples[..(end - start) * channel_count.count()];
-        let bytes_per_frame = channel_count.count() * bytes_per_sample::<S>();
+        let [first, last] = [start, end].map(|frame| Frame::new(frame as u64));
+        let bytes = decoder.byte_range(first..last);
+        let bytes = (bytes.start - range.start) as usize..(bytes.end - range.start) as usize;
         let block = InterleavedMut::new(samples, channel_count)
             .expect("`samples` contains complete frames");
-        decoder.decode(&data[start * bytes_per_frame..end * bytes_per_frame], block)?;
+        decoder.decode(first, &data[bytes], block)?;
         planes
             .as_planes_mut()
             .slice_mut(start..end)

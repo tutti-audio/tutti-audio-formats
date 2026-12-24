@@ -119,7 +119,7 @@ jobs:
       - name: Compare the samples with FFmpeg
         run: |
           cargo run --release --locked --manifest-path benchmarks/Cargo.toml --features ffmpeg --bin compare -- \
-            samples benchmarks/data/*.{flac,mp3,ogg} crates/*/tests/data/*.{flac,mp3,ogg}
+            samples benchmarks/data/*.{flac,mp3,ogg} crates/*/tests/data/*.{flac,mp3,ogg,wav}
       - name: Compare the number of instructions with the base
         if: github.event_name == 'pull_request'
         run: benchmarks/compare-instructions.sh "origin/${{ github.base_ref }}"

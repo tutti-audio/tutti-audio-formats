@@ -365,3 +365,115 @@ fn more_than_4_gib() {
         assert_eq!(samples, [position as i32, position as i32 + 1]);
     }
 }
+
+/// Every length of the blocks gives the same samples, although ADPCM is stored in larger blocks. Each
+/// of those is only read once.
+#[test]
+fn compressed_files() {
+    for file in [
+        &include_bytes!("../data/a_law.wav")[..],
+        include_bytes!("../data/mu_law.wav"),
+        include_bytes!("../data/microsoft_adpcm.wav"),
+        include_bytes!("../data/ima_adpcm.wav"),
+    ] {
+        let audio = tutti_wav::decode(file).unwrap().into_audio_buf::<i16>();
+        let channel_count = audio.channels().count();
+        let mut expected = vec![0; audio.frames().get() * channel_count];
+        audio.as_planes().interleave_into(&mut expected).unwrap();
+        for block_len in [1, 7, 249, 250, 1000, 3000] {
+            let (read_len, fails_at) = (Cell::new(0), Cell::new(u64::MAX));
+            let mut reader = Reader::new(TestFile {
+                file: Cursor::new(file),
+                read_len: &read_len,
+                fails_at: &fails_at,
+            })
+            .unwrap();
+            let mut samples = Vec::new();
+            loop {
+                let (block, frames) = decode_block::<i16>(&mut reader, block_len);
+                let frames = frames.unwrap().get();
+                samples.extend_from_slice(&block[..frames * channel_count]);
+                if frames < block_len {
+                    break;
+                }
+            }
+            assert!(samples == expected, "blocks of {block_len} frames");
+            // The header is read once more.
+            assert!(read_len.get() <= 2 * file.len(), "{} bytes", read_len.get());
+
+            for position in [300, 299, 500, 0, 498, 1951, 1700] {
+                reader.seek(Frame::new(position)).unwrap();
+                let (block, _) = decode_block::<i16>(&mut reader, 1);
+                let start = position as usize * channel_count;
+                assert_eq!(block, expected[start..start + channel_count]);
+            }
+        }
+    }
+}
+
+/// The second block of ADPCM cannot be read, or is damaged. The frames before it are returned.
+#[test]
+fn errors_in_compressed_files() {
+    let original = include_bytes!("../data/ima_adpcm.wav");
+    let second_block = original.len() - 7 * 256;
+    let mut damaged = original.to_vec();
+    damaged[second_block + 2] = 89;
+    let audio = tutti_wav::decode(original).unwrap().into_audio_buf::<i16>();
+    for file in [&original[..], &damaged] {
+        let (read_len, fails_at) = (Cell::new(0), Cell::new(u64::MAX));
+        let mut reader = Reader::new(TestFile {
+            file: Cursor::new(file),
+            read_len: &read_len,
+            fails_at: &fails_at,
+        })
+        .unwrap();
+        let is_damaged = file == damaged;
+        if !is_damaged {
+            fails_at.set(second_block as u64 + 100);
+        }
+        // Leave the buffer of the reader.
+        reader.seek(Frame::new(1800)).unwrap();
+        reader.seek(Frame::ZERO).unwrap();
+        for _ in 0..2 {
+            let (block, result) = decode_block::<i16>(&mut reader, 300);
+            match result {
+                Err(ReadError::Decode(DecodeError::InvalidBlock { position })) if is_damaged => {
+                    assert_eq!(position, Frame::new(249));
+                }
+                Err(ReadError::Io(_)) if !is_damaged => {}
+                result => panic!("{result:?}"),
+            }
+            assert_eq!(reader.position(), Frame::new(249));
+            assert_eq!(block[2 * 249..], [0; 2 * 51]);
+            reader.seek(Frame::ZERO).unwrap();
+        }
+        fails_at.set(u64::MAX);
+        reader.seek(Frame::new(500)).unwrap();
+        let (block, result) = decode_block::<i16>(&mut reader, 1);
+        result.unwrap();
+        assert_eq!(block[0], audio.as_planes().plane(0)[500]);
+    }
+}
+
+/// The file ends within a block, whose first frames can be decoded.
+#[test]
+fn incomplete_compressed_file() {
+    let file = include_bytes!("../data/ima_adpcm.wav");
+    let audio = tutti_wav::decode(file).unwrap().into_audio_buf::<i16>();
+    // The state and two groups of 8 frames of the last block.
+    let file = &file[..file.len() - 256 + 8 + 16 + 5];
+    let mut reader = Reader::new(Cursor::new(file)).unwrap();
+    assert_eq!(reader.frames(), None);
+    let (block, result) = decode_block::<i16>(&mut reader, 2000);
+    match result {
+        Err(ReadError::UnexpectedEnd { expected, found }) => {
+            assert_eq!(expected, Frame::new(8 * 249));
+            assert_eq!(found, Frame::new(7 * 249 + 17));
+        }
+        result => panic!("{result:?}"),
+    }
+    let left: Vec<i16> = block.iter().copied().step_by(2).collect();
+    let frames = 7 * 249 + 17;
+    assert_eq!(left[..frames], audio.as_planes().plane(0)[..frames]);
+    assert!(left[frames..].iter().all(|&sample| sample == 0));
+}

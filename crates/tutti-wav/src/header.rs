@@ -1,16 +1,25 @@
 //! Parsing of the header of a WAV file.
 
 use tutti_buffers::{ChannelCount, SampleFormat, SignalSpec};
-use tutti_units::{Frame, SampleRate};
+use tutti_units::{Frame, SampleRate, Samples};
 
 use crate::channel_layout::{ChannelLayout, default_channel_map};
 use crate::chunk::{ChunkError, ChunkReader, FILE_IDS, read_u32};
-use crate::{DecodeError, Decoder, WavSample};
+use crate::compression::{Adpcm, PREDICTORS};
+use crate::{Compression, DecodeError, Decoder, WavSample};
 
 /// The format tag of integer PCM (`WAVE_FORMAT_PCM`).
 pub(crate) const FORMAT_PCM: u16 = 0x0001;
 /// The format tag of floating-point PCM (`WAVE_FORMAT_IEEE_FLOAT`).
 pub(crate) const FORMAT_FLOAT: u16 = 0x0003;
+/// The format tag of Microsoft ADPCM (`WAVE_FORMAT_ADPCM`).
+const FORMAT_MICROSOFT_ADPCM: u16 = 0x0002;
+/// The format tag of A-law (`WAVE_FORMAT_ALAW`).
+const FORMAT_A_LAW: u16 = 0x0006;
+/// The format tag of µ-law (`WAVE_FORMAT_MULAW`).
+const FORMAT_MU_LAW: u16 = 0x0007;
+/// The format tag of IMA ADPCM (`WAVE_FORMAT_DVI_ADPCM`).
+const FORMAT_IMA_ADPCM: u16 = 0x0011;
 /// The format tag of an extensible header (`WAVE_FORMAT_EXTENSIBLE`).
 ///
 /// The actual format is a GUID, whose first two bytes are a format tag.
@@ -62,7 +71,8 @@ pub enum HeaderError {
     ExtensionTooShort(u16),
     /// The sample format is not supported.
     ///
-    /// The supported formats are integers of up to 32 bits, and floats of 32 or 64 bits.
+    /// The supported formats are integers of up to 32 bits, floats of 32 or 64 bits, and those of
+    /// [`Compression`].
     #[error("format {format_tag:#06x} with {bits_per_sample} bits per sample is not supported")]
     UnsupportedFormat {
         /// The format tag.
@@ -99,6 +109,20 @@ pub enum HeaderError {
         /// The frame size stored in the file, in bytes.
         found: u16,
     },
+    /// The blocks of compressed samples do not have a valid number of frames for their size.
+    #[error("a block of {len} bytes cannot have {frames} frames")]
+    InvalidBlockSize {
+        /// The size of a block, in bytes.
+        len: u16,
+        /// The number of frames in a block.
+        frames: u16,
+    },
+    /// The file has more than two channels of Microsoft ADPCM, which is not defined.
+    #[error("Microsoft ADPCM is not defined for {0:?}")]
+    TooManyAdpcmChannels(ChannelCount),
+    /// The predictors of Microsoft ADPCM do not start with those that every file must have.
+    #[error("the file has other predictors than the standard ones")]
+    NonstandardPredictors,
 }
 
 impl From<ChunkError> for HeaderError {
@@ -116,8 +140,8 @@ impl From<ChunkError> for HeaderError {
 
 /// The parsed header of a WAV file.
 ///
-/// The header describes the samples and where they are in the file. Every frame has the same size,
-/// so once the header is parsed, frames can be read in any order with a [`Decoder`].
+/// The header describes the samples and where they are in the file. Once it is parsed, frames can be
+/// read in any order with a [`Decoder`].
 ///
 /// # Examples
 ///
@@ -137,6 +161,8 @@ pub struct Header {
     format: FormatChunk,
     data_start: u64,
     data_len: u64,
+    /// The number of frames in the `fact` chunk.
+    stated_frames: Option<u64>,
     stated_file_len: u64,
 }
 
@@ -163,6 +189,7 @@ impl Header {
         }
         let chunks = ChunkReader::new(bytes)?;
         let mut format = None;
+        let mut stated_frames = None;
         let mut offset = ChunkReader::FIRST;
         loop {
             let chunk = chunks.chunk(offset).ok_or(HeaderError::Truncated {
@@ -172,11 +199,16 @@ impl Header {
                 b"fmt " if format.is_none() => {
                     format = Some(FormatChunk::parse(bytes, chunk.start, chunk.len)?);
                 }
+                b"fact" if stated_frames.is_none() && chunk.len >= 4 => {
+                    let frames = read_array(bytes, chunk.start)?;
+                    stated_frames = Some(chunks.stated_frames(u32::from_le_bytes(frames)));
+                }
                 b"data" => {
                     return Ok(Self {
                         format: format.ok_or(HeaderError::MissingFormatChunk)?,
                         data_start: chunk.start,
                         data_len: chunk.end() - chunk.start,
+                        stated_frames,
                         stated_file_len: chunks.stated_file_len(),
                     });
                 }
@@ -221,16 +253,52 @@ impl Header {
         self.format.spec
     }
 
-    /// Returns the format of the samples.
+    /// Returns the format of the samples. This is `i16` for a compressed file.
     #[must_use]
     pub const fn sample_format(&self) -> SampleFormat {
-        self.format.sample_format
+        match self.format.encoding {
+            Encoding::Uncompressed(sample_format) => sample_format,
+            Encoding::ALaw | Encoding::MuLaw | Encoding::Adpcm(_) => SampleFormat::I16,
+        }
+    }
+
+    /// Returns the compression format, or `None` if the samples are not compressed.
+    #[must_use]
+    pub const fn compression(&self) -> Option<Compression> {
+        match self.format.encoding {
+            Encoding::Uncompressed(_) => None,
+            Encoding::ALaw => Some(Compression::ALaw),
+            Encoding::MuLaw => Some(Compression::MuLaw),
+            Encoding::Adpcm(Adpcm::Microsoft) => Some(Compression::MicrosoftAdpcm),
+            Encoding::Adpcm(Adpcm::Ima { .. }) => Some(Compression::ImaAdpcm),
+        }
     }
 
     /// Returns the number of complete frames, which is also the position of the end of the file.
     #[must_use]
     pub fn frames(&self) -> Frame {
-        Frame::new(self.data_len / self.bytes_per_frame())
+        let format = &self.format;
+        let blocks = self.data_len / format.bytes_per_block();
+        let frames = blocks.saturating_mul(format.frames_per_block());
+        let Encoding::Adpcm(adpcm) = format.encoding else {
+            return Frame::new(frames);
+        };
+        let rest = self.data_len % format.bytes_per_block();
+        let rest = adpcm.frames_in(rest, format.spec.channels.channels().count());
+        let frames = frames.saturating_add(rest.min(format.frames_per_block()));
+        // The last block is often filled up. Programs that do not know the length store zero.
+        let stated_frames = self.stated_frames.filter(|&frames| frames != 0);
+        Frame::new(stated_frames.map_or(frames, |stated| frames.min(stated)))
+    }
+
+    /// Returns the number of frames that can only be decoded together.
+    ///
+    /// This is 1, except for ADPCM. Each block of ADPCM needs to be decoded from its start, so it is
+    /// faster to decode a multiple of this number of frames, starting at a multiple of it. A
+    /// `Reader` is as fast with any number, because it keeps the last block.
+    #[must_use]
+    pub const fn frames_per_block(&self) -> Samples {
+        Samples::new(self.format.frames_per_block as usize)
     }
 
     /// Returns a decoder for the samples.
@@ -248,21 +316,51 @@ impl Header {
         self.data_start
     }
 
-    /// Returns the size of a frame in bytes, which is never zero.
-    pub(crate) fn bytes_per_frame(&self) -> u64 {
-        u64::from(self.format.bytes_per_frame)
+    /// Returns the position of the end of the samples in the file, in bytes.
+    pub(crate) const fn data_end(&self) -> u64 {
+        self.data_start + self.data_len
     }
+
+    /// Returns the size in bytes of the [`frames_per_block`](Self::frames_per_block), which is never
+    /// zero.
+    pub(crate) fn bytes_per_block(&self) -> u64 {
+        self.format.bytes_per_block()
+    }
+
+    pub(crate) const fn encoding(&self) -> Encoding {
+        self.format.encoding
+    }
+}
+
+/// How the samples are stored.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Encoding {
+    Uncompressed(SampleFormat),
+    ALaw,
+    MuLaw,
+    Adpcm(Adpcm),
 }
 
 /// The contents of a `fmt ` chunk.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct FormatChunk {
     spec: SignalSpec,
-    sample_format: SampleFormat,
-    bytes_per_frame: u16,
+    encoding: Encoding,
+    /// The number of frames that are stored together, which is 1 except for ADPCM and never zero.
+    frames_per_block: u16,
+    /// The size of these frames, which is never zero.
+    bytes_per_block: u16,
 }
 
 impl FormatChunk {
+    fn frames_per_block(&self) -> u64 {
+        self.frames_per_block.into()
+    }
+
+    fn bytes_per_block(&self) -> u64 {
+        self.bytes_per_block.into()
+    }
+
     /// Parses the chunk whose body is `len` bytes long and starts at `start`.
     fn parse(bytes: &[u8], start: u64, len: u64) -> Result<Self, HeaderError> {
         if len < 16 {
@@ -272,7 +370,7 @@ impl FormatChunk {
         let mut format_tag = read_u16(&fields, 0);
         let channel_count = ChannelCount::from(read_u16(&fields, 2));
         let sample_rate = read_u32(&fields, 4);
-        let bytes_per_frame = read_u16(&fields, 12);
+        let bytes_per_block = read_u16(&fields, 12);
         let bits_per_sample = read_u16(&fields, 14);
 
         let mut channel_layout = None;
@@ -316,13 +414,26 @@ impl FormatChunk {
         // Samples are stored in whole bytes. A narrower sample occupies the most significant bits,
         // so reading the whole bytes gives the correct value.
         let bytes_per_sample = bits_per_sample.div_ceil(8);
-        let sample_format = match (format_tag, bytes_per_sample) {
-            (FORMAT_PCM, 1) => SampleFormat::U8,
-            (FORMAT_PCM, 2) => SampleFormat::I16,
-            (FORMAT_PCM, 3) => SampleFormat::I24,
-            (FORMAT_PCM, 4) => SampleFormat::I32,
-            (FORMAT_FLOAT, _) if bits_per_sample == 32 => SampleFormat::F32,
-            (FORMAT_FLOAT, _) if bits_per_sample == 64 => SampleFormat::F64,
+        let encoding = match (format_tag, bytes_per_sample) {
+            (FORMAT_PCM, 1) => Encoding::Uncompressed(SampleFormat::U8),
+            (FORMAT_PCM, 2) => Encoding::Uncompressed(SampleFormat::I16),
+            (FORMAT_PCM, 3) => Encoding::Uncompressed(SampleFormat::I24),
+            (FORMAT_PCM, 4) => Encoding::Uncompressed(SampleFormat::I32),
+            (FORMAT_FLOAT, _) if bits_per_sample == 32 => Encoding::Uncompressed(SampleFormat::F32),
+            (FORMAT_FLOAT, _) if bits_per_sample == 64 => Encoding::Uncompressed(SampleFormat::F64),
+            (FORMAT_A_LAW, _) if bits_per_sample == 8 => Encoding::ALaw,
+            (FORMAT_MU_LAW, _) if bits_per_sample == 8 => Encoding::MuLaw,
+            // An extensible header has no space for the fields of ADPCM.
+            (FORMAT_MICROSOFT_ADPCM, _) if bits_per_sample == 4 && channel_layout.is_none() => {
+                Encoding::Adpcm(Adpcm::Microsoft)
+            }
+            (FORMAT_IMA_ADPCM, _)
+                if matches!(bits_per_sample, 3 | 4) && channel_layout.is_none() =>
+            {
+                Encoding::Adpcm(Adpcm::Ima {
+                    bits_per_code: bits_per_sample as u8,
+                })
+            }
             _ => {
                 return Err(HeaderError::UnsupportedFormat {
                     format_tag,
@@ -335,13 +446,18 @@ impl FormatChunk {
             return Err(HeaderError::NoChannels);
         }
         let sample_rate = SampleRate::from_hz(sample_rate).ok_or(HeaderError::ZeroSampleRate)?;
-        let expected = u32::from(bytes_per_sample) * u32::from(u16::from(channel_count));
-        if u32::from(bytes_per_frame) != expected {
-            return Err(HeaderError::FrameSizeMismatch {
-                expected,
-                found: bytes_per_frame,
-            });
-        }
+        let frames_per_block = if let Encoding::Adpcm(adpcm) = encoding {
+            parse_adpcm_fields(bytes, start, len, adpcm, channel_count, bytes_per_block)?
+        } else {
+            let expected = u32::from(bytes_per_sample) * u32::from(u16::from(channel_count));
+            if u32::from(bytes_per_block) != expected {
+                return Err(HeaderError::FrameSizeMismatch {
+                    expected,
+                    found: bytes_per_block,
+                });
+            }
+            1
+        };
         let channel_map = match channel_layout {
             Some(channel_layout) => channel_layout
                 .to_channel_map(channel_count)
@@ -350,10 +466,55 @@ impl FormatChunk {
         };
         Ok(Self {
             spec: SignalSpec::new(channel_map, sample_rate),
-            sample_format,
-            bytes_per_frame,
+            encoding,
+            frames_per_block,
+            bytes_per_block,
         })
     }
+}
+
+/// Parses the fields that only ADPCM has, and returns the number of frames per block.
+fn parse_adpcm_fields(
+    bytes: &[u8],
+    start: u64,
+    len: u64,
+    adpcm: Adpcm,
+    channel_count: ChannelCount,
+    bytes_per_block: u16,
+) -> Result<u16, HeaderError> {
+    let needed = match adpcm {
+        Adpcm::Microsoft => 50,
+        Adpcm::Ima { .. } => 20,
+    };
+    if len < needed {
+        return Err(HeaderError::FormatChunkTooShort(len as u32));
+    }
+    let frames_per_block = u16::from_le_bytes(read_array(bytes, start + 18)?);
+    if adpcm == Adpcm::Microsoft {
+        if channel_count.count() > 2 {
+            return Err(HeaderError::TooManyAdpcmChannels(channel_count));
+        }
+        // The count of the predictors precedes them. A block with one of the additional predictors
+        // that a file can have is an error when it is decoded.
+        let predictors: [u8; 28] = read_array(bytes, start + 22)?;
+        let expected = PREDICTORS.as_flattened().iter();
+        if !expected
+            .flat_map(|factor| factor.to_le_bytes())
+            .eq(predictors)
+        {
+            return Err(HeaderError::NonstandardPredictors);
+        }
+    }
+    let max_frames = adpcm.frames_in(bytes_per_block.into(), channel_count.count());
+    // The state at the start of a block contains the first frames.
+    let min_frames = if adpcm == Adpcm::Microsoft { 2 } else { 1 };
+    if !(min_frames..=max_frames).contains(&u64::from(frames_per_block)) {
+        return Err(HeaderError::InvalidBlockSize {
+            len: bytes_per_block,
+            frames: frames_per_block,
+        });
+    }
+    Ok(frames_per_block)
 }
 
 /// Reads `N` bytes of the file, starting at `offset`.

@@ -1,12 +1,13 @@
 //! Reading of a file in blocks.
 
 use alloc::vec::Vec;
+use core::mem;
 use std::io::{self, BufReader, Read, Seek, SeekFrom};
 
-use tutti_buffers::{InterleavedMut, SampleFormat, SignalSpec};
+use tutti_buffers::{InterleavedMut, Sample, SampleFormat, SignalSpec};
 use tutti_units::{Frame, Samples};
 
-use crate::{DecodeError, Header, HeaderError, WavSample};
+use crate::{Compression, DecodeError, Decoder, Header, HeaderError, WavSample};
 
 /// The number of bytes to read at a time.
 const READ_LEN: usize = 1 << 15;
@@ -18,7 +19,7 @@ pub enum ReadError {
     /// Reading the file failed.
     #[error("reading the file failed")]
     Io(#[from] io::Error),
-    /// The header is invalid, or the block does not match the file.
+    /// The header is invalid, the block does not match the file, or compressed samples are damaged.
     #[error(transparent)]
     Decode(#[from] DecodeError),
     /// The reader of [`Reader::with_reader`] contains a different file.
@@ -72,6 +73,10 @@ pub struct Reader<R> {
     position: u64,
     /// The bytes to decode. This is a field to reuse the allocation.
     bytes: Vec<u8>,
+    /// The samples of the last block of ADPCM, which often has more frames than one call decodes.
+    adpcm_samples: Vec<i16>,
+    /// The position of the first frame in `adpcm_samples`.
+    adpcm_start: u64,
 }
 
 impl<R: Read + Seek> Reader<R> {
@@ -99,6 +104,8 @@ impl<R: Read + Seek> Reader<R> {
             header,
             position: 0,
             bytes: Vec::new(),
+            adpcm_samples: Vec::new(),
+            adpcm_start: 0,
         }
     }
 
@@ -168,20 +175,17 @@ impl<R: Read + Seek> Reader<R> {
     ///
     /// # Errors
     ///
-    /// Returns [`ReadError::Decode`] if `block` does not have the sample format and channel count of
-    /// the file. Returns [`ReadError::UnexpectedEnd`] if the file is not complete and `block` needs
-    /// more frames than it has, or [`ReadError::Io`] if the file cannot be read. The
-    /// [`position`](Self::position) is then the first frame that was not decoded, and the frames
-    /// before it are in `block`.
-    #[expect(
-        clippy::missing_panics_doc,
-        reason = "each block contains complete frames, so `expect` cannot fail"
-    )]
+    /// Returns [`ReadError::Decode`] if `block` does not have the sample format and channel count
+    /// of the file, or if compressed samples are damaged. Returns [`ReadError::UnexpectedEnd`] if
+    /// the file is not complete and `block` needs more frames than it has, or [`ReadError::Io`] if
+    /// the file cannot be read. The [`position`](Self::position) is then the first frame that was
+    /// not decoded, and the frames before it are in `block`.
     pub fn decode<S: WavSample>(
         &mut self,
         mut block: InterleavedMut<'_, S>,
     ) -> Result<Samples, ReadError> {
-        let decoder = self.header.decoder::<S>()?;
+        // This header only has the frames in the file.
+        let decoder = self.header.with_file_len(self.file_len).decoder::<S>()?;
         let channel_count = self.spec().channels.channels();
         if block.channels() != channel_count {
             return Err(ReadError::Decode(DecodeError::ChannelCountMismatch {
@@ -198,20 +202,14 @@ impl<R: Read + Seek> Reader<R> {
         let expected = remaining(self.header.frames());
         let available = remaining(self.available_frames());
 
-        let bytes_per_frame = self.header.bytes_per_frame() as usize;
-        let samples_per_read = (READ_LEN / bytes_per_frame).max(1) * channel_count.count();
         let samples = &mut samples[..available * channel_count.count()];
-        for samples in samples.chunks_mut(samples_per_read) {
-            let len = samples.len() / channel_count.count() * bytes_per_frame;
-            let result = self.read_bytes(len);
-            // The frames before an error are valid.
-            let frames = self.bytes.len() / bytes_per_frame;
-            let samples = &mut samples[..frames * channel_count.count()];
-            let block = InterleavedMut::new(samples, channel_count)
-                .expect("`samples` contains complete frames");
-            decoder.decode(&self.bytes[..frames * bytes_per_frame], block)?;
-            self.position += frames as u64;
-            result?;
+        if matches!(
+            self.header.compression(),
+            Some(Compression::MicrosoftAdpcm | Compression::ImaAdpcm)
+        ) {
+            self.decode_adpcm(samples)?;
+        } else {
+            self.decode_frames(&decoder, samples)?;
         }
         if available < expected {
             return Err(ReadError::UnexpectedEnd {
@@ -220,6 +218,82 @@ impl<R: Read + Seek> Reader<R> {
             });
         }
         Ok(Samples::new(available))
+    }
+
+    /// Decodes the next frames of a file in which each frame can be decoded on its own.
+    fn decode_frames<S: WavSample>(
+        &mut self,
+        decoder: &Decoder<S>,
+        samples: &mut [S],
+    ) -> Result<(), ReadError> {
+        let channel_count = self.spec().channels.channels();
+        let bytes_per_frame = self.header.bytes_per_block() as usize;
+        let samples_per_read = (READ_LEN / bytes_per_frame).max(1) * channel_count.count();
+        for samples in samples.chunks_mut(samples_per_read) {
+            let len = samples.len() / channel_count.count() * bytes_per_frame;
+            let result = self.read_bytes(len);
+            // The frames before an error are valid.
+            let frames = self.bytes.len() / bytes_per_frame;
+            let samples = &mut samples[..frames * channel_count.count()];
+            let block = InterleavedMut::new(samples, channel_count)
+                .expect("`samples` contains complete frames");
+            let bytes = &self.bytes[..frames * bytes_per_frame];
+            decoder.decode(self.position(), bytes, block)?;
+            self.position += frames as u64;
+            result?;
+        }
+        Ok(())
+    }
+
+    /// Decodes the next frames of a file with ADPCM, one block at a time.
+    fn decode_adpcm<S: WavSample>(&mut self, mut samples: &mut [S]) -> Result<(), ReadError> {
+        let channel_count = self.spec().channels.channels().count();
+        while !samples.is_empty() {
+            let Some(skipped) = self.skipped_adpcm_samples() else {
+                self.read_adpcm_block()?;
+                continue;
+            };
+            let decoded = &self.adpcm_samples[skipped..];
+            let len = decoded.len().min(samples.len());
+            let (first, rest) = samples.split_at_mut(len);
+            for (sample, decoded) in first.iter_mut().zip(decoded) {
+                *sample = decoded.convert_to();
+            }
+            samples = rest;
+            self.position += (len / channel_count) as u64;
+        }
+        Ok(())
+    }
+
+    /// Returns the number of samples in `adpcm_samples` before the position, or `None` if it does not
+    /// have the next frame.
+    fn skipped_adpcm_samples(&self) -> Option<usize> {
+        let frames = usize::try_from(self.position.checked_sub(self.adpcm_start)?).ok()?;
+        let samples = frames.checked_mul(self.spec().channels.channels().count())?;
+        (samples < self.adpcm_samples.len()).then_some(samples)
+    }
+
+    /// Decodes the block with the next frame, which must be in the file, into `adpcm_samples`.
+    fn read_adpcm_block(&mut self) -> Result<(), ReadError> {
+        let channel_count = self.spec().channels.channels();
+        let decoder = self.header.with_file_len(self.file_len).decoder::<i16>()?;
+        let frames_per_block = self.header.frames_per_block().get() as u64;
+        let start = self.position - self.position % frames_per_block;
+        let end = self
+            .available_frames()
+            .min(Frame::new(start + frames_per_block));
+        let bytes = decoder.byte_range(Frame::new(start)..end);
+        // After an error, there are no samples.
+        let mut samples = mem::take(&mut self.adpcm_samples);
+        self.read_bytes((bytes.end - bytes.start) as usize)?;
+        samples.clear();
+        samples.resize((end.get() - start) as usize * channel_count.count(), 0);
+        let block = InterleavedMut::new(&mut samples, channel_count)
+            .expect("`samples` contains complete frames");
+        decoder.decode(Frame::new(start), &self.bytes, block)?;
+        self.adpcm_samples = samples;
+        self.adpcm_start = start;
+        Ok(())
     }
 
     /// Moves the reader to `position`.
@@ -241,10 +315,12 @@ impl<R: Read + Seek> Reader<R> {
         self.header.with_file_len(self.file_len).frames()
     }
 
-    /// Moves `reader` to the next frame, or to the end of the last one.
+    /// Moves `reader` to the next frame, or to the end of the last one. For ADPCM, this is the start of
+    /// its block.
     fn move_to_position(&mut self) -> io::Result<()> {
         let position = self.position.min(self.available_frames().get());
-        let offset = self.header.data_start() + position * self.header.bytes_per_frame();
+        let block = position / self.header.frames_per_block().get() as u64;
+        let offset = self.header.data_start() + block * self.header.bytes_per_block();
         let distance = self
             .offset
             .take()
