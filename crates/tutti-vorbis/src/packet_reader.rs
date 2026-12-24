@@ -62,6 +62,19 @@ impl<R: Read + Seek> PacketReader<R> {
         })
     }
 
+    /// Creates a reader at the start of the same stream in `reader`.
+    pub(crate) fn with_reader<S: Read + Seek>(&self, reader: S) -> io::Result<PacketReader<S>> {
+        Ok(PacketReader {
+            serial: self.serial,
+            ..PacketReader::new(reader)?
+        })
+    }
+
+    /// Returns the size of the file.
+    pub(crate) fn len(&self) -> u64 {
+        self.reader.len()
+    }
+
     /// Returns the contents of the last packet.
     pub(crate) fn packet(&self) -> &[u8] {
         &self.packet

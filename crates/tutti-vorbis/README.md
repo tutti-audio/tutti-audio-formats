@@ -16,7 +16,7 @@ println!("{} at {:?}", audio.frames(), audio.spec());
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-Use `Decoder` to decode a file in blocks or from any position.
+Use `Decoder` to decode a file in blocks or from any position. `Decoder::with_reader` creates more decoders for the same file without reading it again, for example to decode its parts on several threads.
 
 ## Supported files
 

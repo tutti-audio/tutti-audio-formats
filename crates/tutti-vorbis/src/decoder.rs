@@ -2,6 +2,7 @@
 
 use std::io::{self, Read, Seek};
 use std::ops::Range;
+use std::sync::Arc;
 
 use tutti_buffers::{ChannelCount, InterleavedMut, SignalSpec};
 use tutti_units::{Frame, SampleRate, Samples};
@@ -28,6 +29,9 @@ pub enum DecodeError {
     /// The file contains invalid data.
     #[error("the file is invalid: {0}")]
     InvalidData(&'static str),
+    /// The reader of [`Decoder::with_reader`] contains a different file.
+    #[error("the file has a different size")]
+    DifferentFile,
     /// The end of the file is missing.
     #[error("the end of the file is missing after frame {}", found.get())]
     UnexpectedEnd {
@@ -70,7 +74,7 @@ pub struct Decoder<R> {
     reader: PacketReader<R>,
     packet_decoder: PacketDecoder,
     spec: SignalSpec,
-    index: StreamIndex,
+    index: Arc<StreamIndex>,
     /// The samples of the last packet that are not yet returned.
     pending: Range<usize>,
     /// The position of the samples that the next packet returns.
@@ -115,7 +119,78 @@ impl<R: Read + Seek> Decoder<R> {
             reader,
             packet_decoder,
             spec,
-            index,
+            index: Arc::new(index),
+            pending: 0..0,
+            next_start: 0,
+            position: 0,
+            needs_seek: true,
+        })
+    }
+
+    /// Creates another decoder for the same file, which reads from `reader` and starts at the first
+    /// frame.
+    ///
+    /// The file is not read again to check it, and the results are shared.
+    ///
+    /// Each decoder has its own position, so that several threads can decode parts of a file at the
+    /// same time. The samples are the same as when decoding the file with one decoder.
+    ///
+    /// `reader` must have its own position. Clones of a [`File`](std::fs::File) share theirs, so open
+    /// the file again instead. If `reader` contains a different file, the samples are unspecified or
+    /// decoding returns an error.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DecodeError::DifferentFile`] if the size of the file is different, or
+    /// [`DecodeError::Io`] if the file cannot be read.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use std::io::Cursor;
+    /// use std::thread;
+    ///
+    /// use tutti_buffers::InterleavedMut;
+    /// use tutti_vorbis::Decoder;
+    /// use tutti_units::Frame;
+    ///
+    /// let file = std::fs::read("music.ogg")?;
+    /// let decoder = Decoder::new(Cursor::new(&file))?;
+    /// let channel_count = decoder.spec().channels.channels();
+    /// let frames = decoder.frames().ok_or("the file is not complete")?.get() as usize;
+    ///
+    /// let mut samples = vec![0.0f32; frames * channel_count.count()];
+    /// let part_len = frames.div_ceil(4).max(1);
+    /// thread::scope(|scope| {
+    ///     let parts = samples.chunks_mut(part_len * channel_count.count());
+    ///     let threads: Vec<_> = parts
+    ///         .enumerate()
+    ///         .map(|(index, part)| {
+    ///             let (decoder, file) = (&decoder, &file);
+    ///             scope.spawn(move || {
+    ///                 let mut decoder = decoder.with_reader(Cursor::new(file))?;
+    ///                 decoder.seek(Frame::new((index * part_len) as u64))?;
+    ///                 let block = InterleavedMut::new(part, channel_count).expect("whole frames");
+    ///                 decoder.decode(block).map(drop)
+    ///             })
+    ///         })
+    ///         .collect();
+    ///     threads
+    ///         .into_iter()
+    ///         .try_for_each(|thread| thread.join().expect("the thread does not panic"))
+    /// })?;
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn with_reader<S: Read + Seek>(&self, reader: S) -> Result<Decoder<S>, DecodeError> {
+        let reader = self.reader.with_reader(reader)?;
+        if reader.len() != self.reader.len() {
+            return Err(DecodeError::DifferentFile);
+        }
+        Ok(Decoder {
+            reader,
+            packet_decoder: self.packet_decoder.with_same_setup(),
+            spec: self.spec,
+            index: Arc::clone(&self.index),
             pending: 0..0,
             next_start: 0,
             position: 0,

@@ -4,6 +4,7 @@ mod decode_files;
 mod decode_packets;
 mod invalid_files;
 mod ogg;
+mod several_decoders;
 
 use std::io::{Cursor, Read, Seek};
 

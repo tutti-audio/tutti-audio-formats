@@ -1,6 +1,7 @@
 //! Decoding of audio packets (Vorbis I specification, section 4.3).
 
 use std::f64::consts::FRAC_PI_2;
+use std::sync::Arc;
 
 use crate::bit_reader::{BitReader, bit_width};
 use crate::floor::FloorValues;
@@ -14,7 +15,7 @@ use crate::transform::Transform;
 /// the previous block to the center of its own.
 #[derive(Debug)]
 pub(crate) struct PacketDecoder {
-    setup: Setup,
+    setup: Arc<Setup>,
     block_lens: [usize; 2],
     transforms: [Transform; 2],
     /// The rising half of the window that joins two blocks, by the size of the shorter one.
@@ -37,8 +38,19 @@ pub(crate) struct PacketDecoder {
 
 impl PacketDecoder {
     pub(crate) fn new(identification: &Identification, setup: Setup) -> Self {
-        let channel_count = usize::from(identification.channel_count);
-        let block_lens = identification.block_lens;
+        Self::with_setup(
+            usize::from(identification.channel_count),
+            identification.block_lens,
+            Arc::new(setup),
+        )
+    }
+
+    /// Creates another decoder for the same stream, without the state of this one.
+    pub(crate) fn with_same_setup(&self) -> Self {
+        Self::with_setup(self.output.len(), self.block_lens, Arc::clone(&self.setup))
+    }
+
+    fn with_setup(channel_count: usize, block_lens: [usize; 2], setup: Arc<Setup>) -> Self {
         Self {
             setup,
             block_lens,
@@ -119,7 +131,7 @@ impl PacketDecoder {
             residues,
             mappings,
             ..
-        } = &self.setup;
+        } = &*self.setup;
         let Mapping {
             couplings,
             channel_groups,
