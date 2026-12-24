@@ -22,6 +22,10 @@ pub trait FileDecoder<R>: Sized {
     fn frames(&self) -> Option<Frame>;
     fn position(&self) -> Frame;
     fn seek(&mut self, position: Frame) -> Result<(), Self::Error>;
+    /// Moves the decoder to the next part of the file, and returns `false` if there is none.
+    fn next_part(&mut self) -> Result<bool, Self::Error>;
+    /// Returns whether the error means that another part follows.
+    fn is_part_end(error: &Self::Error) -> bool;
     /// Decodes up to `frames` frames, and returns the bytes of the samples before the end or the
     /// error.
     fn decode(&mut self, frames: usize) -> (Vec<u8>, Result<(), Self::Error>);
@@ -52,8 +56,28 @@ macro_rules! decode_samples {
     }};
 }
 
+/// Implements the methods for the parts of a file, if the decoder has them.
+macro_rules! impl_parts {
+    ($name:ident, true) => {
+        fn next_part(&mut self) -> Result<bool, Self::Error> {
+            self.next_part()
+        }
+        fn is_part_end(error: &Self::Error) -> bool {
+            matches!(error, $name::DecodeError::PartEnd)
+        }
+    };
+    ($name:ident, false) => {
+        fn next_part(&mut self) -> Result<bool, Self::Error> {
+            Ok(false)
+        }
+        fn is_part_end(_: &Self::Error) -> bool {
+            false
+        }
+    };
+}
+
 macro_rules! impl_file_decoder {
-    ($name:ident, |$decoder:ident, $frames:ident| $decode:expr) => {
+    ($name:ident, $has_parts:tt, |$decoder:ident, $frames:ident| $decode:expr) => {
         impl<R: Read + Seek> FileDecoder<R> for $name::Decoder<R> {
             type Error = $name::DecodeError;
 
@@ -75,6 +99,7 @@ macro_rules! impl_file_decoder {
             fn seek(&mut self, position: Frame) -> Result<(), Self::Error> {
                 self.seek(position)
             }
+            impl_parts!($name, $has_parts);
             fn decode(&mut self, $frames: usize) -> (Vec<u8>, Result<(), Self::Error>) {
                 let $decoder = self;
                 $decode
@@ -83,14 +108,15 @@ macro_rules! impl_file_decoder {
     };
 }
 
-impl_file_decoder!(tutti_mp3, |decoder, frames| decode_samples!(
+impl_file_decoder!(tutti_mp3, false, |decoder, frames| decode_samples!(
     decoder, f32, frames
 ));
-impl_file_decoder!(tutti_vorbis, |decoder, frames| decode_samples!(
+impl_file_decoder!(tutti_vorbis, true, |decoder, frames| decode_samples!(
     decoder, f32, frames
 ));
 impl_file_decoder!(
     tutti_flac,
+    false,
     |decoder, frames| match decoder.sample_format() {
         SampleFormat::I8 => decode_samples!(decoder, i8, frames),
         SampleFormat::I16 => decode_samples!(decoder, i16, frames),
@@ -142,7 +168,12 @@ struct Decoded {
     /// The error, or `None` at the end or if there are more than [`MAX_FRAMES`].
     error: Option<String>,
     has_end: bool,
+    /// Whether another part of the file follows, which is also an error.
+    has_next_part: bool,
 }
+
+/// The maximum number of parts of a file to check.
+const MAX_PARTS: usize = 4;
 
 /// Decodes until the end or an error of the file, in blocks whose size `block_len` returns.
 fn decode_all<R, D: FileDecoder<R>>(
@@ -154,10 +185,14 @@ fn decode_all<R, D: FileDecoder<R>>(
     loop {
         let (block, result) = decoder.decode(block_len());
         bytes.extend_from_slice(&block);
+        let mut has_next_part = false;
         let error = match result {
             // Decoding continues after a failure of the reader.
             Err(error) if is_reader_failure(&error) => continue,
-            Err(error) => Some(error.to_string()),
+            Err(error) => {
+                has_next_part = D::is_part_end(&error);
+                Some(error.to_string())
+            }
             Ok(()) => None,
         };
         let has_end = error.is_some() || block.is_empty();
@@ -166,6 +201,7 @@ fn decode_all<R, D: FileDecoder<R>>(
                 bytes,
                 error,
                 has_end,
+                has_next_part,
             };
         }
     }
@@ -184,32 +220,53 @@ fn is_reader_failure(error: &(dyn std::error::Error + 'static)) -> bool {
 /// - An error is returned again when decoding again.
 /// - After seeking, also with another decoder for the same file, the samples are the same as when
 ///   decoding from the start.
+/// - All of this is also true for the other parts of the file, and there is one after an error that
+///   says so.
 pub fn check_decoder<'a, D: FileDecoder<UnreliableReader<'a>>>(file: &'a [u8]) {
-    check_blocks_and_seeking::<D>(file, true);
+    check_parts::<D>(file, true);
 }
 
 /// Checks the guarantees of a decoder like [`check_decoder`], except for those of seeking.
 pub fn check_decoder_without_seeking<'a, D: FileDecoder<UnreliableReader<'a>>>(file: &'a [u8]) {
-    check_blocks_and_seeking::<D>(file, false);
+    check_parts::<D>(file, false);
 }
 
+fn check_parts<'a, D: FileDecoder<UnreliableReader<'a>>>(file: &'a [u8], has_seeking: bool) {
+    for part in 0..MAX_PARTS {
+        if !check_blocks_and_seeking::<D>(file, part, has_seeking) {
+            break;
+        }
+    }
+}
+
+/// Checks a part of the file, and returns whether another one can be decoded.
 fn check_blocks_and_seeking<'a, D: FileDecoder<UnreliableReader<'a>>>(
     file: &'a [u8],
+    part: usize,
     has_seeking: bool,
-) {
+) -> bool {
     let failures = Rc::new(Cell::new(0));
     let reader = |seed: u8| UnreliableReader {
         file: Cursor::new(file),
         random: Random::new(&[file, &[seed]].concat()),
         failures: Rc::clone(&failures),
     };
-    let open = |seed: u8| D::open(reader(seed));
+    let open = |seed: u8| {
+        let mut decoder = D::open(reader(seed))?;
+        for _ in 0..part {
+            assert!(decoder.next_part()?, "the part was found before");
+        }
+        Ok::<D, D::Error>(decoder)
+    };
     let Ok(mut decoder) = open(0) else {
-        return;
+        return false;
     };
     let channel_count = decoder.spec().channels.channels().count();
     let bytes_per_frame = match decoder.decode(1) {
-        (bytes, _) if bytes.is_empty() => return check_empty(&mut decoder),
+        (bytes, _) if bytes.is_empty() => {
+            let has_next_part = check_empty(&mut decoder);
+            return check_next_part(&mut decoder, has_next_part);
+        }
         (bytes, _) => bytes.len(),
     };
     let mut decoder = open(0).expect("the file was opened before");
@@ -219,6 +276,7 @@ fn check_blocks_and_seeking<'a, D: FileDecoder<UnreliableReader<'a>>>(
     if whole.has_end {
         match (&whole.error, stated) {
             (None, Some(stated)) => assert_eq!(stated, frames),
+            (Some(_), Some(stated)) if whole.has_next_part => assert_eq!(stated, frames),
             (Some(_), Some(stated)) => assert!(frames < stated),
             // The number is unknown, or the file is not complete.
             (_, None) => {}
@@ -249,7 +307,7 @@ fn check_blocks_and_seeking<'a, D: FileDecoder<UnreliableReader<'a>>>(
     }
 
     if !has_seeking {
-        return;
+        return check_next_part(&mut other, whole.has_next_part);
     }
     for seed in 0..24 {
         if seed % 4 == 3 {
@@ -301,16 +359,51 @@ fn check_blocks_and_seeking<'a, D: FileDecoder<UnreliableReader<'a>>>(
             "different samples after seeking to {position} of {frames}, {channel_count} channels"
         );
     }
+    failures.set(3);
+    check_next_part(&mut decoder, whole.has_next_part)
+}
+
+/// Checks that a decoder can move to the next part if `is_expected`, and returns whether it can.
+///
+/// Parts that cannot be opened are skipped.
+fn check_next_part<R, D: FileDecoder<R>>(decoder: &mut D, is_expected: bool) -> bool {
+    let position = decoder.position();
+    let mut has_error = false;
+    // The number of calls is limited because every one can read the whole file.
+    for _ in 0..50 {
+        match decoder.next_part() {
+            Ok(has_next_part) => {
+                assert!(
+                    has_next_part || has_error || !is_expected,
+                    "a part is missing"
+                );
+                let expected = if has_next_part { Frame::ZERO } else { position };
+                assert_eq!(decoder.position(), expected);
+                return has_next_part;
+            }
+            // The same part can be tried again after a failure of the reader.
+            Err(error) => has_error |= !is_reader_failure(&error),
+        }
+        assert_eq!(
+            decoder.position(),
+            position,
+            "the decoder is still in its part"
+        );
+    }
+    false
 }
 
 /// Checks a decoder that returns no frames.
-fn check_empty<R, D: FileDecoder<R>>(decoder: &mut D) {
+/// Returns whether another part follows.
+fn check_empty<R, D: FileDecoder<R>>(decoder: &mut D) -> bool {
     let (_, first) = decoder.decode(1);
     let (bytes, second) = decoder.decode(100);
     assert!(bytes.is_empty());
+    let has_next_part = matches!(&first, Err(error) if D::is_part_end(error));
     let [first, second] = [first, second].map(|result| result.map_err(|error| error.to_string()));
     assert_eq!(first, second);
     if first.is_ok() {
         assert!(decoder.frames().is_none_or(|frames| frames == Frame::ZERO));
     }
+    has_next_part
 }

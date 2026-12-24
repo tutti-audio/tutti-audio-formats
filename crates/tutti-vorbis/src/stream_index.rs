@@ -5,8 +5,9 @@ use alloc::vec::Vec;
 use crate::io::{self, Read, Seek};
 use crate::packet_decoder::PacketDecoder;
 use crate::packet_reader::{PacketPosition, PacketReader, ReadError};
+use crate::page::Page;
 
-/// The audio packets of a file, whose positions were checked.
+/// The audio packets of a stream, whose positions were checked.
 ///
 /// The positions of samples are relative to the center of the first block, which is where the
 /// first samples are that a decoder returns.
@@ -16,8 +17,10 @@ pub(crate) struct StreamIndex {
     pub(crate) start: u64,
     /// The number of samples that can be decoded, including the ones to remove at the start.
     pub(crate) end: u64,
-    /// The reason why the file ends there, if it is not complete.
+    /// The reason why the stream ends there, if it is not complete.
     pub(crate) error: Option<StreamError>,
+    /// The position in the file of the stream that follows.
+    pub(crate) next_stream: Option<u64>,
     /// The first audio packet that starts in each page, in ascending order.
     entries: Vec<Entry>,
 }
@@ -30,7 +33,7 @@ pub(crate) struct Entry {
     pub(crate) end: u64,
 }
 
-/// The reason why a file is not complete.
+/// The reason why a stream is not complete.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum StreamError {
     Invalid(&'static str),
@@ -48,9 +51,20 @@ impl StreamIndex {
             start: 0,
             end: 0,
             error: None,
+            next_stream: None,
             entries: Vec::new(),
         };
         index.error = index.read_packets(reader, decoder)?.err();
+        match index.error {
+            None => {
+                if reader.find_page(Page::is_start)?.is_some() {
+                    // If this is not the start of a stream, some audio is left out.
+                    index.error = reader.check_stream_start()?.err();
+                    index.next_stream = reader.find_stream()?;
+                }
+            }
+            Some(_) => index.next_stream = reader.find_stream()?,
+        }
         Ok(index)
     }
 
@@ -137,11 +151,7 @@ impl StreamIndex {
                 });
             }
         }
-        Ok(if reader.has_other_page()? {
-            Err(StreamError::SeveralStreams)
-        } else {
-            Ok(())
-        })
+        Ok(Ok(()))
     }
 
     /// Returns the last packet from which the sample at `position` can be decoded, or `None` if

@@ -16,8 +16,9 @@ const MAX_RESERVED_SAMPLES: usize = 1 << 24;
 /// # Errors
 ///
 /// Returns an error if `file` is not an Ogg Vorbis file, is not supported, or is invalid or
-/// incomplete. To decode the valid part of a file, or to limit the memory for the samples, use
-/// [`Decoder`]. The samples can be millions of times larger than an
+/// incomplete. Returns [`DecodeError::PartEnd`] if it has several parts, which can have different
+/// channel maps and sample rates. To decode these or the valid part of a file, or to limit the memory
+/// for the samples, use [`Decoder`]. The samples can be millions of times larger than an
 /// invalid file, and running out of memory stops the program.
 ///
 /// # Examples

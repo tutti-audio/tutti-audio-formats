@@ -7,11 +7,9 @@ use tutti_vorbis::{
     SliceReader, encode,
 };
 
+use crate::COMMENTS;
 use crate::ogg::{Options, Stream};
 use crate::{decode, decode_with_lewton};
-
-/// Encoded by libvorbis through FFmpeg 8, with a title, an artist and another field.
-const COMMENTS: &[u8] = include_bytes!("../data/comments.ogg");
 
 fn decoder(file: &[u8]) -> Decoder<SliceReader<'_>> {
     Decoder::new(SliceReader::new(file)).unwrap()
