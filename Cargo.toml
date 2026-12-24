@@ -37,6 +37,8 @@ thiserror = { version = "2", default-features = false }
 flacenc = { version = "0.5.1", default-features = false }
 # The version that `flacenc` uses.
 md-5 = { version = "0.10.6", default-features = false }
+# A Vorbis decoder, for compatibility tests.
+lewton = "0.10.2"
 # A FLAC decoder, for compatibility tests.
 claxon = "0.4.3"
 # Another WAV implementation, for compatibility tests.
