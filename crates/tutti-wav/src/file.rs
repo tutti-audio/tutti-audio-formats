@@ -4,7 +4,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use tutti_buffers::{
-    AnyAudioBuf, AudioBuf, I24, Interleaved, InterleavedMut, Origin, SampleFormat,
+    AnyAudioBuf, AudioBuf, I24, Interleaved, InterleavedMut, Origin, PlanesBuf, SampleFormat,
 };
 use tutti_units::{Frame, Samples};
 
@@ -104,23 +104,23 @@ fn decode_samples<S: WavSample>(file: &[u8], header: Header) -> Result<AudioBuf<
         .ok_or(HeaderError::Truncated { needed: range.end })?;
 
     let channel_count = header.spec().channels.channels();
-    let mut audio = AudioBuf::with_spec(header.spec(), Origin::Stated);
-    audio.reserve(Samples::saturating_from(header.frames().get()));
-    // The header is not trusted, so do not allocate more than the file needs.
-    let frames_per_block = Samples::saturating_from(header.frames().get())
-        .get()
-        .clamp(1, FRAMES_PER_BLOCK);
-    let mut samples = vec![S::SILENCE; frames_per_block * channel_count.count()];
-    for bytes in data.chunks(samples.len() * bytes_per_sample::<S>()) {
-        let samples = &mut samples[..bytes.len() / bytes_per_sample::<S>()];
+    // The file contains all of these frames, so this does not allocate more than the file needs.
+    let frames = Samples::saturating_from(header.frames().get());
+    let mut planes = PlanesBuf::zero(channel_count, frames);
+    let mut samples = vec![S::SILENCE; frames.get().min(FRAMES_PER_BLOCK) * channel_count.count()];
+    for start in (0..frames.get()).step_by(FRAMES_PER_BLOCK) {
+        let end = frames.get().min(start + FRAMES_PER_BLOCK);
+        let samples = &mut samples[..(end - start) * channel_count.count()];
+        let bytes_per_frame = channel_count.count() * bytes_per_sample::<S>();
         let block = InterleavedMut::new(samples, channel_count)
             .expect("`samples` contains complete frames");
-        decoder.decode(bytes, block)?;
-        let block =
-            Interleaved::new(samples, channel_count).expect("`samples` contains complete frames");
-        audio
-            .append(block)
-            .expect("the block has the channel count of the buffer");
+        decoder.decode(&data[start * bytes_per_frame..end * bytes_per_frame], block)?;
+        planes
+            .as_planes_mut()
+            .slice_mut(start..end)
+            .deinterleave_from(samples)
+            .expect("`samples` has the length of the block");
     }
-    Ok(audio)
+    Ok(AudioBuf::from_parts(planes, header.spec(), Origin::Stated)
+        .expect("the buffer has the channel count of the file"))
 }
