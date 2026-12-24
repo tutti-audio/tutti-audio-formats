@@ -3,11 +3,11 @@ name = "tutti-vorbis"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Decoding of Ogg Vorbis files"
+description = "Encoding and decoding of Ogg Vorbis files"
 readme = "README.md"
 license.workspace = true
 repository.workspace = true
-keywords = ["audio", "vorbis", "ogg", "decoder", "no_std"]
+keywords = ["audio", "vorbis", "ogg", "codec", "no_std"]
 categories = ["multimedia::audio", "multimedia::encoding", "compression", "no-std"]
 exclude = ["tests/"]
 

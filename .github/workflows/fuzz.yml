@@ -28,6 +28,7 @@ jobs:
           - wav_round_trip
           - aiff_round_trip
           - flac_round_trip
+          - vorbis_round_trip
     steps:
       - uses: actions/checkout@v4
       - uses: taiki-e/install-action@v2

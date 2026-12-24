@@ -5,8 +5,8 @@ use std::io::Cursor;
 use std::ops::Range;
 
 use tutti_buffers::{
-    AnyAudioBuf, AudioBuf, ChannelCount, ChannelMap, I24, Interleaved, InterleavedMut, Sample,
-    SignalSpec,
+    AnyAudioBuf, AudioBuf, ChannelCount, ChannelMap, I24, Interleaved, InterleavedMut, Origin,
+    PlanesBuf, Sample, SignalSpec,
 };
 use tutti_units::{Frame, SampleRate};
 
@@ -283,3 +283,76 @@ file_check!(
 format_checks!(wav, tutti_wav, WavSample, [u8, i16, I24, i32, f32, f64]);
 format_checks!(aiff, tutti_aiff, AiffSample, [i8, i16, I24, i32, f32, f64]);
 format_checks!(flac, tutti_flac, FlacSample, [i8, i16, I24]);
+
+/// Encodes any signal as a Vorbis file, and checks the decoded one.
+pub fn check_vorbis_round_trip(input: &[u8]) {
+    let Some(Input {
+        format,
+        spec,
+        block_len,
+        samples,
+    }) = Input::parse(input)
+    else {
+        return;
+    };
+    let channel_count = spec.channels.channels();
+    // Few inputs of random bits are valid samples, so most are created from integers.
+    let part: Vec<f32> = if format.is_multiple_of(4) {
+        samples_from_bytes(samples)
+    } else {
+        samples_from_bytes::<i16>(samples)
+            .into_iter()
+            .map(|sample| f32::from(sample) / 32.0 * f32::from(format / 4) / 63.0)
+            .collect()
+    };
+    // The parts have different levels, so that there are attacks.
+    let mut samples: Vec<f32> = Vec::new();
+    for index in 0..1 + block_len / 40 % 8 {
+        let level = [1.0, 0.001, 0.0, 0.3][(index + usize::from(format)) % 4];
+        samples.extend(part.iter().map(|sample| sample * level));
+    }
+    let frames = samples
+        .len()
+        .checked_div(channel_count.count())
+        .unwrap_or(0);
+    samples.truncate(frames * channel_count.count());
+    // Opposite channels have the largest differences.
+    if channel_count == ChannelCount::STEREO && format.is_multiple_of(3) {
+        for frame in samples.as_chunks_mut::<2>().0 {
+            frame[1] = -frame[0];
+        }
+    }
+    let Ok(block) = Interleaved::new(&samples, channel_count) else {
+        return;
+    };
+    let planes = PlanesBuf::from_interleaved(block);
+    let Ok(audio) = AudioBuf::from_parts(planes, spec, Origin::Stated) else {
+        return;
+    };
+    let quality = tutti_vorbis::Quality::new((block_len / 40) as f32 / 255.0).unwrap();
+    let is_valid = samples.iter().all(|sample| sample.abs() <= 1024.0);
+    let file = match tutti_vorbis::encode(&audio, quality) {
+        Ok(file) => file,
+        Err(tutti_vorbis::EncodeError::InvalidSample) => {
+            assert!(!is_valid);
+            return;
+        }
+        Err(tutti_vorbis::EncodeError::UnsupportedChannelMap) => return,
+        Err(error) => panic!("{error}"),
+    };
+    assert!(is_valid);
+    let decoded = tutti_vorbis::decode(&file).unwrap();
+    assert_eq!(decoded.spec(), audio.spec());
+    assert_eq!(decoded.frames(), audio.frames());
+    for channel in 0..channel_count.count() {
+        let (audio, decoded) = (audio.as_planes(), decoded.as_planes());
+        let (mut signal, mut noise) = (0.0, 0.0);
+        for (sample, decoded) in audio.plane(channel).iter().zip(decoded.plane(channel)) {
+            signal += f64::from(*sample).powi(2);
+            noise += (f64::from(*sample) - f64::from(*decoded)).powi(2);
+        }
+        // The file with only silence has as much noise as the signal. The samples outside of the
+        // buffer mirror the ones in it, so that a block has up to four times their energy.
+        assert!(noise <= 4.0 * signal + 1e-6, "{noise} for {signal}");
+    }
+}

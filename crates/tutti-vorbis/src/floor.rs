@@ -5,6 +5,7 @@ use alloc::vec::Vec;
 use core::f64::consts::PI;
 
 use crate::bit_reader::{BitReader, EndOfPacket, bit_width};
+use crate::bit_writer::BitWriter;
 use crate::codebook::Codebook;
 use crate::decibel_table::DECIBELS;
 #[cfg(not(any(feature = "std", test)))]
@@ -237,8 +238,8 @@ pub(crate) struct LineFloor {
 }
 
 /// How a group of points is stored.
-#[derive(Debug)]
-struct PointClass {
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct PointClass {
     point_count: usize,
     /// The number of bits that select the codebook of one point.
     selector_bits: u32,
@@ -282,6 +283,16 @@ impl LineFloor {
         if positions.len() > Self::MAX_POINTS {
             return Err(SetupError::Invalid("a floor has too many points"));
         }
+        Self::new(groups, classes, multiplier, &positions)
+    }
+
+    /// Creates a floor with points at `positions`, which start with the first and the last one.
+    pub(crate) fn new(
+        groups: Vec<usize>,
+        classes: Vec<PointClass>,
+        multiplier: i32,
+        positions: &[usize],
+    ) -> Result<Self, SetupError> {
         let mut sorted: Vec<_> = (0..positions.len()).collect();
         sorted.sort_unstable_by_key(|&index| positions[index]);
         if sorted
@@ -354,7 +365,7 @@ impl LineFloor {
     /// Multiplies `spectrum` by the line (section 7.2.4).
     ///
     /// The heights are the differences from the line through the neighbors, and are replaced.
-    fn apply(&self, heights: &mut [i32], spectrum: &mut [f32]) {
+    pub(crate) fn apply(&self, heights: &mut [i32], spectrum: &mut [f32]) {
         let range = self.height_range();
         let mut is_corner = [false; Self::MAX_POINTS];
         is_corner[..2].fill(true);
@@ -410,7 +421,71 @@ impl LineFloor {
     }
 }
 
+impl LineFloor {
+    /// Returns the values to store for the heights `targets`.
+    ///
+    /// A height that differs little from the line through its neighbors is replaced by the line.
+    pub(crate) fn encode_heights(&self, targets: &[i32]) -> Vec<i32> {
+        let range = self.height_range();
+        let mut heights = targets.to_vec();
+        let mut values = heights[..2].to_vec();
+        for (index, point) in self.points.iter().enumerate().skip(2) {
+            let (before, after) = point.neighbors;
+            let start = (self.points[before].position, heights[before]);
+            let end = (self.points[after].position, heights[after]);
+            let predicted = height_at(start, end, point.position);
+            let difference = heights[index] - predicted;
+            if difference.abs() <= 1 {
+                heights[index] = predicted;
+                values.push(0);
+                continue;
+            }
+            // The differences above and below alternate, as long as both are possible.
+            let (room_above, room_below) = (range - predicted, predicted);
+            let room = room_above.min(room_below);
+            values.push(if difference > 0 {
+                if difference < room {
+                    2 * difference
+                } else {
+                    difference + room
+                }
+            } else if -difference <= room {
+                -2 * difference - 1
+            } else {
+                -difference - 1 + room
+            });
+        }
+        values
+    }
+
+    /// Writes the groups and their classes to the setup header.
+    pub(crate) fn write_groups(&self, bits: &mut BitWriter, first_codebook: usize) {
+        bits.write(self.groups.len() as u32, 5);
+        for &class in &self.groups {
+            bits.write(class as u32, 4);
+        }
+        for class in &self.classes {
+            bits.write(class.point_count as u32 - 1, 3);
+            bits.write(class.selector_bits, 2);
+            for codebook in &class.codebooks {
+                let number = codebook.map_or(0, |index| first_codebook + index + 1);
+                bits.write(number as u32, 8);
+            }
+        }
+    }
+}
+
 impl PointClass {
+    /// Creates a class whose points have the same codebook.
+    pub(crate) fn with_codebook(point_count: usize, codebook: usize) -> Self {
+        Self {
+            point_count,
+            selector_bits: 0,
+            selector_codebook: None,
+            codebooks: vec![Some(codebook)],
+        }
+    }
+
     fn read(bits: &mut BitReader<'_>, codebooks: &[Codebook]) -> Result<Self, SetupError> {
         let point_count = bits.read_index(3)? + 1;
         let selector_bits = bits.read(2)?;
@@ -510,6 +585,24 @@ mod tests {
                     "{start:?} {end:?}"
                 );
                 assert_eq!((spectrum[4], spectrum[5 + width]), (1.0, 1.0));
+            }
+        }
+    }
+
+    /// The decoded heights differ from the encoded ones by at most one, for all pairs of a height
+    /// and the line through its neighbors.
+    #[test]
+    fn heights() {
+        let classes = vec![PointClass::with_codebook(1, 0)];
+        let floor = LineFloor::new(vec![0], classes, 2, &[0, 64, 32]).unwrap();
+        for neighbors in 0..128 {
+            for target in 0..128 {
+                let targets = [neighbors, neighbors, target];
+                let mut heights = floor.encode_heights(&targets);
+                assert!(heights.iter().all(|height| (0..128).contains(height)));
+                floor.apply(&mut heights, &mut [1.0; 64]);
+                assert_eq!(heights[..2], targets[..2]);
+                assert!((heights[2] - target).abs() <= 1, "{targets:?}: {heights:?}");
             }
         }
     }

@@ -13,9 +13,9 @@ pub(crate) const MAX_PAGE_LEN: usize = FIXED_HEADER_LEN + 255 + 255 * 255;
 /// The number of bytes that tell a page from other data.
 pub(crate) const PAGE_START_LEN: usize = 6;
 
-const CONTINUED: u8 = 0x01;
-const FIRST_PAGE: u8 = 0x02;
-const LAST_PAGE: u8 = 0x04;
+pub(crate) const CONTINUED: u8 = 0x01;
+pub(crate) const FIRST_PAGE: u8 = 0x02;
+pub(crate) const LAST_PAGE: u8 = 0x04;
 
 /// The properties of a page with a valid checksum.
 #[derive(Clone, Debug)]

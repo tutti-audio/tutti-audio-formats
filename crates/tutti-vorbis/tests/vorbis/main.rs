@@ -2,6 +2,7 @@
 
 mod decode_files;
 mod decode_packets;
+mod encode;
 mod invalid_files;
 mod ogg;
 #[cfg(feature = "std")]
