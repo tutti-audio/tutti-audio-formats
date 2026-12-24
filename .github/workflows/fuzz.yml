@@ -1,0 +1,50 @@
+name: fuzz
+
+# Runs the targets in fuzz/ once a day. The job `fuzz` in ci.yml runs each one for a short time.
+on:
+  schedule:
+    - cron: "41 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  fuzz:
+    name: fuzz ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - wav_decode
+          - aiff_decode
+          - flac_decode
+          - vorbis_decode
+          - mp3_decode
+          - wav_round_trip
+          - aiff_round_trip
+          - flac_round_trip
+    steps:
+      - uses: actions/checkout@v4
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-fuzz
+      - run: rustup toolchain install
+        working-directory: fuzz
+      # The inputs of the previous days, so that each run continues.
+      - uses: actions/cache@v4
+        with:
+          path: fuzz/corpus/${{ matrix.target }}
+          key: corpus-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: corpus-${{ matrix.target }}-
+      - run: fuzz/run.sh ${{ matrix.target }} 900
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: failure-${{ matrix.target }}
+          path: fuzz/artifacts/${{ matrix.target }}/
+          if-no-files-found: ignore

@@ -1,0 +1,11 @@
+# Bytes that the fuzzer rarely finds on its own.
+"RIFF"
+"WAVE"
+"fmt "
+"data"
+"fact"
+"JUNK"
+"LIST"
+"\x01\x00"
+"\xFE\xFF"
+"\x00\x00\x10\x00\x80\x00\x00\xAA\x00\x38\x9B\x71"

@@ -70,6 +70,24 @@ jobs:
             fi
           done
 
+  # Each fuzz target for a short time, which finds coarse mistakes. fuzz.yml runs them for longer.
+  fuzz:
+    runs-on: ubuntu-latest
+    env:
+      # `cargo fuzz` sets its own flags.
+      RUSTFLAGS: ""
+    steps:
+      - uses: actions/checkout@v4
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-fuzz
+      - run: rustup toolchain install
+        working-directory: fuzz
+      - run: |
+          for target in fuzz/fuzz_targets/*.rs; do
+            fuzz/run.sh "$(basename "$target" .rs)" 20
+          done
+
   # Licences, advisories, bans and sources of the dependency tree, from deny.toml.
   deny:
     runs-on: ubuntu-latest

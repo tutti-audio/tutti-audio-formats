@@ -27,6 +27,10 @@ Each crate converts between samples and the bytes of one file format, and guaran
 
 The crates do not open files or convert samples. Use [tutti-dsp](https://github.com/tutti-audio/tutti-dsp) for dither, resampling and channel conversion. The sample, channel map and buffer types are from [tutti-buffers](https://github.com/tutti-audio/tutti-buffers).
 
+## Tests
+
+The tests of each crate compare it with the specification and with other decoders. [`fuzz`](fuzz) checks the guarantees above with random files, every day.
+
 ## Minimum Rust version
 
 Rust 1.100, the toolchain `rust-toolchain.toml` pins. Raising it is a minor release.

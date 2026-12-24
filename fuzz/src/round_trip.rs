@@ -1,0 +1,173 @@
+//! Encoding and decoding in memory.
+
+use std::ops::Range;
+
+use tutti_buffers::{
+    AnyAudioBuf, AudioBuf, ChannelCount, ChannelMap, I24, InterleavedMut, Sample, SignalSpec,
+};
+use tutti_units::{Frame, SampleRate};
+
+use crate::random::Random;
+
+/// Returns samples with the bits of `bytes`.
+fn samples_from_bytes<S: Sample>(bytes: &[u8]) -> Vec<S> {
+    let len = S::SILENCE.to_le_bytes().as_ref().len();
+    let chunks = bytes.chunks_exact(len);
+    chunks
+        .map(|chunk| S::from_le_bytes(chunk.try_into().expect("the size is correct")))
+        .collect()
+}
+
+/// Returns the bits of `samples`, which differ between NaN values.
+fn bytes_from_samples<S: Sample>(samples: &[S]) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(size_of_val(samples));
+    for sample in samples {
+        bytes.extend_from_slice(sample.to_le_bytes().as_ref());
+    }
+    bytes
+}
+
+/// The properties of a signal, which are at the start of an input.
+struct Input<'a> {
+    /// The index of the sample format.
+    format: u8,
+    spec: SignalSpec,
+    /// The size of the blocks in frames.
+    block_len: usize,
+    samples: &'a [u8],
+}
+
+impl<'a> Input<'a> {
+    fn parse(input: &'a [u8]) -> Option<Self> {
+        let (&[format, channels, layout, rate_0, rate_1, rate_2, block_len], samples) =
+            input.split_first_chunk()?;
+        let count = ChannelCount::from(u16::from(channels % 20));
+        let channels = if layout % 2 == 0 {
+            ChannelMap::default_for(count)
+        } else {
+            ChannelMap::Discrete(count)
+        };
+        let rate = SampleRate::from_hz(u32::from_le_bytes([rate_0, rate_1, rate_2, 0]))?;
+        Some(Self {
+            format,
+            spec: SignalSpec::new(channels, rate),
+            block_len: 1 + usize::from(block_len) * 40,
+            samples,
+        })
+    }
+}
+
+/// Creates a module with the checks of a format that is encoded.
+macro_rules! format_checks {
+    ($module:ident, $crate_name:ident, $sample:ident, [$($format:ty),*]) => {
+        pub mod $module {
+            use $crate_name::{$sample, Encoder, decode, encode};
+            use tutti_buffers::Interleaved;
+
+            use super::*;
+
+            /// Checks that encoding the signal in `input` returns an error or keeps it.
+            pub fn check_round_trip(input: &[u8]) {
+                let Some(input) = Input::parse(input) else {
+                    return;
+                };
+                let checks = [$(check_samples::<$format>),*];
+                checks[usize::from(input.format) % checks.len()](&input);
+            }
+
+            fn check_samples<S: $sample>(input: &Input<'_>)
+            where
+                AudioBuf<S>: TryFrom<AnyAudioBuf>,
+            {
+                let channel_count = input.spec.channels.channels();
+                let Ok(mut encoder) = Encoder::<S>::new(input.spec) else {
+                    return;
+                };
+                let samples = samples_from_bytes::<S>(input.samples);
+                let len = samples.len() - samples.len() % channel_count.count();
+                let samples = &samples[..len];
+
+                let mut file = encoder.header().as_bytes().to_vec();
+                for block in samples.chunks(input.block_len * channel_count.count()) {
+                    let block = Interleaved::new(block, channel_count).unwrap();
+                    encoder.encode(block, &mut file).unwrap();
+                }
+                let header = encoder.finish(&mut file);
+                file[..header.as_bytes().len()].copy_from_slice(header.as_bytes());
+
+                let decoded = decode(&file).expect("the file is valid");
+                assert_eq!(decoded.format(), S::FORMAT);
+                assert_eq!(decoded.spec(), input.spec);
+                let Ok(decoded) = AudioBuf::<S>::try_from(decoded) else {
+                    unreachable!("the format is the same");
+                };
+                let mut interleaved = vec![S::SILENCE; samples.len()];
+                assert_eq!(decoded.frames().get(), len / channel_count.count());
+                decoded.as_planes().interleave_into(&mut interleaved).unwrap();
+                assert!(bytes_from_samples(&interleaved) == bytes_from_samples(samples));
+                assert!(encode(&decoded).unwrap() == file, "the blocks change the file");
+            }
+        }
+    };
+}
+
+/// Checks that parts of a file have the same samples as the whole.
+fn check_parts<S: Sample>(
+    audio: &AudioBuf<S>,
+    mut random: Random,
+    decode: impl Fn(Range<Frame>, InterleavedMut<'_, S>),
+) {
+    let channel_count = audio.channels();
+    let mut whole = vec![S::SILENCE; audio.frames().get() * channel_count.count()];
+    audio.as_planes().interleave_into(&mut whole).unwrap();
+    for _ in 0..4 {
+        let start = random.below(audio.frames().get() as u64 + 1);
+        let end = start + random.below(audio.frames().get() as u64 - start + 1);
+        let range = start as usize * channel_count.count()..end as usize * channel_count.count();
+        let mut part = vec![S::SILENCE; range.len()];
+        let block = InterleavedMut::new(&mut part, channel_count).unwrap();
+        decode(Frame::new(start)..Frame::new(end), block);
+        assert!(bytes_from_samples(&part) == bytes_from_samples(&whole[range]));
+    }
+}
+
+/// Creates a function that checks a file whose samples are not compressed.
+macro_rules! file_check {
+    ($name:ident, $crate_name:ident, [$($variant:ident),*]) => {
+        /// Checks the parts of `file` and encodes its samples again, if it can be decoded.
+        pub fn $name(file: &[u8]) {
+            let Ok(audio) = $crate_name::decode(file) else {
+                return;
+            };
+            let header = $crate_name::Header::parse(file).unwrap();
+            assert_eq!(audio.spec(), header.spec());
+            match &audio {
+                $(AnyAudioBuf::$variant(audio) => {
+                    let decoder = header.decoder().unwrap();
+                    check_parts(audio, Random::new(file), |frames, block| {
+                        let range = decoder.byte_range(frames);
+                        let bytes = &file[range.start as usize..range.end as usize];
+                        decoder.decode(bytes, block).unwrap();
+                    });
+                    // Some files have properties that the encoder does not write.
+                    if let Ok(encoded) = $crate_name::encode(audio) {
+                        let again = $crate_name::decode(&encoded).unwrap();
+                        assert_eq!(again.spec(), audio.spec());
+                        let AnyAudioBuf::$variant(again) = again else {
+                            panic!("the sample format is different");
+                        };
+                        assert!($crate_name::encode(&again).unwrap() == encoded);
+                    }
+                })*
+                _ => unreachable!("the format does not have these samples"),
+            }
+        }
+    };
+}
+
+file_check!(check_wav_file, tutti_wav, [U8, I16, I24, I32, F32, F64]);
+file_check!(check_aiff_file, tutti_aiff, [I8, I16, I24, I32, F32, F64]);
+
+format_checks!(wav, tutti_wav, WavSample, [u8, i16, I24, i32, f32, f64]);
+format_checks!(aiff, tutti_aiff, AiffSample, [i8, i16, I24, i32, f32, f64]);
+format_checks!(flac, tutti_flac, FlacSample, [i8, i16, I24]);

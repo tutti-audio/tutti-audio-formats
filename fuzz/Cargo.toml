@@ -1,0 +1,90 @@
+[package]
+name = "tutti-audio-formats-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+claxon = "0.4.3"
+libfuzzer-sys = "0.4"
+tutti-aiff = { path = "../crates/tutti-aiff" }
+tutti-flac = { path = "../crates/tutti-flac" }
+tutti-mp3 = { path = "../crates/tutti-mp3" }
+tutti-vorbis = { path = "../crates/tutti-vorbis" }
+tutti-wav = { path = "../crates/tutti-wav" }
+# The revisions that the crates use.
+tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "898db6df32dca2a4058cda05138debe214450968", default-features = false }
+tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "0ff6aa07ce3b47aff8c9daa6374da4c527e5d0e4", default-features = false }
+
+[profile.release]
+debug-assertions = true
+overflow-checks = true
+debug = 1
+
+# Its own overflows are not errors of this repository.
+[profile.release.package.claxon]
+debug-assertions = false
+overflow-checks = false
+
+[[bin]]
+name = "wav_decode"
+path = "fuzz_targets/wav_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "aiff_decode"
+path = "fuzz_targets/aiff_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "flac_decode"
+path = "fuzz_targets/flac_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "vorbis_decode"
+path = "fuzz_targets/vorbis_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mp3_decode"
+path = "fuzz_targets/mp3_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "wav_round_trip"
+path = "fuzz_targets/wav_round_trip.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "aiff_round_trip"
+path = "fuzz_targets/aiff_round_trip.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "flac_round_trip"
+path = "fuzz_targets/flac_round_trip.rs"
+test = false
+doc = false
+bench = false
+
+# Its own workspace, apart from the crates it fuzzes: `cargo fuzz` builds it on a nightly
+# toolchain, which the pinned stable is not. `fuzz/run.sh` runs a target.
+[workspace]

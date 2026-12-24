@@ -1,0 +1,299 @@
+//! Decoders that read a file in blocks.
+
+use std::cell::Cell;
+use std::io::{self, Cursor, Read, Seek, SeekFrom};
+use std::rc::Rc;
+
+use tutti_buffers::{I24, InterleavedMut, Sample, SampleFormat, SignalSpec};
+use tutti_units::Frame;
+
+use crate::random::Random;
+
+/// The number of frames after which decoding stops. A few bytes can describe hours of silence.
+const MAX_FRAMES: usize = 1 << 19;
+
+/// The part of the decoders of the formats that is the same.
+pub trait FileDecoder<R>: Sized {
+    type Error: std::error::Error + 'static;
+
+    fn open(reader: R) -> Result<Self, Self::Error>;
+    fn spec(&self) -> SignalSpec;
+    fn frames(&self) -> Option<Frame>;
+    fn position(&self) -> Frame;
+    fn seek(&mut self, position: Frame) -> Result<(), Self::Error>;
+    /// Decodes up to `frames` frames, and returns the bytes of the samples before the end or the
+    /// error.
+    fn decode(&mut self, frames: usize) -> (Vec<u8>, Result<(), Self::Error>);
+}
+
+/// Decodes samples of type `S`, and checks that the result agrees with the position.
+macro_rules! decode_samples {
+    ($decoder:ident, $sample:ty, $frames:ident) => {{
+        let channel_count = $decoder.spec().channels.channels();
+        let start = $decoder.position().get();
+        // A value that shows whether samples after the returned ones are changed.
+        let mut samples = vec![<$sample>::from_f64(0.375); $frames * channel_count.count()];
+        let block = InterleavedMut::new(&mut samples, channel_count).unwrap();
+        let result = $decoder.decode(block);
+        let len = ($decoder.position().get() - start) as usize;
+        if let Ok(frames) = &result {
+            assert_eq!(frames.get(), len, "the returned number of frames");
+            assert!(
+                samples[len * channel_count.count()..]
+                    .iter()
+                    .all(|sample| *sample == <$sample>::from_f64(0.375)),
+                "the rest of the block is unchanged"
+            );
+        }
+        let samples = &samples[..len * channel_count.count()];
+        let bytes = samples.iter().flat_map(|sample| sample.to_le_bytes());
+        (bytes.collect(), result.map(drop))
+    }};
+}
+
+macro_rules! impl_file_decoder {
+    ($name:ident, |$decoder:ident, $frames:ident| $decode:expr) => {
+        impl<R: Read + Seek> FileDecoder<R> for $name::Decoder<R> {
+            type Error = $name::DecodeError;
+
+            fn open(reader: R) -> Result<Self, Self::Error> {
+                Self::new(reader)
+            }
+            fn spec(&self) -> SignalSpec {
+                self.spec()
+            }
+            fn frames(&self) -> Option<Frame> {
+                self.frames()
+            }
+            fn position(&self) -> Frame {
+                self.position()
+            }
+            fn seek(&mut self, position: Frame) -> Result<(), Self::Error> {
+                self.seek(position)
+            }
+            fn decode(&mut self, $frames: usize) -> (Vec<u8>, Result<(), Self::Error>) {
+                let $decoder = self;
+                $decode
+            }
+        }
+    };
+}
+
+impl_file_decoder!(tutti_mp3, |decoder, frames| decode_samples!(
+    decoder, f32, frames
+));
+impl_file_decoder!(tutti_vorbis, |decoder, frames| decode_samples!(
+    decoder, f32, frames
+));
+impl_file_decoder!(
+    tutti_flac,
+    |decoder, frames| match decoder.sample_format() {
+        SampleFormat::I8 => decode_samples!(decoder, i8, frames),
+        SampleFormat::I16 => decode_samples!(decoder, i16, frames),
+        SampleFormat::I24 => decode_samples!(decoder, I24, frames),
+        _ => decode_samples!(decoder, i32, frames),
+    }
+);
+
+/// A reader that returns few bytes at a time, and fails sometimes until `failures` is zero.
+#[derive(Debug)]
+pub struct UnreliableReader<'a> {
+    file: Cursor<&'a [u8]>,
+    random: Random,
+    failures: Rc<Cell<u32>>,
+}
+
+impl UnreliableReader<'_> {
+    fn fail(&mut self) -> io::Result<()> {
+        if self.failures.get() > 0 && self.random.below(8) == 0 {
+            self.failures.set(self.failures.get() - 1);
+            return Err(if self.random.below(2) == 0 {
+                io::ErrorKind::Interrupted.into()
+            } else {
+                io::Error::other("a failure of the reader")
+            });
+        }
+        Ok(())
+    }
+}
+
+impl Read for UnreliableReader<'_> {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        self.fail()?;
+        let len = bytes.len().min(1 + self.random.below(9000) as usize);
+        self.file.read(&mut bytes[..len])
+    }
+}
+
+impl Seek for UnreliableReader<'_> {
+    fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
+        self.fail()?;
+        self.file.seek(position)
+    }
+}
+
+/// The samples of a file before its end or an error.
+struct Decoded {
+    bytes: Vec<u8>,
+    /// The error, or `None` at the end or if there are more than [`MAX_FRAMES`].
+    error: Option<String>,
+    has_end: bool,
+}
+
+/// Decodes until the end or an error of the file, in blocks whose size `block_len` returns.
+fn decode_all<R, D: FileDecoder<R>>(
+    decoder: &mut D,
+    bytes_per_frame: usize,
+    mut block_len: impl FnMut() -> usize,
+) -> Decoded {
+    let mut bytes = Vec::new();
+    loop {
+        let (block, result) = decoder.decode(block_len());
+        bytes.extend_from_slice(&block);
+        let error = match result {
+            // Decoding continues after a failure of the reader.
+            Err(error) if is_reader_failure(&error) => continue,
+            Err(error) => Some(error.to_string()),
+            Ok(()) => None,
+        };
+        let has_end = error.is_some() || block.is_empty();
+        if has_end || bytes.len() >= MAX_FRAMES * bytes_per_frame {
+            return Decoded {
+                bytes,
+                error,
+                has_end,
+            };
+        }
+    }
+}
+
+fn is_reader_failure(error: &(dyn std::error::Error + 'static)) -> bool {
+    error
+        .source()
+        .is_some_and(|source| source.is::<io::Error>())
+}
+
+/// Checks the guarantees of a decoder, if it can open `file`:
+///
+/// - The size of the blocks and failures of the reader do not change the samples or the error.
+/// - The number of frames is the one that the decoder states.
+/// - An error is returned again when decoding again.
+/// - After seeking, the samples are the same as when decoding from the start.
+pub fn check_decoder<'a, D: FileDecoder<UnreliableReader<'a>>>(file: &'a [u8]) {
+    check_blocks_and_seeking::<D>(file, true);
+}
+
+/// Checks the guarantees of a decoder like [`check_decoder`], except for those of seeking.
+pub fn check_decoder_without_seeking<'a, D: FileDecoder<UnreliableReader<'a>>>(file: &'a [u8]) {
+    check_blocks_and_seeking::<D>(file, false);
+}
+
+fn check_blocks_and_seeking<'a, D: FileDecoder<UnreliableReader<'a>>>(
+    file: &'a [u8],
+    has_seeking: bool,
+) {
+    let failures = Rc::new(Cell::new(0));
+    let open = |seed: u8| {
+        D::open(UnreliableReader {
+            file: Cursor::new(file),
+            random: Random::new(&[file, &[seed]].concat()),
+            failures: Rc::clone(&failures),
+        })
+    };
+    let Ok(mut decoder) = open(0) else {
+        return;
+    };
+    let channel_count = decoder.spec().channels.channels().count();
+    let bytes_per_frame = match decoder.decode(1) {
+        (bytes, _) if bytes.is_empty() => return check_empty(&mut decoder),
+        (bytes, _) => bytes.len(),
+    };
+    let mut decoder = open(0).expect("the file was opened before");
+    let whole = decode_all(&mut decoder, bytes_per_frame, || 4096);
+    let frames = whole.bytes.len() / bytes_per_frame;
+    let stated = decoder.frames().map(|frames| frames.get() as usize);
+    if whole.has_end {
+        match (&whole.error, stated) {
+            (None, Some(stated)) => assert_eq!(stated, frames),
+            (Some(_), Some(stated)) => assert!(frames < stated),
+            // The number is unknown, or the file is not complete.
+            (_, None) => {}
+        }
+        for _ in 0..2 {
+            let again = decode_all(&mut decoder, bytes_per_frame, || 700);
+            assert!(again.bytes.is_empty(), "samples after the end or an error");
+            assert_eq!(again.error, whole.error, "the error is returned again");
+        }
+    }
+
+    let mut random = Random::new(file);
+    let mut other = open(1).expect("the file was opened before");
+    failures.set(20);
+    // Blocks with one frame are slow.
+    let max_len = 1 + random.below(3000);
+    let blocks = decode_all(&mut other, bytes_per_frame, || {
+        1 + random.below(max_len) as usize
+    });
+    let len = whole.bytes.len().min(blocks.bytes.len());
+    assert!(
+        blocks.bytes[..len] == whole.bytes[..len],
+        "the blocks change the samples"
+    );
+    if whole.has_end && blocks.has_end {
+        assert_eq!(blocks.bytes.len(), whole.bytes.len());
+        assert_eq!(blocks.error, whole.error, "the blocks change the error");
+    }
+
+    if !has_seeking {
+        return;
+    }
+    for _ in 0..24 {
+        let position = match random.below(4) {
+            0 => random.below(frames as u64) as usize,
+            1 => frames - 1 - random.below(3000.min(frames as u64)) as usize,
+            // Most blocks and packets start at a multiple of 64 frames.
+            _ => {
+                let boundary = random.below(frames as u64 / 64 + 1) as usize * 64;
+                (boundary + random.below(3) as usize).saturating_sub(1)
+            }
+        }
+        .min(frames - 1);
+        let max_len = if random.below(4) == 0 { 3000 } else { 100 };
+        let block_len = (1 + random.below(max_len) as usize).min(frames - position);
+        let mut bytes = Vec::new();
+        failures.set(random.below(3) as u32);
+        while let Err(error) = decoder.seek(Frame::new(position as u64)) {
+            // Seeking can be tried again after a failure of the reader.
+            assert!(is_reader_failure(&error), "seeking failed: {error}");
+        }
+        assert_eq!(decoder.position().get(), position as u64);
+        while bytes.len() < block_len * bytes_per_frame {
+            let missing = block_len - bytes.len() / bytes_per_frame;
+            let (block, result) = decoder.decode(missing);
+            bytes.extend(block);
+            match result {
+                Err(error) if !is_reader_failure(&error) => {
+                    panic!("{error} after seeking to {position} of {frames}")
+                }
+                _ => {}
+            }
+        }
+        let start = position * bytes_per_frame;
+        assert!(
+            bytes == whole.bytes[start..start + bytes.len()],
+            "different samples after seeking to {position} of {frames}, {channel_count} channels"
+        );
+    }
+}
+
+/// Checks a decoder that returns no frames.
+fn check_empty<R, D: FileDecoder<R>>(decoder: &mut D) {
+    let (_, first) = decoder.decode(1);
+    let (bytes, second) = decoder.decode(100);
+    assert!(bytes.is_empty());
+    let [first, second] = [first, second].map(|result| result.map_err(|error| error.to_string()));
+    assert_eq!(first, second);
+    if first.is_ok() {
+        assert!(decoder.frames().is_none_or(|frames| frames == Frame::ZERO));
+    }
+}
