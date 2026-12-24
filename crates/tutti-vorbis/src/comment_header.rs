@@ -3,7 +3,8 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::DecodeError;
+use crate::picture::PICTURE_FIELD;
+use crate::{DecodeError, Picture};
 
 /// The bytes that the comment header starts with.
 pub(crate) const START: &[u8; 7] = b"\x03vorbis";
@@ -30,7 +31,7 @@ pub struct CommentHeader {
 /// The specification suggests the names `TITLE`, `VERSION`, `ALBUM`, `TRACKNUMBER`, `ARTIST`,
 /// `PERFORMER`, `COPYRIGHT`, `LICENSE`, `ORGANIZATION`, `DESCRIPTION`, `GENRE`, `DATE`, `LOCATION`,
 /// `CONTACT` and `ISRC`, but others are allowed. Several fields can have the same name, for example
-/// if there are several artists.
+/// if there are several artists. The name `METADATA_BLOCK_PICTURE` is for a [`Picture`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[expect(
     clippy::exhaustive_structs,
@@ -69,6 +70,14 @@ impl CommentHeader {
             .iter()
             .filter(move |field| field.name.eq_ignore_ascii_case(name))
             .map(|field| field.contents.as_str())
+    }
+
+    /// Returns the pictures in the fields named `METADATA_BLOCK_PICTURE`, in the order of the file.
+    ///
+    /// The item is [`DecodeError::InvalidData`] for a field that does not contain a complete
+    /// picture. The others can still be used.
+    pub fn pictures(&self) -> impl Iterator<Item = Result<Picture, DecodeError>> {
+        self.get_all(PICTURE_FIELD).map(Picture::parse)
     }
 
     /// Parses a packet.

@@ -6,6 +6,7 @@ mod decode_packets;
 mod encode;
 mod invalid_files;
 mod ogg;
+mod pictures;
 #[cfg(feature = "std")]
 mod readers;
 mod several_decoders;
