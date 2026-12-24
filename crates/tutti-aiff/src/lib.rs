@@ -9,6 +9,7 @@ extern crate std;
 
 mod channel_layout;
 mod chunk;
+mod chunks;
 mod decoder;
 mod encoder;
 mod extended;
@@ -23,6 +24,7 @@ mod sample;
 #[cfg(feature = "std")]
 mod writer;
 
+pub use chunks::{Chunk, ChunkError, Chunks, chunks};
 pub use decoder::{DecodeError, Decoder};
 pub use encoder::{EncodeError, Encoder, HeaderBytes, SpecError};
 pub use file::{decode, encode};

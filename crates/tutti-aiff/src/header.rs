@@ -3,7 +3,7 @@
 use tutti_buffers::{ChannelCount, SampleFormat, SignalSpec};
 use tutti_units::{Frame, SampleRate};
 
-use crate::chunk::Chunk;
+use crate::chunk::ChunkRange;
 use crate::{AiffSample, DecodeError, Decoder, channel_layout, extended};
 
 /// The version of the AIFF-C specification (`AIFCVersion1`).
@@ -133,14 +133,14 @@ impl Header {
         let mut common: Option<CommonChunk> = None;
         let mut channel_layout = None;
         let mut sound_data = None;
-        let mut offset = Chunk::FIRST;
+        let mut offset = ChunkRange::FIRST;
         while common.is_none() || sound_data.is_none() {
             // An empty file needs no `SSND` chunk, so nothing is missing at the stated end.
             if offset >= stated_file_len && common.as_ref().is_some_and(|common| common.frames == 0)
             {
                 break;
             }
-            let Some(chunk) = Chunk::parse(bytes, offset) else {
+            let Some(chunk) = ChunkRange::parse(bytes, offset) else {
                 if offset >= stated_file_len {
                     break;
                 }

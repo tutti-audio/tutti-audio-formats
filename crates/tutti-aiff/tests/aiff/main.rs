@@ -2,6 +2,7 @@
 
 mod aifc;
 mod channel_layout;
+mod chunks;
 mod encoded_header;
 mod instrument;
 mod limits;

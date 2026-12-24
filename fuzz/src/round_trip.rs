@@ -185,6 +185,7 @@ metadata_check!(check_aiff_metadata, tutti_aiff, i8, [
 
 /// Checks the metadata and the samples of a file.
 pub fn check_aiff_file(file: &[u8]) {
+    check_aiff_chunks(file);
     check_aiff_metadata(file);
     check_aiff_samples(file);
 }
@@ -358,18 +359,26 @@ pub fn check_vorbis_round_trip(input: &[u8]) {
     }
 }
 
-/// Checks that the chunks follow each other in the file, and that nothing follows an error.
-fn check_wav_chunks(file: &[u8]) {
-    let Ok(mut chunks) = tutti_wav::chunks(file) else {
-        return;
+/// Creates a function that checks that the chunks follow each other in the file, and that nothing
+/// follows an error.
+macro_rules! chunk_check {
+    ($name:ident, $crate_name:ident) => {
+        fn $name(file: &[u8]) {
+            let Ok(mut chunks) = $crate_name::chunks(file) else {
+                return;
+            };
+            let mut position = 12;
+            while let Some(Ok(chunk)) = chunks.next() {
+                assert_eq!(file[position..position + 4], chunk.id);
+                let start = position + 8;
+                let end = start + chunk.contents.len();
+                assert_eq!(&file[start..end], chunk.contents);
+                position = end + end % 2;
+            }
+            assert!(chunks.next().is_none());
+        }
     };
-    let mut position = 12;
-    while let Some(Ok(chunk)) = chunks.next() {
-        assert_eq!(file[position..position + 4], chunk.id);
-        let start = position + 8;
-        let end = start + chunk.contents.len();
-        assert_eq!(&file[start..end], chunk.contents);
-        position = end + end % 2;
-    }
-    assert!(chunks.next().is_none());
 }
+
+chunk_check!(check_wav_chunks, tutti_wav);
+chunk_check!(check_aiff_chunks, tutti_aiff);

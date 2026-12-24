@@ -5,7 +5,7 @@ use core::ops::{Range, RangeInclusive};
 
 use tutti_units::{Cents, Db, Frame};
 
-use crate::chunk::{Chunk, Truncated, find_chunk, is_aiff, read_slice};
+use crate::chunk::{ChunkRange, Truncated, find_chunk, is_aiff, read_slice};
 use crate::header::{read_u16, stated_file_len};
 use crate::markers::{EntryError, MarkerEntries};
 
@@ -202,7 +202,7 @@ impl Instrument {
         }
         let mut instrument = None;
         let mut markers = None;
-        let mut offset = Chunk::FIRST;
+        let mut offset = ChunkRange::FIRST;
         while instrument.is_none() || markers.is_none() && instrument.is_some_and(has_loops) {
             let chunk = find_chunk(file, offset, |chunk| match &chunk.id {
                 b"INST" => instrument.is_none(),
