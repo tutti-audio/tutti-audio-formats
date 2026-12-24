@@ -1,10 +1,12 @@
-//! Parsing of the `bext` chunk of a WAV file.
+//! Parsing and encoding of the `bext` chunk of a WAV file.
 
 use alloc::vec::Vec;
 
 use tutti_units::Frame;
 
+use crate::MetadataError;
 use crate::chunk::{ChunkError, ChunkReader, is_wav, read_u64, until_null};
+use crate::metadata::check_text;
 
 /// The size of a `bext` chunk before its coding history, in bytes.
 const FIELDS_LEN: usize = 602;
@@ -214,7 +216,37 @@ pub struct Loudness {
     pub max_short_term: Option<f64>,
 }
 
+impl Default for BroadcastExtension {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl BroadcastExtension {
+    /// Creates an extension of version 2 whose fields are not stated.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            description: Vec::new(),
+            originator: Vec::new(),
+            originator_reference: Vec::new(),
+            date: None,
+            time: None,
+            time_reference: Frame::ZERO,
+            version: 2,
+            unique_id: None,
+            loudness: Loudness {
+                integrated: None,
+                range: None,
+                max_true_peak: None,
+                max_momentary: None,
+                max_short_term: None,
+            },
+            coding_history: Vec::new(),
+            faults: Vec::new(),
+        }
+    }
+
     /// Parses the broadcast extension of a WAV file.
     ///
     /// `file` is the whole file, because the extension can follow the samples. Returns `None` if the
@@ -284,6 +316,49 @@ impl BroadcastExtension {
     }
 }
 
+impl BroadcastExtension {
+    /// Encodes the contents of a `bext` chunk.
+    pub(crate) fn encode(&self) -> Result<Vec<u8>, MetadataError> {
+        if self.version < 1 && self.unique_id.is_some()
+            || self.version < 2 && self.loudness != Loudness::default()
+        {
+            return Err(MetadataError::NotInVersion(self.version));
+        }
+        if self.unique_id == Some([0; 64]) {
+            return Err(MetadataError::ZeroUniqueId);
+        }
+        let mut contents = Vec::with_capacity(FIELDS_LEN + self.coding_history.len());
+        push_field(&mut contents, &self.description, 256)?;
+        push_field(&mut contents, &self.originator, 32)?;
+        push_field(&mut contents, &self.originator_reference, 32)?;
+        contents.extend_from_slice(&self.date.map_or(Ok([0; 10]), Date::encode)?);
+        contents.extend_from_slice(&self.time.map_or(Ok([0; 8]), Time::encode)?);
+        contents.extend_from_slice(&self.time_reference.get().to_le_bytes());
+        contents.extend_from_slice(&self.version.to_le_bytes());
+        contents.extend_from_slice(&self.unique_id.unwrap_or([0; 64]));
+        if self.version >= 2 {
+            contents.extend_from_slice(&self.loudness.encode()?);
+        }
+        contents.resize(FIELDS_LEN, 0);
+        contents.extend_from_slice(check_text(&self.coding_history)?);
+        Ok(contents)
+    }
+}
+
+/// Appends `text` with zeros after it, up to `len` bytes.
+fn push_field(contents: &mut Vec<u8>, text: &[u8], len: usize) -> Result<(), MetadataError> {
+    if text.len() > len {
+        return Err(MetadataError::TextTooLong {
+            max: len,
+            found: text.len(),
+        });
+    }
+    let end = contents.len() + len;
+    contents.extend_from_slice(check_text(text)?);
+    contents.resize(end, 0);
+    Ok(())
+}
+
 impl Date {
     /// Parses a date, whose separators can be any characters.
     fn parse(field: &[u8; 10]) -> Option<Self> {
@@ -302,6 +377,40 @@ impl Date {
             _ => return None,
         };
         (1..=days).contains(&date.day).then_some(date)
+    }
+}
+
+impl Date {
+    /// Encodes the date as `yyyy-mm-dd`.
+    fn encode(self) -> Result<[u8; 10], MetadataError> {
+        let [year_0, year_1] = two_digits((self.year / 100) as u8);
+        let [year_2, year_3] = two_digits((self.year % 100) as u8);
+        let [month_0, month_1] = two_digits(self.month);
+        let [day_0, day_1] = two_digits(self.day);
+        let field = [
+            year_0, year_1, year_2, year_3, b'-', month_0, month_1, b'-', day_0, day_1,
+        ];
+        // An invalid date does not have the same digits, or cannot be parsed.
+        if Self::parse(&field) != Some(self) {
+            return Err(MetadataError::InvalidDate(self));
+        }
+        Ok(field)
+    }
+}
+
+impl Time {
+    /// Encodes the time as `hh:mm:ss`.
+    fn encode(self) -> Result<[u8; 8], MetadataError> {
+        let [hour_0, hour_1] = two_digits(self.hour);
+        let [minute_0, minute_1] = two_digits(self.minute);
+        let [second_0, second_1] = two_digits(self.second);
+        let field = [
+            hour_0, hour_1, b':', minute_0, minute_1, b':', second_0, second_1,
+        ];
+        if Self::parse(&field) != Some(self) {
+            return Err(MetadataError::InvalidTime(self));
+        }
+        Ok(field)
     }
 }
 
@@ -341,6 +450,40 @@ impl Loudness {
     }
 }
 
+impl Loudness {
+    /// Encodes the values, rounded to two decimal places.
+    fn encode(&self) -> Result<[u8; 10], MetadataError> {
+        let mut fields = [0; 10];
+        let values = [
+            (self.integrated, LoudnessKind::Integrated),
+            (self.range, LoudnessKind::Range),
+            (self.max_true_peak, LoudnessKind::MaxTruePeak),
+            (self.max_momentary, LoudnessKind::MaxMomentary),
+            (self.max_short_term, LoudnessKind::MaxShortTerm),
+        ];
+        for (field, (value, kind)) in fields.as_chunks_mut().0.iter_mut().zip(values) {
+            let stored = match value {
+                None => NOT_MEASURED,
+                Some(value) => {
+                    let min = if kind == LoudnessKind::Range {
+                        0
+                    } else {
+                        -9999
+                    };
+                    // The conversion to an integer rounds towards zero, and saturates.
+                    let rounded = (value * 100.0 + 0.5f64.copysign(value)) as i16;
+                    if value.is_nan() || !(min..=9999).contains(&rounded) {
+                        return Err(MetadataError::InvalidLoudness { kind, value });
+                    }
+                    rounded
+                }
+            };
+            *field = stored.to_le_bytes();
+        }
+        Ok(fields)
+    }
+}
+
 /// Parses a number of up to four decimal digits.
 fn parse_number(digits: &[u8]) -> Option<u16> {
     digits.iter().try_fold(0, |number, digit| {
@@ -355,4 +498,9 @@ fn array_at<const N: usize>(fields: &[u8], offset: usize) -> [u8; N] {
     let mut array = [0; N];
     array.copy_from_slice(&fields[offset..offset + N]);
     array
+}
+
+/// Returns the last two decimal digits of `number` in ASCII.
+fn two_digits(number: u8) -> [u8; 2] {
+    [b'0' + number / 10 % 10, b'0' + number % 10]
 }

@@ -5,7 +5,8 @@ use std::io::Cursor;
 use std::ops::Range;
 
 use tutti_buffers::{
-    AnyAudioBuf, AudioBuf, ChannelCount, ChannelMap, I24, InterleavedMut, Sample, SignalSpec,
+    AnyAudioBuf, AudioBuf, ChannelCount, ChannelMap, I24, Interleaved, InterleavedMut, Sample,
+    SignalSpec,
 };
 use tutti_units::{Frame, SampleRate};
 
@@ -64,8 +65,6 @@ macro_rules! format_checks {
     ($module:ident, $crate_name:ident, $sample:ident, [$($format:ty),*]) => {
         pub mod $module {
             use $crate_name::{$sample, Encoder, Writer, decode, encode};
-            use tutti_buffers::Interleaved;
-
             use super::*;
 
             /// Checks that encoding the signal in `input` returns an error or keeps it.
@@ -141,6 +140,55 @@ fn check_parts<S: Sample>(
     }
 }
 
+/// Creates a function that encodes the metadata of a file, and checks that parsing it again returns
+/// the same.
+macro_rules! metadata_check {
+    ($name:ident, $crate_name:ident, $format:ty, [$($kind:ident, $set:ident, |$value:ident| $argument:expr);*]) => {
+        fn $name(file: &[u8]) {
+            use $crate_name::*;
+            let spec = SignalSpec::new(ChannelMap::MONO, SampleRate::HZ_48000);
+            let encode = |set: &dyn Fn(&mut Encoder<$format>) -> bool| {
+                let mut encoder = Encoder::new(spec).unwrap();
+                let mut encoded = encoder.header().as_bytes().to_vec();
+                encoder.encode(Interleaved::mono(&[1]), &mut encoded).unwrap();
+                let is_valid = set(&mut encoder);
+                let header = encoder.finish(&mut encoded);
+                encoded[..header.as_bytes().len()].copy_from_slice(header.as_bytes());
+                is_valid.then_some(encoded)
+            };
+            $(if let Ok(Some(mut $value)) = $kind::parse(file) {
+                if let Some(encoded) = encode(&|encoder| encoder.$set($argument).is_ok()) {
+                    $value.faults.clear();
+                    let again = $kind::parse(&encoded).unwrap().unwrap_or_else(|| {
+                        // A file without markers has no chunk for them.
+                        let mut empty = $value.clone();
+                        empty.faults.clear();
+                        assert!(format!("{empty:?}").contains("markers: []"));
+                        empty
+                    });
+                    assert_eq!(again, $value);
+                }
+            })*
+        }
+    };
+}
+
+metadata_check!(check_wav_metadata, tutti_wav, u8, [
+    Instrument, set_instrument, |instrument| &instrument;
+    Markers, set_markers, |markers| &markers.markers;
+    BroadcastExtension, set_broadcast_extension, |extension| &extension
+]);
+metadata_check!(check_aiff_metadata, tutti_aiff, i8, [
+    Instrument, set_instrument, |instrument| &instrument;
+    Markers, set_markers, |markers| &markers.markers
+]);
+
+/// Checks the metadata and the samples of a file.
+pub fn check_aiff_file(file: &[u8]) {
+    check_aiff_metadata(file);
+    check_aiff_samples(file);
+}
+
 /// Creates a function that checks a file whose samples are not compressed.
 macro_rules! file_check {
     ($name:ident, $crate_name:ident, $loops:expr, [$($variant:ident),*]) => {
@@ -212,6 +260,7 @@ pub fn check_wav_file(file: &[u8]) {
                 .is_none_or(|date| date.year <= 9999 && date.day <= 31)
         );
     }
+    check_wav_metadata(file);
     check_wav_samples(file);
 }
 
@@ -222,7 +271,7 @@ file_check!(
     [U8, I16, I24, I32, F32, F64]
 );
 file_check!(
-    check_aiff_file,
+    check_aiff_samples,
     tutti_aiff,
     |instrument: tutti_aiff::Instrument| {
         let loops = [instrument.sustain_loop, instrument.release_loop];

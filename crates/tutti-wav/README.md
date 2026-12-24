@@ -10,9 +10,11 @@ Samples are stored and loaded exactly, without conversion or dither. The crate w
 - `encode` and `decode` convert a whole file.
 - `Reader` and `Writer` read and write a file block by block, with any `Read + Seek` or `Write + Seek`.
 - `Encoder`, `Header` and `Decoder` do the same with bytes, without I/O: `Encoder` encodes blocks, `Header` parses the start of a file, and `Decoder` decodes any range of its frames.
-- `Instrument` parses the base note and the loops for a sampler, from the `smpl` chunk. It cannot be encoded.
-- `Markers` parses named positions and regions, from the `cue `, `LIST` and `r64m` chunks. They cannot be encoded.
-- `BroadcastExtension` parses the origin of a recording and its position on a timeline, from the `bext` chunk. It cannot be encoded.
+- `Instrument` parses the base note and the loops for a sampler, from the `smpl` chunk.
+- `Markers` parses named positions and regions, from the `cue `, `LIST` and `r64m` chunks.
+- `BroadcastExtension` parses the origin of a recording and its position on a timeline, from the `bext` chunk.
+
+`Encoder` and `Writer` can also store an instrument, markers and a broadcast extension, after the samples.
 
 ## Example
 

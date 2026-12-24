@@ -6,6 +6,7 @@ mod encoded_header;
 mod instrument;
 mod limits;
 mod markers;
+mod metadata;
 mod parse_header;
 #[cfg(feature = "std")]
 mod reader;

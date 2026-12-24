@@ -1,11 +1,13 @@
-//! Parsing of the `cue `, `LIST` and `r64m` chunks of a WAV file.
+//! Parsing and encoding of the `cue `, `LIST` and `r64m` chunks of a WAV file.
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
 use tutti_units::{Frame, Samples};
 
+use crate::MetadataError;
 use crate::chunk::{Chunk, ChunkError, ChunkReader, is_wav, read_u32, read_u64, until_null};
+use crate::metadata::{check_text, encode_chunk};
 
 /// The size of a cue point, in bytes.
 const CUE_POINT_LEN: usize = 24;
@@ -156,6 +158,19 @@ pub struct Marker {
     pub name: Vec<u8>,
     /// The comment, without the null character at its end. It is empty if there is none.
     pub comment: Vec<u8>,
+}
+
+impl Marker {
+    /// Creates a marker for a position, with a name that can be empty.
+    #[must_use]
+    pub fn new(position: Frame, name: impl Into<Vec<u8>>) -> Self {
+        Self {
+            position,
+            len: Samples::ZERO,
+            name: name.into(),
+            comment: Vec::new(),
+        }
+    }
 }
 
 impl Markers {
@@ -375,4 +390,88 @@ fn parse_rf64_markers(
         markers.push(texts.into_marker(Frame::new(read_u64(entry, 4))));
     }
     markers
+}
+
+/// Encodes the chunks of `markers`, which are empty if there are none.
+///
+/// Positions that do not fit in 32 bits need an `r64m` chunk.
+pub(crate) fn encode_markers(
+    markers: &[Marker],
+    allows_rf64: bool,
+) -> Result<Vec<u8>, MetadataError> {
+    if markers.is_empty() {
+        return Ok(Vec::new());
+    }
+    let count = u32::try_from(markers.len()).map_err(|_| MetadataError::TooLong)?;
+    let last = markers.iter().map(|marker| marker.position).max();
+    let far_position = last.filter(|last| last.get() > u64::from(u32::MAX));
+    if let Some(position) = far_position.filter(|_| !allows_rf64) {
+        return Err(MetadataError::MarkerTooFar(position));
+    }
+
+    let mut positions = Vec::new();
+    if far_position.is_none() {
+        positions.extend_from_slice(&count.to_le_bytes());
+    }
+    let mut texts = b"adtl".to_vec();
+    for (id, marker) in (1u32..).zip(markers) {
+        let position = marker.position.get();
+        if far_position.is_some() {
+            positions.extend_from_slice(&(FLAG_VALID | FLAG_NAME_IN_LABEL_CHUNK).to_le_bytes());
+            positions.extend_from_slice(&position.to_le_bytes());
+            // The offsets in bytes and in a sample are not used, and the name is in the other chunk.
+            positions.extend_from_slice(&[0; 8 + 8 + 256]);
+            positions.extend_from_slice(&id.to_le_bytes());
+            positions.extend_from_slice(&[0; 16 + 16]);
+        } else {
+            // The position in the order of playing is the same, because there is no `plst` chunk.
+            let position = (position as u32).to_le_bytes();
+            positions.extend_from_slice(&id.to_le_bytes());
+            positions.extend_from_slice(&position);
+            positions.extend_from_slice(b"data");
+            positions.extend_from_slice(&[0; 8]);
+            positions.extend_from_slice(&position);
+        }
+
+        // An entry of an `r64m` chunk refers to its name, even if it is empty.
+        if !marker.name.is_empty() || far_position.is_some() {
+            push_text(&mut texts, b"labl", id, &marker.name)?;
+        }
+        if !marker.comment.is_empty() {
+            push_text(&mut texts, b"note", id, &marker.comment)?;
+        }
+        if marker.len != Samples::ZERO {
+            let len = u32::try_from(marker.len.get())
+                .map_err(|_| MetadataError::RegionTooLong(marker.position))?;
+            let mut contents = id.to_le_bytes().to_vec();
+            contents.extend_from_slice(&len.to_le_bytes());
+            // The purpose is a region. The language and code page are not known.
+            contents.extend_from_slice(b"rgn \0\0\0\0\0\0\0\0");
+            texts.extend_from_slice(&encode_chunk(b"ltxt", &contents)?);
+        }
+    }
+    let id = if far_position.is_some() {
+        b"r64m"
+    } else {
+        b"cue "
+    };
+    let mut chunks = encode_chunk(id, &positions)?;
+    if texts.len() > 4 {
+        chunks.extend_from_slice(&encode_chunk(b"LIST", &texts)?);
+    }
+    Ok(chunks)
+}
+
+/// Appends a chunk with a text for the marker with the identifier `id`.
+fn push_text(
+    texts: &mut Vec<u8>,
+    chunk_id: &[u8; 4],
+    id: u32,
+    text: &[u8],
+) -> Result<(), MetadataError> {
+    let mut contents = id.to_le_bytes().to_vec();
+    contents.extend_from_slice(check_text(text)?);
+    contents.push(0);
+    texts.extend_from_slice(&encode_chunk(chunk_id, &contents)?);
+    Ok(())
 }

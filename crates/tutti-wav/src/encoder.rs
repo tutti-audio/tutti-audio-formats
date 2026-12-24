@@ -10,7 +10,10 @@ use crate::channel_layout::ChannelLayout;
 use crate::header::{
     AMBISONIC_GUID_SUFFIX, FORMAT_EXTENSIBLE, FORMAT_FLOAT, FORMAT_PCM, STANDARD_GUID_SUFFIX,
 };
+use crate::markers::encode_markers;
+use crate::metadata::encode_chunk;
 use crate::sample::{WavSample, bytes_per_sample};
+use crate::{BroadcastExtension, Instrument, Marker, MetadataError};
 
 /// An error returned when a WAV file cannot represent a [`SignalSpec`].
 #[derive(Clone, Copy, Debug, PartialEq, thiserror::Error)]
@@ -188,7 +191,23 @@ pub struct Encoder<S: WavSample> {
     /// Whether the header has space for 64-bit sizes.
     has_size_chunk: bool,
     frames: u64,
+    /// The chunks to write after the samples.
+    metadata: MetadataChunks,
     sample: PhantomData<fn(S)>,
+}
+
+/// The encoded chunks of each kind of metadata, which are empty if there is none.
+#[derive(Clone, Debug, Default)]
+struct MetadataChunks {
+    extension: Vec<u8>,
+    markers: Vec<u8>,
+    instrument: Vec<u8>,
+}
+
+impl MetadataChunks {
+    fn len(&self) -> u64 {
+        (self.extension.len() + self.markers.len() + self.instrument.len()) as u64
+    }
 }
 
 impl<S: WavSample> Encoder<S> {
@@ -224,6 +243,7 @@ impl<S: WavSample> Encoder<S> {
             channel_layout: (!is_plain_pcm).then_some(channel_layout),
             has_size_chunk: false,
             frames: 0,
+            metadata: MetadataChunks::default(),
             sample: PhantomData,
         })
     }
@@ -272,7 +292,8 @@ impl<S: WavSample> Encoder<S> {
     /// instead: its header is longer, and the file has `JUNK` or `ds64` at byte 12.
     ///
     /// Write the next block directly after the existing frames, at `position * bytes_per_frame` bytes
-    /// after the header, not at the end of the file: a finished file can end with a padding byte.
+    /// after the header, not at the end of the file: a finished file can end with a padding byte, and
+    /// with chunks such as markers. The encoder does not keep those chunks, so set them again.
     ///
     /// # Errors
     ///
@@ -328,22 +349,115 @@ impl<S: WavSample> Encoder<S> {
         Ok(())
     }
 
+    /// Sets the instrument to store in the file, instead of any previous one.
+    ///
+    /// Its [`faults`](Instrument::faults) are not stored. The base note offset and the fractions of
+    /// the loops are rounded to a multiple of 2^-32 semitones and frames.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a WAV file cannot represent `instrument`, or if the file has not enough
+    /// space for it. The encoder is then unchanged.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::{ChannelMap, Interleaved, SignalSpec};
+    /// use tutti_units::{Frame, SampleRate};
+    /// use tutti_wav::{Encoder, Instrument, Loop, Marker, Markers};
+    ///
+    /// let mut encoder = Encoder::new(SignalSpec::new(ChannelMap::MONO, SampleRate::HZ_48000))?;
+    /// let mut instrument = Instrument::new(69);
+    /// instrument.loops.push(Loop::new(Frame::new(20)..Frame::new(80)));
+    /// encoder.set_instrument(&instrument)?;
+    /// encoder.set_markers(&[Marker::new(Frame::new(20), "Sustain")])?;
+    ///
+    /// let mut file = encoder.header().as_bytes().to_vec();
+    /// encoder.encode(Interleaved::mono(&[0i16; 100]), &mut file)?;
+    /// let header = encoder.finish(&mut file);
+    /// file[..header.as_bytes().len()].copy_from_slice(header.as_bytes());
+    /// assert_eq!(Instrument::parse(&file)?, Some(instrument));
+    /// assert_eq!(Markers::parse(&file)?.map(|markers| markers.markers.len()), Some(1));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn set_instrument(&mut self, instrument: &Instrument) -> Result<(), MetadataError> {
+        let sample_rate = SampleRate::from_hz(self.sample_rate).unwrap_or(SampleRate::HZ_48000);
+        let chunk = encode_chunk(b"smpl", &instrument.encode(sample_rate)?)?;
+        self.set_metadata(MetadataChunks {
+            instrument: chunk,
+            ..self.metadata.clone()
+        })
+    }
+
+    /// Sets the markers to store in the file, instead of any previous ones.
+    ///
+    /// They keep their order. If there are none, the file has no chunk for them. Encoders
+    /// from [`new_rf64`](Self::new_rf64) and [`resume_rf64`](Self::resume_rf64) can also store markers
+    /// after the first 2^32 frames. All markers are then in an `r64m` chunk, which few programs can
+    /// read.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a WAV file cannot represent `markers`, or if the file has not enough space
+    /// for them. The encoder is then unchanged.
+    pub fn set_markers(&mut self, markers: &[Marker]) -> Result<(), MetadataError> {
+        let chunks = encode_markers(markers, self.has_size_chunk)?;
+        self.set_metadata(MetadataChunks {
+            markers: chunks,
+            ..self.metadata.clone()
+        })
+    }
+
+    /// Sets the broadcast extension to store in the file, instead of any previous one.
+    ///
+    /// Its [`faults`](BroadcastExtension::faults) are not stored. The loudness is rounded to two
+    /// decimal places, as the specification requires. Texts should be ASCII, but this is not checked.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a WAV file cannot represent `extension`, or if the file has not enough
+    /// space for it. The encoder is then unchanged.
+    pub fn set_broadcast_extension(
+        &mut self,
+        extension: &BroadcastExtension,
+    ) -> Result<(), MetadataError> {
+        let chunk = encode_chunk(b"bext", &extension.encode()?)?;
+        self.set_metadata(MetadataChunks {
+            extension: chunk,
+            ..self.metadata.clone()
+        })
+    }
+
+    fn set_metadata(&mut self, metadata: MetadataChunks) -> Result<(), MetadataError> {
+        let previous = core::mem::replace(&mut self.metadata, metadata);
+        if self.max_riff_len() < self.riff_len(0, 1) + self.metadata.len()
+            || self.max_frames() < self.frames
+        {
+            self.metadata = previous;
+            return Err(MetadataError::TooLong);
+        }
+        Ok(())
+    }
+
     /// Finishes the file, appending any final bytes to `buf` and returning the final header.
     ///
-    /// The final bytes are a single padding byte if the samples occupy an odd number of bytes, and
-    /// empty otherwise.
+    /// The final bytes are a padding byte if the samples occupy an odd number of bytes, followed by
+    /// the broadcast extension, markers and instrument. Without any of them, there are none.
     pub fn finish(self, buf: &mut Vec<u8>) -> HeaderBytes {
         let padding_len = self.data_len() % 2;
         if padding_len == 1 {
             buf.push(0);
         }
-        self.header_with_padding(padding_len)
+        buf.extend_from_slice(&self.metadata.extension);
+        buf.extend_from_slice(&self.metadata.markers);
+        buf.extend_from_slice(&self.metadata.instrument);
+        self.header_with_end(padding_len + self.metadata.len())
     }
 
     /// Returns the header for the frames encoded so far.
     #[must_use]
     pub fn header(&self) -> HeaderBytes {
-        self.header_with_padding(0)
+        self.header_with_end(0)
     }
 
     /// Returns the position of the next frame, which is the number of frames in the file.
@@ -353,6 +467,8 @@ impl<S: WavSample> Encoder<S> {
     }
 
     /// Returns the number of frames that can still be added to the file.
+    ///
+    /// The instrument, markers and broadcast extension reduce it.
     #[must_use]
     pub fn remaining_frames(&self) -> Samples {
         Samples::saturating_from(self.max_frames() - self.frames)
@@ -375,24 +491,27 @@ impl<S: WavSample> Encoder<S> {
         self.frames * u64::from(self.bytes_per_frame)
     }
 
-    fn max_frames(&self) -> u64 {
+    /// Returns the maximum value of the RIFF size field.
+    fn max_riff_len(&self) -> u64 {
         if self.has_size_chunk {
             // The size of the file is 8 bytes more than the RIFF size.
-            self.max_frames_for(u64::MAX - CHUNK_HEADER_LEN as u64)
+            u64::MAX - CHUNK_HEADER_LEN as u64
         } else {
-            self.max_frames_for(u64::from(u32::MAX))
+            u64::from(u32::MAX)
         }
     }
 
-    /// Returns the maximum number of frames for which the RIFF size, including a padding byte, is
-    /// at most `max_riff_len`.
-    fn max_frames_for(&self, max_riff_len: u64) -> u64 {
-        (max_riff_len - self.riff_len(0, 1)) / u64::from(self.bytes_per_frame)
+    /// Returns the maximum number of frames in the file, with space for a padding byte.
+    fn max_frames(&self) -> u64 {
+        let other_len = self.riff_len(0, 1) + self.metadata.len();
+        (self.max_riff_len() - other_len) / u64::from(self.bytes_per_frame)
     }
 
     /// Returns the value of the RIFF size field, which excludes the first chunk header.
-    fn riff_len(&self, data_len: u64, padding_len: u64) -> u64 {
-        (self.header_len() - CHUNK_HEADER_LEN) as u64 + data_len + padding_len
+    ///
+    /// `end_len` is the size of what follows the samples.
+    fn riff_len(&self, data_len: u64, end_len: u64) -> u64 {
+        (self.header_len() - CHUNK_HEADER_LEN) as u64 + data_len + end_len
     }
 
     const fn header_len(&self) -> usize {
@@ -410,14 +529,16 @@ impl<S: WavSample> Encoder<S> {
         RIFF_HEADER_LEN + size_chunk_len + format_chunk_len + fact_chunk_len + CHUNK_HEADER_LEN
     }
 
-    fn header_with_padding(&self, padding_len: u64) -> HeaderBytes {
-        // This does not depend on the padding, so `header` and `finish` choose the same format.
-        let is_rf64 = self.frames > self.max_frames_for(u64::from(u32::MAX));
+    /// Returns the header of a file with `end_len` bytes after the samples.
+    fn header_with_end(&self, end_len: u64) -> HeaderBytes {
+        // This does not depend on `end_len`, so `header` and `finish` choose the same format.
+        let max_end_len = 1 + self.metadata.len();
+        let is_rf64 = self.riff_len(self.data_len(), max_end_len) > u64::from(u32::MAX);
         // `max_frames` guarantees that every size fits in a `u32` if the file is not RF64. If it is,
         // `u32::MAX` means that the size is in the `ds64` chunk.
         let size = |size: u64| if is_rf64 { u32::MAX } else { size as u32 };
         let data_len = self.data_len();
-        let riff_len = self.riff_len(data_len, padding_len);
+        let riff_len = self.riff_len(data_len, end_len);
         let bits_per_sample = S::BITS as u16;
         let format_tag = if S::IS_FLOAT {
             FORMAT_FLOAT

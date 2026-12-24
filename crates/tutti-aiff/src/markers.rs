@@ -125,6 +125,18 @@ pub struct Marker {
     pub comment: Vec<u8>,
 }
 
+impl Marker {
+    /// Creates a marker for a position, with a name that can be empty.
+    #[must_use]
+    pub fn new(position: Frame, name: impl Into<Vec<u8>>) -> Self {
+        Self {
+            position,
+            name: name.into(),
+            comment: Vec::new(),
+        }
+    }
+}
+
 impl Markers {
     /// Parses the markers in an AIFF file.
     ///

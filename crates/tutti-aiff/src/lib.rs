@@ -16,6 +16,7 @@ mod file;
 mod header;
 mod instrument;
 mod markers;
+mod metadata;
 #[cfg(feature = "std")]
 mod reader;
 mod sample;
@@ -28,6 +29,7 @@ pub use file::{decode, encode};
 pub use header::{Header, HeaderError};
 pub use instrument::{Instrument, InstrumentError, InstrumentFault, Loop, LoopError, LoopKind};
 pub use markers::{Marker, MarkerError, MarkerFault, Markers};
+pub use metadata::MetadataError;
 #[cfg(feature = "std")]
 pub use reader::{ReadError, Reader};
 pub use sample::AiffSample;

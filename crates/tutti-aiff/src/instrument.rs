@@ -161,6 +161,22 @@ pub enum LoopKind {
 }
 
 impl Instrument {
+    /// Creates an instrument with a base note from 0 to 127, for all notes and velocities, and without
+    /// loops.
+    #[must_use]
+    pub const fn new(base_note: u8) -> Self {
+        Self {
+            base_note: Some(base_note),
+            detune: Cents::ZERO,
+            note_range: 0..=127,
+            velocity_range: 1..=127,
+            gain: Db::new(0.0),
+            sustain_loop: None,
+            release_loop: None,
+            faults: Vec::new(),
+        }
+    }
+
     /// Parses the instrument in an AIFF file.
     ///
     /// `file` is the whole file, because the instrument can follow the samples. Returns `None` if
@@ -248,6 +264,15 @@ fn has_loops(fields: &[u8]) -> bool {
 }
 
 impl Loop {
+    /// Creates a loop of `frames` that is played forward.
+    #[must_use]
+    pub const fn new(frames: Range<Frame>) -> Self {
+        Self {
+            kind: LoopKind::Forward,
+            frames,
+        }
+    }
+
     /// Parses a loop, whose positions are in the `MARK` chunk with the contents `markers`.
     fn parse(fields: &[u8], markers: Option<&[u8]>) -> Result<Option<Self>, LoopError> {
         let kind = match read_u16(fields, 0) {

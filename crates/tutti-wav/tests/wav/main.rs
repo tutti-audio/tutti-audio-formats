@@ -8,6 +8,7 @@ mod instrument;
 mod large_files;
 mod limits;
 mod markers;
+mod metadata;
 mod parse_header;
 #[cfg(feature = "std")]
 mod reader;

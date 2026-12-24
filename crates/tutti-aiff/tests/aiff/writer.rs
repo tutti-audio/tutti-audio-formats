@@ -3,7 +3,9 @@
 use std::cell::Cell;
 use std::io::{self, BufWriter, Cursor, Seek, SeekFrom, Write};
 
-use tutti_aiff::{AiffSample, EncodeError, SpecError, WriteError, Writer, decode, encode};
+use tutti_aiff::{
+    AiffSample, EncodeError, Instrument, SpecError, WriteError, Writer, decode, encode,
+};
 use tutti_buffers::{ChannelCount, ChannelMap, I24, Interleaved};
 use tutti_units::Frame;
 
@@ -189,4 +191,47 @@ fn resume() {
         error,
         WriteError::Encode(EncodeError::TooLong { .. })
     ));
+}
+
+/// A file whose first bytes cannot be written a second time.
+struct NoSecondHeader(Cursor<Vec<u8>>);
+
+impl Write for NoSecondHeader {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if self.0.position() == 0 && !self.0.get_ref().is_empty() {
+            return Err(io::ErrorKind::StorageFull.into());
+        }
+        self.0.write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Seek for NoSecondHeader {
+    fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
+        self.0.seek(position)
+    }
+}
+
+/// The metadata after the samples is not a part of the recovered samples.
+#[test]
+fn recover_after_finish_fails() {
+    let samples = test_samples::<i16>(ChannelCount::MONO, 100);
+    let mut file = NoSecondHeader(Cursor::new(Vec::new()));
+    let mut writer = Writer::<_, i16>::new(&mut file, spec(ChannelMap::MONO)).unwrap();
+    writer.encode(Interleaved::mono(&samples)).unwrap();
+    writer.set_instrument(&Instrument::new(60)).unwrap();
+    let position = writer.position();
+    assert!(writer.finish().is_err());
+
+    let file = file.0;
+    let frames_in_file = (file.get_ref().len() - HEADER_LEN) as u64 / 2;
+    assert!(frames_in_file > 100);
+    let position = position.min(Frame::new(frames_in_file));
+    let writer = Writer::<_, i16>::resume(file, spec(ChannelMap::MONO), position).unwrap();
+    let file = writer.finish().unwrap().into_inner();
+    let audio = decode(&file).unwrap().into_audio_buf::<i16>();
+    assert_eq!(audio.as_planes().plane(0), samples);
 }
