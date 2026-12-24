@@ -1,5 +1,6 @@
 //! Integration tests for `tutti-flac`.
 
+mod application_blocks;
 #[cfg(feature = "std")]
 mod channel_layout;
 mod decode_blocks;

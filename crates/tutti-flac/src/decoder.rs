@@ -1,14 +1,16 @@
 //! Decoding of a file in blocks.
 
+use alloc::vec::Vec;
 use core::ops::Range;
 
 use tutti_buffers::{ChannelCount, InterleavedMut, Sample, SampleFormat, SignalSpec};
 use tutti_units::{Frame, Samples};
 
+use crate::ApplicationBlock;
 use crate::byte_reader::ByteReader;
 use crate::frame_decoder::{FrameDecoder, FrameError, FrameHeader, FramePosition, MAX_HEADER_LEN};
 use crate::io::{self, Read, Seek};
-use crate::metadata::Metadata;
+use crate::metadata::{self, Metadata};
 
 /// The maximum size of a frame in bytes, which is several times the size of the largest
 /// uncompressed frame.
@@ -348,6 +350,59 @@ impl<R: Read + Seek> Decoder<R> {
         }
         self.needs_seek = false;
         Ok(())
+    }
+
+    /// Reads the application blocks of the file, in their order.
+    ///
+    /// They are read each time, and the [`position`](Self::position) stays the same.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DecodeError::InvalidData`] if a block has no identifier, or another error if the
+    /// file cannot be read. Decoding can continue after an error.
+    ///
+    /// # Examples
+    ///
+    /// With the option `--keep-foreign-metadata`, the program `flac` keeps the chunks of a WAV file,
+    /// which contain for example its loops and markers. The first block with the identifier `riff` has the start of the file, and each of the
+    /// others has a chunk. Together they are a WAV file, except for the samples:
+    ///
+    /// ```
+    /// use std::io::Cursor;
+    /// use tutti_flac::Decoder;
+    ///
+    /// # let file = include_bytes!("../tests/data/wav_chunks.flac");
+    /// let mut decoder = Decoder::new(Cursor::new(file))?;
+    /// let mut wav_file = Vec::new();
+    /// for block in decoder.application_blocks()? {
+    ///     // The block of the `data` chunk only has the header of the chunk.
+    ///     if &block.id == b"riff" && !block.data.starts_with(b"data") {
+    ///         wav_file.extend_from_slice(&block.data);
+    ///     }
+    /// }
+    /// if let Some(riff_len) = wav_file.len().checked_sub(8) {
+    ///     wav_file[4..8].copy_from_slice(&(riff_len as u32).to_le_bytes());
+    /// }
+    /// // A parser for the metadata of WAV files can now read `wav_file`.
+    /// # assert!(wav_file.starts_with(b"RIFF\xA2\0\0\0WAVEfmt "));
+    /// # assert_eq!(wav_file.len(), 0xA2 + 8);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// This is for WAV files that start with `RIFF`. RF64 files also have the identifier `riff`, but
+    /// store their size in another chunk. The chunks of an AIFF file have the identifier `aiff`. Their samples are in the `SSND` chunk,
+    /// and the size is big-endian.
+    pub fn application_blocks(&mut self) -> Result<Vec<ApplicationBlock>, DecodeError> {
+        let offset = self.reader.offset();
+        let blocks = metadata::read_application_blocks(&mut self.reader).and_then(|blocks| {
+            self.reader.seek(offset)?;
+            Ok(blocks)
+        });
+        // A block can be much larger than the frames.
+        self.reader.release_consumed();
+        // After an error, the reader is not at the next frame.
+        self.needs_seek |= blocks.is_err();
+        blocks
     }
 
     /// Moves the reader to the frame that contains `position`, or to one before it.
