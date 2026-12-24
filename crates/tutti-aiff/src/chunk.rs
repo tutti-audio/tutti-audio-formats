@@ -1,9 +1,9 @@
-//! The chunks of an AIFF file.
+//! The positions and sizes of the chunks of an AIFF file.
 
 use crate::header::stated_file_len;
 
 /// A chunk, whose contents may be incomplete.
-pub(crate) struct Chunk {
+pub(crate) struct ChunkRange {
     pub(crate) id: [u8; 4],
     /// The position of the contents in the file, in bytes.
     pub(crate) start: u64,
@@ -11,7 +11,7 @@ pub(crate) struct Chunk {
     pub(crate) len: u32,
 }
 
-impl Chunk {
+impl ChunkRange {
     /// The position of the first chunk in the file.
     pub(crate) const FIRST: u64 = 12;
 
@@ -55,14 +55,14 @@ pub(crate) struct Truncated {
 pub(crate) fn find_chunk(
     file: &[u8],
     mut offset: u64,
-    is_wanted: impl Fn(&Chunk) -> bool,
-) -> Result<Option<Chunk>, Truncated> {
+    is_wanted: impl Fn(&ChunkRange) -> bool,
+) -> Result<Option<ChunkRange>, Truncated> {
     let file_len = file.len() as u64;
     while offset < file_len {
         let contents_start = offset + 8;
-        let chunk = Chunk::parse(file, offset);
-        let needed = chunk.as_ref().map_or(contents_start, Chunk::end);
-        offset = chunk.as_ref().map_or(file_len, Chunk::next);
+        let chunk = ChunkRange::parse(file, offset);
+        let needed = chunk.as_ref().map_or(contents_start, ChunkRange::end);
+        offset = chunk.as_ref().map_or(file_len, ChunkRange::next);
         if chunk.as_ref().is_some_and(&is_wanted) {
             return Ok(chunk);
         }

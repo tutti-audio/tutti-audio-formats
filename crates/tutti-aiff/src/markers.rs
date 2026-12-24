@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 
 use tutti_units::Frame;
 
-use crate::chunk::{Chunk, Truncated, find_chunk, is_aiff, read_slice};
+use crate::chunk::{ChunkRange, Truncated, find_chunk, is_aiff, read_slice};
 use crate::header::{read_u16, read_u32, stated_file_len};
 
 /// An error returned when the markers in an AIFF file cannot be parsed.
@@ -163,7 +163,7 @@ impl Markers {
         }
         let mut marker_chunk = None;
         let mut comment_chunk = None;
-        let mut offset = Chunk::FIRST;
+        let mut offset = ChunkRange::FIRST;
         while let Some(chunk) =
             find_chunk(file, offset, |chunk| matches!(&chunk.id, b"MARK" | b"COMT"))?
         {
