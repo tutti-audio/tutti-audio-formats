@@ -3,6 +3,7 @@
 use tutti_buffers::{ChannelCount, SampleFormat, SignalSpec};
 use tutti_units::{Frame, SampleRate};
 
+use crate::chunk::Chunk;
 use crate::{AiffSample, DecodeError, Decoder, channel_layout, extended};
 
 /// The version of the AIFF-C specification (`AIFCVersion1`).
@@ -99,6 +100,7 @@ pub struct Header {
     byte_order: ByteOrder,
     frames: u64,
     data_start: u64,
+    stated_file_len: u64,
 }
 
 impl Header {
@@ -108,6 +110,10 @@ impl Header {
     /// the samples begin. AIFF also allows the `COMM` chunk to follow the samples, and parsing such
     /// a file needs all of the bytes up to the end of that chunk. A `CHAN` chunk that follows both
     /// the samples and the `COMM` chunk is ignored.
+    ///
+    /// The size of the file that the header states only matters if a chunk is missing: it shows
+    /// whether `bytes` should continue. If the size is too small, `bytes` should therefore be the whole
+    /// file. [`stated_file_len`](Self::stated_file_len) returns the size.
     ///
     /// # Errors
     ///
@@ -121,38 +127,47 @@ impl Header {
         if !b"FORM".starts_with(form_id) || !(is_aiff_c || b"AIFF".starts_with(form_type)) {
             return Err(HeaderError::NotAiff);
         }
-        let form_header: [u8; 12] = read_array(bytes, 0)?;
-        let form_end = 8 + u64::from(read_u32(&form_header, 4));
+        let _: [u8; 12] = read_array(bytes, 0)?;
+        let stated_file_len = stated_file_len(bytes);
 
-        let mut common = None;
+        let mut common: Option<CommonChunk> = None;
         let mut channel_layout = None;
         let mut sound_data = None;
-        let mut chunk_start = 12;
+        let mut offset = Chunk::FIRST;
         while common.is_none() || sound_data.is_none() {
-            if chunk_start >= form_end {
+            // An empty file needs no `SSND` chunk, so nothing is missing at the stated end.
+            if offset >= stated_file_len && common.as_ref().is_some_and(|common| common.frames == 0)
+            {
                 break;
             }
-            let chunk_header: [u8; 8] = read_array(bytes, chunk_start)?;
-            let chunk_len = read_u32(&chunk_header, 4);
-            let body_start = chunk_start + 8;
-            match &chunk_header[..4] {
+            let Some(chunk) = Chunk::parse(bytes, offset) else {
+                if offset >= stated_file_len {
+                    break;
+                }
+                return Err(HeaderError::Truncated { needed: offset + 8 });
+            };
+            match &chunk.id {
                 b"COMM" if common.is_none() => {
-                    common = Some(CommonChunk::parse(bytes, body_start, chunk_len, is_aiff_c)?);
+                    common = Some(CommonChunk::parse(
+                        bytes,
+                        chunk.start,
+                        chunk.len,
+                        is_aiff_c,
+                    )?);
                 }
                 b"CHAN" if channel_layout.is_none() => {
-                    channel_layout = Some(read_slice(bytes, body_start, u64::from(chunk_len))?);
+                    channel_layout = Some(read_slice(bytes, chunk.start, u64::from(chunk.len))?);
                 }
                 b"SSND" if sound_data.is_none() => {
-                    let offset: [u8; 4] = read_array(bytes, body_start)?;
+                    let sound_offset: [u8; 4] = read_array(bytes, chunk.start)?;
                     sound_data = Some(SoundDataChunk {
-                        data_start: body_start + 8 + u64::from(read_u32(&offset, 0)),
-                        end: body_start + u64::from(chunk_len),
+                        data_start: chunk.start + 8 + u64::from(read_u32(&sound_offset, 0)),
+                        end: chunk.end(),
                     });
                 }
                 _ => {}
             }
-            // Chunks are padded to an even length.
-            chunk_start = body_start + u64::from(chunk_len).next_multiple_of(2);
+            offset = chunk.next();
         }
 
         let common = common.ok_or(HeaderError::MissingCommonChunk)?;
@@ -165,7 +180,7 @@ impl Header {
                 }
                 sound_data.data_start
             }
-            None if common.frames == 0 => form_end,
+            None if common.frames == 0 => stated_file_len,
             None => return Err(HeaderError::MissingSoundDataChunk),
         };
         let channel_map = match channel_layout {
@@ -178,6 +193,7 @@ impl Header {
             byte_order: common.byte_order,
             frames: u64::from(common.frames),
             data_start,
+            stated_file_len,
         })
     }
 
@@ -190,6 +206,16 @@ impl Header {
         let data_len = file_len.saturating_sub(self.data_start);
         self.frames = self.frames.min(data_len / self.bytes_per_frame());
         self
+    }
+
+    /// Returns the size of the file that the header states, in bytes.
+    ///
+    /// This is the size of the `FORM` chunk with its header. It differs from the size of the actual
+    /// file if the file is incomplete, if a program appended data without updating the header, or if
+    /// the size was not known when the header was written.
+    #[must_use]
+    pub const fn stated_file_len(&self) -> u64 {
+        self.stated_file_len
     }
 
     /// Returns the channel map and sample rate.
@@ -337,6 +363,11 @@ fn read_slice(bytes: &[u8], offset: u64, len: u64) -> Result<&[u8], HeaderError>
 fn read_array<const N: usize>(bytes: &[u8], offset: u64) -> Result<[u8; N], HeaderError> {
     let slice = read_slice(bytes, offset, N as u64)?;
     Ok(core::array::from_fn(|index| slice[index]))
+}
+
+/// Returns the size of the file that its first 8 bytes state, in bytes.
+pub(crate) fn stated_file_len(bytes: &[u8]) -> u64 {
+    8 + u64::from(read_u32(bytes, 4))
 }
 
 pub(crate) fn read_u16(bytes: &[u8], offset: usize) -> u16 {
