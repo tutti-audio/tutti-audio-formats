@@ -9,7 +9,7 @@ use tutti_units::{Frame, Samples};
 use crate::byte_reader::ByteReader;
 use crate::frame_decoder::{FrameDecoder, FrameError, FrameHeader, FramePosition, MAX_HEADER_LEN};
 use crate::io::{self, Read, Seek};
-use crate::metadata::{self, Metadata};
+use crate::metadata::{self, Metadata, StreamFormat};
 use crate::{ApplicationBlock, Picture, VorbisComment};
 
 /// The maximum size of a frame in bytes, which is several times the size of the largest
@@ -35,6 +35,12 @@ pub enum DecodeError {
     /// The reader of [`Decoder::with_reader`] contains a different file.
     #[error("the file has a different size")]
     DifferentFile,
+    /// This part of the file ends, and another one follows.
+    ///
+    /// Use [`Decoder::next_part`] to decode it. The next part can have a different channel map,
+    /// sample rate and sample format.
+    #[error("the part of the file ends, and another one follows")]
+    PartEnd,
     /// The file ends before the last frame.
     #[error("the file ends at frame {} of {}", found.get(), expected.get())]
     UnexpectedEnd {
@@ -99,25 +105,43 @@ impl From<io::Error> for DecodeError {
 pub struct Decoder<R> {
     reader: ByteReader<R>,
     metadata: Metadata,
+    /// The format of this part of the file.
+    format: StreamFormat,
+    /// The position of the first frame of this part.
+    part_start: FrameBoundary,
+    /// The end of the frames that were checked, all of which are in this part.
+    checked: FrameBoundary,
+    /// Whether another part starts at `checked`.
+    has_next_part: bool,
     /// The number of samples per channel in every frame except for the last, if the block size is
     /// fixed.
     fixed_block_size: u64,
-    /// No frame except for the first one starts before this position.
+    /// No frame of this part except for the first one starts before this position in the part.
     min_second_start: u64,
     frame_decoder: FrameDecoder,
     /// The samples of the last decoded frame that are not yet returned.
     pending: Range<usize>,
     /// The position of the samples in the next frame of the reader.
     next_start: u64,
-    /// The position of the next sample to return.
+    /// The position of the next sample to return, from the start of the file.
     position: u64,
     /// Whether the reader is not at `position`, because seeking failed.
     needs_seek: bool,
 }
 
+/// A position between two frames.
+#[derive(Clone, Copy, Debug)]
+struct FrameBoundary {
+    /// The position in the file in bytes.
+    offset: u64,
+    /// The number of samples per channel before it.
+    start: u64,
+}
+
 /// A valid frame in the file.
 #[derive(Clone, Copy, Debug)]
 struct FrameLocation {
+    format: StreamFormat,
     /// The position in the file in bytes.
     offset: u64,
     /// The size in bytes.
@@ -130,6 +154,9 @@ struct FrameLocation {
 
 impl<R: Read + Seek> Decoder<R> {
     /// Creates a decoder for the file in `reader`.
+    ///
+    /// The format can change within a file, and the decoder starts with the first part. See
+    /// [`next_part`](Self::next_part).
     ///
     /// # Errors
     ///
@@ -150,9 +177,17 @@ impl<R: Read + Seek> Decoder<R> {
             .map(|header| header.block_size as u64);
         let fixed_block_size = first_block_size.unwrap_or(metadata.max_block_size);
         let min_second_start = first_block_size.unwrap_or(metadata.min_block_size.max(1));
+        let part_start = FrameBoundary {
+            offset: metadata.data_start,
+            start: 0,
+        };
         Ok(Self {
             reader,
+            format: metadata.format,
             metadata,
+            part_start,
+            checked: part_start,
+            has_next_part: false,
             fixed_block_size,
             min_second_start,
             frame_decoder: FrameDecoder::default(),
@@ -163,8 +198,8 @@ impl<R: Read + Seek> Decoder<R> {
         })
     }
 
-    /// Creates another decoder for the same file, which reads from `reader` and starts at the first
-    /// frame.
+    /// Creates another decoder for the same part of the same file, which reads from `reader` and
+    /// starts at the first frame.
     ///
     /// The metadata is not read again.
     ///
@@ -226,33 +261,37 @@ impl<R: Read + Seek> Decoder<R> {
         if reader.len() != self.reader.len() {
             return Err(DecodeError::DifferentFile);
         }
-        reader.seek(self.metadata.data_start)?;
+        reader.seek(self.part_start.offset)?;
         Ok(Decoder {
             reader,
             metadata: self.metadata,
+            format: self.format,
+            part_start: self.part_start,
+            checked: self.checked,
+            has_next_part: self.has_next_part,
             fixed_block_size: self.fixed_block_size,
             min_second_start: self.min_second_start,
             frame_decoder: FrameDecoder::default(),
             pending: 0..0,
-            next_start: 0,
-            position: 0,
+            next_start: self.part_start.start,
+            position: self.part_start.start,
             needs_seek: false,
         })
     }
 
-    /// Returns the channel map and the sample rate of the file.
+    /// Returns the channel map and the sample rate of this part of the file.
     #[must_use]
     pub fn spec(&self) -> SignalSpec {
-        self.metadata.spec
+        self.format.spec()
     }
 
-    /// Returns the sample format of the file.
+    /// Returns the sample format of this part of the file.
     ///
     /// This is the smallest integer that holds the samples. A sample with fewer bits than the
     /// integer is stored in the most significant bits.
     #[must_use]
     pub fn sample_format(&self) -> SampleFormat {
-        match self.metadata.bits_per_sample {
+        match self.format.bits_per_sample {
             ..=8 => SampleFormat::I8,
             9..=16 => SampleFormat::I16,
             17..=24 => SampleFormat::I24,
@@ -260,23 +299,33 @@ impl<R: Read + Seek> Decoder<R> {
         }
     }
 
-    /// Returns the number of frames in the file, or `None` if the file does not store it.
+    /// Returns the number of frames from the start of this part to the end of the file, or `None` if
+    /// the file does not store it.
+    ///
+    /// This includes the parts after this one, because the file does not state where they start. Only
+    /// few files have several parts.
     ///
     /// The length is unknown if the file is empty, or if its encoder was not finished.
     #[must_use]
     pub fn frames(&self) -> Option<Frame> {
-        self.metadata.frames.map(Frame::new)
+        self.metadata.frames.map(|frames| self.in_part(frames))
     }
 
     /// Returns the position of the next frame to decode.
     #[must_use]
     pub fn position(&self) -> Frame {
-        Frame::new(self.position)
+        self.in_part(self.position)
+    }
+
+    /// Returns the position in this part of a position in the file.
+    fn in_part(&self, position: u64) -> Frame {
+        Frame::new(position.saturating_sub(self.part_start.start))
     }
 
     /// Decodes the next frames into `block`, and returns the number of frames.
     ///
-    /// The returned number is only less than the length of `block` at the end of the file. The
+    /// The returned number is only less than the length of `block` at the end of the file. At the end
+    /// of a part that another one follows, this method returns [`DecodeError::PartEnd`] instead. The
     /// remaining samples in `block` are then unchanged.
     ///
     /// # Errors
@@ -295,7 +344,8 @@ impl<R: Read + Seek> Decoder<R> {
                 found: self.sample_format(),
             });
         }
-        let channel_count = self.metadata.spec.channels.channels();
+        // This is faster than creating the channel map, which matters for small blocks.
+        let channel_count = self.format.channel_count;
         if block.channels() != channel_count {
             return Err(DecodeError::ChannelCountMismatch {
                 expected: channel_count,
@@ -313,7 +363,7 @@ impl<R: Read + Seek> Decoder<R> {
             let (first, rest) = samples.split_at_mut(count * channel_count);
             let range = self.pending.start..self.pending.start + count;
             // The conversion is exact, because the bits after those of the file are zero.
-            let unused_bits = 32 - self.metadata.bits_per_sample;
+            let unused_bits = 32 - self.format.bits_per_sample;
             for (channel, values) in self.frame_decoder.channels().enumerate() {
                 let samples = first.iter_mut().skip(channel).step_by(channel_count);
                 for (sample, value) in samples.zip(&values[range.clone()]) {
@@ -336,21 +386,127 @@ impl<R: Read + Seek> Decoder<R> {
     ///
     /// The position is found with a binary search in the file. Its seek table is not used. If another
     /// FLAC file was appended to the file, which the format does not allow, the search can find a
-    /// position in that one.
+    /// position in that one. If the format changes and later changes back, seeking past the end of the
+    /// part can find the frames after that, unless the end of the part was decoded before.
     ///
     /// # Errors
     ///
     /// Returns an error if the file cannot be read. The next call to [`decode`](Self::decode) then
     /// tries to seek to `position` again.
     pub fn seek(&mut self, position: Frame) -> Result<(), DecodeError> {
-        self.position = position.get();
+        self.position = self.part_start.start.saturating_add(position.get());
         self.pending = 0..0;
         self.needs_seek = true;
-        if !self.is_at_end() {
+        if !self.is_at_end() && !self.is_at_part_end() {
             self.find_position()?;
         }
         self.needs_seek = false;
         Ok(())
+    }
+
+    /// Moves the decoder to the first frame of the next part of the file, and returns `false` if there
+    /// is none.
+    ///
+    /// A new part starts where the channel count, the sample rate or the number of bits per sample
+    /// changes. Positions count from its start. The metadata is that of the whole file, but the
+    /// channel map in it is only used for parts with the same number of channels.
+    ///
+    /// This method can be called at any position. It decodes the frames of this part that were not
+    /// decoded before, because the file does not state where the next part starts. Damaged frames
+    /// are left out. So are the first frames of another FLAC file that was appended, which the format
+    /// does not allow, because their positions are those of frames in this part.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the file cannot be read. The decoder is then still in the same part, at the
+    /// same position.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use std::fs::File;
+    ///
+    /// use tutti_buffers::InterleavedMut;
+    /// use tutti_flac::{DecodeError, Decoder};
+    ///
+    /// let mut decoder = Decoder::new(File::open("music.flac")?)?;
+    /// loop {
+    ///     let channel_count = decoder.spec().channels.channels();
+    ///     let mut block = vec![0i16; 1024 * channel_count.count()];
+    ///     let start = decoder.position().get();
+    ///     let result = decoder.decode(InterleavedMut::new(&mut block, channel_count)?);
+    ///     // There can be frames before the end of the part.
+    ///     let frames = decoder.position().get() - start;
+    ///     println!("{frames} frames with {:?}", decoder.spec());
+    ///     match result {
+    ///         Ok(_) if frames == 0 => break,
+    ///         Ok(_) => {}
+    ///         Err(DecodeError::PartEnd) => _ = decoder.next_part()?,
+    ///         Err(error) => return Err(error.into()),
+    ///     }
+    /// }
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn next_part(&mut self) -> Result<bool, DecodeError> {
+        // This also decodes the frame with `pending` again.
+        self.needs_seek = true;
+        self.pending = 0..0;
+        let Some(first) = self.find_next_part()? else {
+            return Ok(false);
+        };
+        self.reader.seek(self.checked.offset)?;
+        self.format = first.format;
+        self.min_second_start = first.end - first.start;
+        self.part_start = self.checked;
+        self.has_next_part = false;
+        self.next_start = self.part_start.start;
+        self.position = self.part_start.start;
+        self.needs_seek = false;
+        Ok(true)
+    }
+
+    /// Checks the frames after `checked` until the next part, and returns its first frame.
+    fn find_next_part(&mut self) -> Result<Option<FrameLocation>, DecodeError> {
+        while self
+            .metadata
+            .frames
+            .is_none_or(|frames| self.checked.start < frames)
+        {
+            self.reader.seek(self.checked.offset)?;
+            let frame = match self.read_frame(MAX_FRAME_LEN)? {
+                // Frames can be missing before this one.
+                Ok(frame) if frame.start >= self.checked.start => frame,
+                _ => {
+                    // The frame is damaged.
+                    let offsets = self.checked.offset + 1..self.reader.len();
+                    let Some(frame) = self.find_frame(offsets, self.checked.start, None)? else {
+                        break;
+                    };
+                    frame
+                }
+            };
+            if !self.check_format(&frame) {
+                return Ok(Some(frame));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Returns whether a frame that follows the checked ones is in this part.
+    fn check_format(&mut self, frame: &FrameLocation) -> bool {
+        self.has_next_part = frame.format != self.format;
+        self.checked = if self.has_next_part {
+            FrameBoundary {
+                offset: frame.offset,
+                start: frame.start,
+            }
+        } else {
+            FrameBoundary {
+                offset: frame.offset + frame.len as u64,
+                start: frame.end,
+            }
+        };
+        !self.has_next_part
     }
 
     /// Reads the application blocks of the file, in their order.
@@ -449,23 +605,24 @@ impl<R: Read + Seek> Decoder<R> {
         // The last known frame that does not start after the position. The first frame may be
         // damaged, which is an error when decoding it. Its size in bytes is not known yet.
         let mut before = FrameLocation {
-            offset: self.metadata.data_start,
+            format: self.format,
+            offset: self.part_start.offset,
             len: 0,
-            start: 0,
-            end: self.min_second_start,
+            start: self.part_start.start,
+            end: self.part_start.start + self.min_second_start,
         };
         // Every frame from here on starts after the position.
         let mut end = self.reader.len();
         while end.saturating_sub(before.offset) > LINEAR_SEARCH_LEN {
             let middle = before.offset + (end - before.offset) / 2;
-            match self.find_frame(middle..end, before.end)? {
+            match self.find_frame(middle..end, before.end, Some(self.format))? {
                 Some(frame) if frame.start <= self.position => before = frame,
                 _ => end = middle,
             }
         }
         while before.end <= self.position {
             let next = before.offset + before.len as u64;
-            match self.find_frame(next..end, before.end)? {
+            match self.find_frame(next..end, before.end, Some(self.format))? {
                 Some(frame) if frame.start <= self.position => before = frame,
                 _ => break,
             }
@@ -481,6 +638,11 @@ impl<R: Read + Seek> Decoder<R> {
             .is_some_and(|frames| self.position >= frames)
     }
 
+    /// Returns whether the position is in another part, if the end of this one is known.
+    fn is_at_part_end(&self) -> bool {
+        self.has_next_part && self.position >= self.checked.start
+    }
+
     /// Decodes frames until one contains the sample at `position`, and sets `pending` to the
     /// samples from there.
     ///
@@ -490,6 +652,9 @@ impl<R: Read + Seek> Decoder<R> {
             self.seek(self.position())?;
         }
         while !self.is_at_end() {
+            if self.is_at_part_end() {
+                return Err(DecodeError::PartEnd);
+            }
             if self.reader.fill(1)?.is_empty() {
                 return match self.metadata.frames {
                     Some(_) => Err(self.unexpected_end()),
@@ -511,6 +676,12 @@ impl<R: Read + Seek> Decoder<R> {
                     ));
                 }
                 Ok(frame) => {
+                    if frame.offset == self.checked.offset {
+                        self.check_format(&frame);
+                    }
+                    if frame.format != self.format {
+                        return Err(DecodeError::PartEnd);
+                    }
                     self.reader.consume(frame.len);
                     (frame.start, frame.end)
                 }
@@ -532,15 +703,16 @@ impl<R: Read + Seek> Decoder<R> {
     fn unexpected_end(&self) -> DecodeError {
         match self.metadata.frames {
             Some(frames) => DecodeError::UnexpectedEnd {
-                expected: Frame::new(frames),
-                found: Frame::new(self.next_start),
+                expected: self.in_part(frames),
+                found: self.in_part(self.next_start),
             },
             None => DecodeError::InvalidData("the last frame is incomplete"),
         }
     }
 
     /// Returns the first valid frame that starts in the byte range `offsets`, and whose samples do
-    /// not start before `min_start`.
+    /// not start before `min_start`. If `format` is not `None`, frames with other formats are
+    /// skipped.
     ///
     /// The next frame must follow it, because samples can contain the bytes of a valid frame. A
     /// frame before damaged data is therefore not found, but can be decoded after the one before.
@@ -548,6 +720,7 @@ impl<R: Read + Seek> Decoder<R> {
         &mut self,
         offsets: Range<u64>,
         min_start: u64,
+        format: Option<StreamFormat>,
     ) -> Result<Option<FrameLocation>, DecodeError> {
         self.reader.seek(offsets.start)?;
         while self.reader.offset() < offsets.end {
@@ -567,6 +740,7 @@ impl<R: Read + Seek> Decoder<R> {
             }
             if let Ok(frame) = self.read_frame(0)?
                 && frame.start >= min_start
+                && format.is_none_or(|format| frame.format == format)
                 && self.is_followed(&frame)?
             {
                 return Ok(Some(frame));
@@ -619,19 +793,10 @@ impl<R: Read + Seek> Decoder<R> {
             Ok(header) => header,
             Err(error) => return Ok(Err(error)),
         };
-        let bits_per_sample = self.metadata.bits_per_sample;
-        if header.channel_coding.channel_count() != self.metadata.spec.channels.channels().count()
-            || header
-                .bits_per_sample
-                .is_some_and(|bits| bits != bits_per_sample)
-            || header
-                .sample_rate
-                .is_some_and(|rate| rate != self.metadata.sample_rate)
-        {
-            return Ok(Err(FrameError::Invalid(
-                "the format changes within the file",
-            )));
-        }
+        let Some(format) = self.metadata.format_of(&header) else {
+            return Ok(Err(FrameError::Invalid("the sample rate is zero")));
+        };
+        let bits_per_sample = format.bits_per_sample;
         // Only the last frame can have another size, and none can be larger (RFC 9639, section 8.2).
         if self.has_frame_number(&header) && header.block_size as u64 > self.fixed_block_size {
             return Ok(Err(FrameError::Invalid(
@@ -647,6 +812,7 @@ impl<R: Read + Seek> Decoder<R> {
                 Err(FrameError::Incomplete) if !is_last_attempt => len = max_len.min(len * 2),
                 result => {
                     return Ok(result.map(|len| FrameLocation {
+                        format,
                         offset: self.reader.offset(),
                         len,
                         start,

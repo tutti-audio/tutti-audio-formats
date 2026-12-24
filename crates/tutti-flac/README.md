@@ -19,7 +19,7 @@ assert_eq!(tutti_flac::decode(&file)?, audio.into());
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-Use `Writer` to write a file in blocks or to choose a `CompressionLevel`, `Encoder` to do so without I/O, and `Decoder` to decode a file in blocks or from any position. `Decoder::with_reader` creates more decoders for the same file, for example to decode its parts on several threads. `Decoder::application_blocks` returns the data that other programs stored in the file, such as the chunks of the original WAV file.
+Use `Writer` to write a file in blocks or to choose a `CompressionLevel`, `Encoder` to do so without I/O, and `Decoder` to decode a file in blocks or from any position. `Decoder::with_reader` creates more decoders for the same file, for example to decode it on several threads. `Decoder::application_blocks` returns the data that other programs stored in the file, such as the chunks of the original WAV file.
 
 `Decoder::vorbis_comment` returns the title, artist and other texts that describe the audio, and `Decoder::pictures` the cover and other pictures. `EncoderOptions` stores them in a new file.
 
@@ -49,7 +49,9 @@ The same code also works with `std`, for example if another crate enables the fe
 
 A channel map that is not the default for its channel count is stored in the `WAVEFORMATEXTENSIBLE_CHANNEL_MASK` field of the Vorbis comment.
 
-**Not supported:** FLAC in an Ogg container, and files whose sample rate, channel count or bit depth changes. Seek tables are ignored, because every frame states its position.
+- **Several parts:** files whose sample rate, channel count or bit depth changes. `Decoder::next_part` moves to the next part.
+
+**Not supported:** FLAC in an Ogg container. Seek tables are ignored, because every frame states its position.
 
 The samples are compressed by [`flacenc`](https://crates.io/crates/flacenc), which is written in Rust and requires `std`. In builds with overflow checks, such as debug builds, it can panic for rare signals. Builds without these checks, such as release builds with the default settings, encode them correctly. The decoder is part of this crate.
 
