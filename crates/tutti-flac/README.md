@@ -51,7 +51,7 @@ A channel map that is not the default for its channel count is stored in the `WA
 
 **Not supported:** FLAC in an Ogg container, and files whose sample rate, channel count or bit depth changes. Seek tables are ignored, because every frame states its position.
 
-The samples are compressed by [`flacenc`](https://crates.io/crates/flacenc), which is written in Rust and requires `std`. The decoder is part of this crate.
+The samples are compressed by [`flacenc`](https://crates.io/crates/flacenc), which is written in Rust and requires `std`. In builds with overflow checks, such as debug builds, it can panic for rare signals. Builds without these checks, such as release builds with the default settings, encode them correctly. The decoder is part of this crate.
 
 ## Specification
 
