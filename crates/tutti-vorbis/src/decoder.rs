@@ -251,10 +251,17 @@ impl<R: Read + Seek> Decoder<R> {
             let count = self.pending.len().min(samples.len() / channel_count);
             let (first, rest) = samples.split_at_mut(count * channel_count);
             let range = self.pending.start..self.pending.start + count;
-            for (channel, output) in self.packet_decoder.output().iter().enumerate() {
-                let samples = first.iter_mut().skip(channel).step_by(channel_count);
-                for (sample, value) in samples.zip(&output[range.clone()]) {
-                    *sample = *value;
+            if let [left, right] = self.packet_decoder.output() {
+                let values = left[range.clone()].iter().zip(&right[range.clone()]);
+                for (samples, (left, right)) in first.as_chunks_mut().0.iter_mut().zip(values) {
+                    *samples = [*left, *right];
+                }
+            } else {
+                for (channel, output) in self.packet_decoder.output().iter().enumerate() {
+                    let samples = first.iter_mut().skip(channel).step_by(channel_count);
+                    for (sample, value) in samples.zip(&output[range.clone()]) {
+                        *sample = *value;
+                    }
                 }
             }
             self.pending.start = range.end;
