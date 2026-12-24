@@ -330,7 +330,8 @@ impl<R: Read + Seek> Decoder<R> {
 
     /// Moves the decoder to `position`.
     ///
-    /// The following frames are the same as when decoding from the start. Seeking past the end is
+    /// The following frames are the same as when decoding from the start, unless the file is damaged
+    /// so that several of its frames contain the samples at `position`. Seeking past the end is
     /// allowed, and there are no frames to decode after it.
     ///
     /// The position is found with a binary search in the file. Its seek table is not used. If another
@@ -594,16 +595,19 @@ impl<R: Read + Seek> Decoder<R> {
     /// Returns the position of the first sample of a frame.
     fn start_of(&self, header: &FrameHeader) -> u64 {
         match header.position {
-            // Before 2007, encoders did not mark frames of different sizes, and also stored the
-            // number of samples (RFC 9639, appendix B.1).
-            FramePosition::FrameNumber(number)
-                if self.metadata.min_block_size != self.metadata.max_block_size =>
-            {
-                number
+            FramePosition::FrameNumber(number) if self.has_frame_number(header) => {
+                number * self.fixed_block_size
             }
-            FramePosition::FrameNumber(number) => number * self.fixed_block_size,
-            FramePosition::SampleNumber(number) => number,
+            FramePosition::FrameNumber(number) | FramePosition::SampleNumber(number) => number,
         }
+    }
+
+    /// Returns whether a header has the number of the frame, and not that of its first sample.
+    fn has_frame_number(&self, header: &FrameHeader) -> bool {
+        // Before 2007, encoders did not mark frames of different sizes, and also stored the
+        // number of samples (RFC 9639, appendix B.1).
+        matches!(header.position, FramePosition::FrameNumber(_))
+            && self.metadata.min_block_size == self.metadata.max_block_size
     }
 
     /// Decodes the frame at the position of the reader, without moving the reader.
@@ -626,6 +630,12 @@ impl<R: Read + Seek> Decoder<R> {
         {
             return Ok(Err(FrameError::Invalid(
                 "the format changes within the file",
+            )));
+        }
+        // Only the last frame can have another size, and none can be larger (RFC 9639, section 8.2).
+        if self.has_frame_number(&header) && header.block_size as u64 > self.fixed_block_size {
+            return Ok(Err(FrameError::Invalid(
+                "a frame is larger than the fixed block size",
             )));
         }
         let start = self.start_of(&header);

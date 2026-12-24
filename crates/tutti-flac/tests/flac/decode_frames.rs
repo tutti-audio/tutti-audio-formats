@@ -328,6 +328,39 @@ fn contradictory_files() {
     assert_eq!(error, "the format changes within the file");
 }
 
+/// The samples after the fixed block size would be those of the next frame. Decoding from the start and
+/// seeking would then return different ones.
+#[test]
+fn larger_than_fixed_block_size() {
+    let frames = [16u16, 24, 16].map(|block_size| (block_size, vec![1; block_size.into()]));
+    let mut number = 0;
+    let frames = frames.map(|(block_size, samples)| {
+        let fields = FrameFields {
+            is_variable: false,
+            number,
+            block_size,
+            channels: 0,
+        };
+        number += 1;
+        frame(fields, |bits| write_verbatim(bits, &samples, 8))
+    });
+    let file = file([16; 2], 1, 8, 48, &frames);
+    let mut decoder = Decoder::new(SliceReader::new(&file)).unwrap();
+    let mut samples = [0i8; 16];
+    decoder.decode(InterleavedMut::mono(&mut samples)).unwrap();
+    assert_eq!(samples, [1; 16]);
+    for _ in 0..2 {
+        let error = decoder.decode(InterleavedMut::mono(&mut samples));
+        assert!(matches!(
+            error,
+            Err(DecodeError::InvalidData(
+                "a frame is larger than the fixed block size"
+            ))
+        ));
+        decoder.seek(Frame::new(16)).unwrap();
+    }
+}
+
 #[test]
 fn sample_rate_change() {
     let mut frame = frame(MONO_BLOCK, |bits| write_verbatim(bits, &[1; 16], 8));

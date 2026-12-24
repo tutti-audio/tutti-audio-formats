@@ -1,5 +1,7 @@
 //! Repairs checksums, so that a changed file gets past them.
 
+use std::ops::Range;
+
 /// Returns the checksum of `bytes` that starts at zero and is not reflected.
 fn checksum(bytes: &[u8], width: u32, polynomial: u32) -> u32 {
     let high_bit = 1 << (width - 1);
@@ -71,32 +73,60 @@ fn flac_header_len(bytes: &[u8]) -> Option<usize> {
     (len < bytes.len()).then_some(len)
 }
 
-/// Returns whether the numbering of the frames of a FLAC file starts again, such as in two files in a
-/// row.
+/// Returns whether a FLAC file has several frames for the same samples, such as two files in a row, or
+/// a frame that is longer than the distance to the next one.
 ///
-/// Seeking then does not have to find the frame that decoding from the start returns. A single frame
-/// with a wrong number does not count, because seeking has to ignore it.
-pub fn has_repeated_frames(file: &[u8]) -> bool {
-    let frames: Vec<(u64, u64)> = (0..file.len())
+/// Seeking then does not have to find the frame that decoding from the start returns. A frame only
+/// counts if the one before or after it confirms its position, because seeking has to ignore others.
+pub fn has_overlapping_frames(file: &[u8]) -> bool {
+    // An ID3 tag can precede the file.
+    let Some(file) = positions(file, b"fLaC")
+        .first()
+        .map(|&start| &file[start..])
+    else {
+        return false;
+    };
+    let Some(&[min_high, min_low, max_high, max_low]) = file.get(8..12) else {
+        return false;
+    };
+    let max_block_size = u64::from(u16::from_be_bytes([max_high, max_low]));
+    // Old files with frames of different sizes do not mark them (RFC 9639, appendix B.1).
+    let has_variable_size = [min_high, min_low] != [max_high, max_low];
+    let headers: Vec<&[u8]> = (0..file.len())
         .map(|start| &file[start..])
-        .filter(|bytes| bytes.starts_with(&[0xFF, 0xF8]) || bytes.starts_with(&[0xFF, 0xF9]))
         .filter_map(|bytes| {
             let len = flac_header_len(bytes)?;
             let is_valid = checksum(&bytes[..len], 8, 0x07) as u8 == bytes[len];
-            is_valid.then(|| (number_of(&bytes[4..]), block_size(&bytes[..len])))
+            is_valid.then_some(&bytes[..len])
         })
         .collect();
-    let mut max = None;
-    for (index, &(number, block_size)) in frames.iter().enumerate() {
-        // The next frame confirms the number. The last one has none.
-        let is_confirmed = frames
+    let fixed_block_size = headers
+        .first()
+        .filter(|header| number_of(&header[4..]) == 0)
+        .map_or(max_block_size, |header| block_size(header));
+    let ranges: Vec<Range<u64>> = headers
+        .into_iter()
+        .map(|header| {
+            let number = number_of(&header[4..]);
+            if has_variable_size || header[1] == 0xF9 {
+                number..number + block_size(header)
+            } else {
+                number * fixed_block_size..(number + 1) * fixed_block_size
+            }
+        })
+        .collect();
+    let mut max_end = 0;
+    for (index, range) in ranges.iter().enumerate() {
+        let follows_previous = index > 0 && ranges[index - 1].end == range.start;
+        // The last frame has no next one.
+        let precedes_next = ranges
             .get(index + 1)
-            .is_none_or(|&(next, _)| next == number + 1 || next == number + block_size);
-        if is_confirmed && max.is_some_and(|max| number <= max) {
-            return true;
-        }
-        if is_confirmed {
-            max = Some(number);
+            .is_none_or(|next| next.start == range.end);
+        if follows_previous || precedes_next {
+            if range.start < max_end {
+                return true;
+            }
+            max_end = range.end;
         }
     }
     false
@@ -163,4 +193,46 @@ pub fn repair_flac(file: &[u8]) -> Vec<u8> {
         footer.copy_from_slice(&crc16(contents));
     }
     file
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Returns a file with the headers of frames of 16 samples, which have the given numbers.
+    fn file(max_block_size: u8, marker: u8, numbers: &[u8]) -> Vec<u8> {
+        let mut file = b"fLaC\x80\0\0\x22\0\x10\0".to_vec();
+        file.push(max_block_size);
+        file.extend([0; 30]);
+        for &number in numbers {
+            let header = [0xFF, marker, 0x60, 0, number, 15];
+            file.extend(header);
+            file.push(checksum(&header, 8, 0x07) as u8);
+            file.extend([0; 4]);
+        }
+        file
+    }
+
+    #[test]
+    fn overlapping_frames() {
+        for (max_block_size, marker, numbers, expected) in [
+            (16, 0xF8, &[0, 1, 2, 3][..], false),
+            (16, 0xF8, &[0, 1, 2, 0, 1, 2], true),
+            (16, 0xF8, &[0, 1, 2, 2, 3], true),
+            // Only one frame has a wrong number.
+            (16, 0xF8, &[0, 1, 9, 3, 4], false),
+            (16, 0xF8, &[0, 1, 2, 1, 4], false),
+            (32, 0xF9, &[0, 16, 32, 48], false),
+            (32, 0xF8, &[0, 16, 32, 48], false),
+            (32, 0xF9, &[0, 16, 40, 48], false),
+            (32, 0xF9, &[0, 16, 24, 48], false),
+            // The second frame ends after the start of the third one.
+            (32, 0xF9, &[0, 16, 24, 40], true),
+        ] {
+            let file = file(max_block_size, marker, numbers);
+            assert_eq!(has_overlapping_frames(&file), expected, "{numbers:?}");
+            let with_tag = [&b"ID3\x04\0\0\0\0\0\x01\0"[..], &file].concat();
+            assert_eq!(has_overlapping_frames(&with_tag), expected, "{numbers:?}");
+        }
+    }
 }
