@@ -13,6 +13,7 @@ Samples are stored and loaded exactly, without conversion or dither. The crate w
 - `Instrument` parses the base note and the loops for a sampler, from the `smpl` chunk.
 - `Markers` parses named positions and regions, from the `cue `, `LIST` and `r64m` chunks.
 - `BroadcastExtension` parses the origin of a recording and its position on a timeline, from the `bext` chunk.
+- `chunks` returns all chunks with their contents, also those that this crate does not parse.
 
 `Encoder` and `Writer` can also store an instrument, markers and a broadcast extension, after the samples.
 

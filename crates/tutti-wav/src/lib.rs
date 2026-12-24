@@ -10,6 +10,7 @@ extern crate std;
 mod broadcast;
 mod channel_layout;
 mod chunk;
+mod chunks;
 mod decoder;
 mod encoder;
 mod file;
@@ -26,6 +27,8 @@ mod writer;
 pub use broadcast::{
     BroadcastError, BroadcastExtension, BroadcastFault, Date, Loudness, LoudnessKind, Time,
 };
+pub use chunk::ChunkError;
+pub use chunks::{Chunk, Chunks, chunks};
 pub use decoder::{DecodeError, Decoder};
 pub use encoder::{EncodeError, Encoder, HeaderBytes, SpecError};
 pub use file::{decode, encode};

@@ -253,6 +253,7 @@ macro_rules! file_check {
 
 /// Checks the parts of `file` and encodes its samples again, if it can be decoded.
 pub fn check_wav_file(file: &[u8]) {
+    check_wav_chunks(file);
     if let Ok(Some(extension)) = tutti_wav::BroadcastExtension::parse(file) {
         assert!(
             extension
@@ -355,4 +356,20 @@ pub fn check_vorbis_round_trip(input: &[u8]) {
         // buffer mirror the ones in it, so that a block has up to four times their energy.
         assert!(noise <= 4.0 * signal + 1e-6, "{noise} for {signal}");
     }
+}
+
+/// Checks that the chunks follow each other in the file, and that nothing follows an error.
+fn check_wav_chunks(file: &[u8]) {
+    let Ok(mut chunks) = tutti_wav::chunks(file) else {
+        return;
+    };
+    let mut position = 12;
+    while let Some(Ok(chunk)) = chunks.next() {
+        assert_eq!(file[position..position + 4], chunk.id);
+        let start = position + 8;
+        let end = start + chunk.contents.len();
+        assert_eq!(&file[start..end], chunk.contents);
+        position = end + end % 2;
+    }
+    assert!(chunks.next().is_none());
 }
