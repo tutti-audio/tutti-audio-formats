@@ -7,8 +7,8 @@ use tutti_buffers::{Interleaved, SignalSpec};
 use tutti_units::{Frame, Samples};
 
 use crate::{
-    BroadcastExtension, EncodeError, Encoder, Instrument, Marker, MetadataError, SpecError,
-    WavSample,
+    BroadcastExtension, EncodeError, Encoder, InfoText, Instrument, Marker, MetadataError,
+    SpecError, WavSample,
 };
 
 /// An error returned when a WAV file cannot be written.
@@ -99,8 +99,8 @@ impl<W: Write + Seek, S: WavSample> Writer<W, S> {
     /// stay at the end of the file, so shorten the file to prevent this.
     ///
     /// The file must have been written by this crate, with the same `spec` and sample format, as
-    /// described in [`Encoder::resume`]. This is not checked. Set the instrument, markers and broadcast
-    /// extension again, because they are not kept.
+    /// described in [`Encoder::resume`]. This is not checked. Set the instrument, markers, broadcast
+    /// extension and texts again, because they are not kept.
     ///
     /// # Errors
     ///
@@ -193,6 +193,18 @@ impl<W: Write + Seek, S: WavSample> Writer<W, S> {
         extension: &BroadcastExtension,
     ) -> Result<(), MetadataError> {
         self.encoder.set_broadcast_extension(extension)
+    }
+
+    /// Sets the texts that describe the file, such as its title, instead of any previous ones.
+    ///
+    /// They are written by [`finish`](Self::finish), as described in [`Encoder::set_info`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a text contains a null character, if an identifier is not printable
+    /// ASCII, or if the file has not enough space for the texts. The writer is then unchanged.
+    pub fn set_info(&mut self, texts: &[InfoText]) -> Result<(), MetadataError> {
+        self.encoder.set_info(texts)
     }
 
     /// Updates the header to describe the frames encoded so far, and flushes the file.

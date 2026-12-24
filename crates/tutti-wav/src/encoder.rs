@@ -10,10 +10,11 @@ use crate::channel_layout::ChannelLayout;
 use crate::header::{
     AMBISONIC_GUID_SUFFIX, FORMAT_EXTENSIBLE, FORMAT_FLOAT, FORMAT_PCM, STANDARD_GUID_SUFFIX,
 };
+use crate::info::encode_info;
 use crate::markers::encode_markers;
 use crate::metadata::encode_chunk;
 use crate::sample::{WavSample, bytes_per_sample};
-use crate::{BroadcastExtension, Instrument, Marker, MetadataError};
+use crate::{BroadcastExtension, InfoText, Instrument, Marker, MetadataError};
 
 /// An error returned when a WAV file cannot represent a [`SignalSpec`].
 #[derive(Clone, Copy, Debug, PartialEq, thiserror::Error)]
@@ -200,13 +201,14 @@ pub struct Encoder<S: WavSample> {
 #[derive(Clone, Debug, Default)]
 struct MetadataChunks {
     extension: Vec<u8>,
+    info: Vec<u8>,
     markers: Vec<u8>,
     instrument: Vec<u8>,
 }
 
 impl MetadataChunks {
     fn len(&self) -> u64 {
-        (self.extension.len() + self.markers.len() + self.instrument.len()) as u64
+        (self.extension.len() + self.info.len() + self.markers.len() + self.instrument.len()) as u64
     }
 }
 
@@ -428,6 +430,25 @@ impl<S: WavSample> Encoder<S> {
         })
     }
 
+    /// Sets the texts that describe the file, such as its title, instead of any previous ones.
+    ///
+    /// They keep their order. If there are none, the file has no chunk for them.
+    ///
+    /// The specification says that texts are in ISO 8859-1. Other characters have no standard
+    /// encoding, but many programs expect UTF-8. The bytes are stored as they are.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a text contains a null character, if an identifier is not printable
+    /// ASCII, or if the file has not enough space for the texts. The encoder is then unchanged.
+    pub fn set_info(&mut self, texts: &[InfoText]) -> Result<(), MetadataError> {
+        let chunk = encode_info(texts)?;
+        self.set_metadata(MetadataChunks {
+            info: chunk,
+            ..self.metadata.clone()
+        })
+    }
+
     fn set_metadata(&mut self, metadata: MetadataChunks) -> Result<(), MetadataError> {
         let previous = core::mem::replace(&mut self.metadata, metadata);
         if self.max_riff_len() < self.riff_len(0, 1) + self.metadata.len()
@@ -442,13 +463,14 @@ impl<S: WavSample> Encoder<S> {
     /// Finishes the file, appending any final bytes to `buf` and returning the final header.
     ///
     /// The final bytes are a padding byte if the samples occupy an odd number of bytes, followed by
-    /// the broadcast extension, markers and instrument. Without any of them, there are none.
+    /// the broadcast extension, texts, markers and instrument. Without any of them, there are none.
     pub fn finish(self, buf: &mut Vec<u8>) -> HeaderBytes {
         let padding_len = self.data_len() % 2;
         if padding_len == 1 {
             buf.push(0);
         }
         buf.extend_from_slice(&self.metadata.extension);
+        buf.extend_from_slice(&self.metadata.info);
         buf.extend_from_slice(&self.metadata.markers);
         buf.extend_from_slice(&self.metadata.instrument);
         self.header_with_end(padding_len + self.metadata.len())
@@ -468,7 +490,7 @@ impl<S: WavSample> Encoder<S> {
 
     /// Returns the number of frames that can still be added to the file.
     ///
-    /// The instrument, markers and broadcast extension reduce it.
+    /// The instrument, markers, broadcast extension and texts reduce it.
     #[must_use]
     pub fn remaining_frames(&self) -> Samples {
         Samples::saturating_from(self.max_frames() - self.frames)
