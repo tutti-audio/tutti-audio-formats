@@ -4,6 +4,7 @@ mod decode_files;
 mod decode_frames;
 mod frame;
 mod invalid_files;
+mod long_codes;
 mod several_decoders;
 
 use std::io::{Cursor, Read, Seek};
