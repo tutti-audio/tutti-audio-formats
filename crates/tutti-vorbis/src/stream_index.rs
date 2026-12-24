@@ -1,7 +1,8 @@
 //! The positions of the packets in a file.
 
-use std::io::{self, Read, Seek};
+use alloc::vec::Vec;
 
+use crate::io::{self, Read, Seek};
 use crate::packet_decoder::PacketDecoder;
 use crate::packet_reader::{PacketPosition, PacketReader, ReadError};
 

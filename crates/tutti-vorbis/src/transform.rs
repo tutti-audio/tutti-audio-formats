@@ -3,8 +3,13 @@
 //! The real and the imaginary parts are in separate vectors, and are calculated [`LANES`] at a time,
 //! so that the compiler uses vector instructions.
 
-use std::array;
-use std::f64::consts::PI;
+use alloc::vec;
+use alloc::vec::Vec;
+use core::array;
+use core::f64::consts::PI;
+
+#[cfg(not(any(feature = "std", test)))]
+use crate::float::Float;
 
 /// The number of elements that are calculated at a time.
 const LANES: usize = 4;

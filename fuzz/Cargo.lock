@@ -593,6 +593,7 @@ dependencies = [
 name = "tutti-vorbis"
 version = "0.1.0"
 dependencies = [
+ "libm",
  "thiserror",
  "tutti-buffers",
  "tutti-units",

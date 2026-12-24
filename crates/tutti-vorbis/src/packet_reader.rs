@@ -1,8 +1,9 @@
 //! Reading of the packets in an Ogg stream (RFC 3533, section 4).
 
-use std::io::{self, Read, Seek};
+use alloc::vec::Vec;
 
 use crate::byte_reader::ByteReader;
+use crate::io::{self, Read, Seek};
 use crate::page::{MAX_PAGE_LEN, PAGE_START_LEN, Page, PageError};
 use crate::stream_index::StreamError;
 

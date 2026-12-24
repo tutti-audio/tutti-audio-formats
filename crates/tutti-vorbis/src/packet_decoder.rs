@@ -1,9 +1,13 @@
 //! Decoding of audio packets (Vorbis I specification, section 4.3).
 
-use std::f64::consts::FRAC_PI_2;
-use std::sync::Arc;
+use alloc::sync::Arc;
+use alloc::vec;
+use alloc::vec::Vec;
+use core::f64::consts::FRAC_PI_2;
 
 use crate::bit_reader::{BitReader, bit_width};
+#[cfg(not(any(feature = "std", test)))]
+use crate::float::Float;
 use crate::floor::FloorValues;
 use crate::residue::ResidueBuffers;
 use crate::setup::{Identification, Mapping, Mode, Setup};

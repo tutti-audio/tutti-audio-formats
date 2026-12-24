@@ -4,14 +4,17 @@ mod decode_files;
 mod decode_packets;
 mod invalid_files;
 mod ogg;
+#[cfg(feature = "std")]
+mod readers;
 mod several_decoders;
 
-use std::io::{Cursor, Read, Seek};
+#[cfg(feature = "std")]
+use std::io::{Read, Seek};
 
 use lewton::inside_ogg::OggStreamReader;
 use tutti_buffers::InterleavedMut;
 use tutti_units::Frame;
-use tutti_vorbis::{DecodeError, Decoder};
+use tutti_vorbis::{DecodeError, Decoder, SliceReader};
 
 const MONO: &[u8] = include_bytes!("../data/mono.ogg");
 const STEREO: &[u8] = include_bytes!("../data/stereo.ogg");
@@ -19,7 +22,8 @@ const SURROUND: &[u8] = include_bytes!("../data/surround.ogg");
 
 /// Decodes a file, and returns the interleaved samples and the error at the end.
 fn decode_with(
-    decoder: &mut Decoder<impl Read + Seek>,
+    #[cfg(feature = "std")] decoder: &mut Decoder<impl Read + Seek>,
+    #[cfg(not(feature = "std"))] decoder: &mut Decoder<SliceReader<'_>>,
     frames_per_block: usize,
 ) -> (Vec<f32>, Option<DecodeError>) {
     let channel_count = decoder.spec().channels.channels();
@@ -39,7 +43,7 @@ fn decode_with(
 }
 
 fn decode(file: &[u8]) -> Vec<f32> {
-    let mut decoder = Decoder::new(Cursor::new(file)).unwrap();
+    let mut decoder = Decoder::new(SliceReader::new(file)).unwrap();
     let (samples, error) = decode_with(&mut decoder, 1000);
     assert!(error.is_none(), "{error:?}");
     let frames = samples.len() / decoder.spec().channels.channels().count();
@@ -49,7 +53,7 @@ fn decode(file: &[u8]) -> Vec<f32> {
 
 /// Decodes a file with another implementation.
 fn decode_with_lewton(file: &[u8]) -> Vec<f32> {
-    let mut reader = OggStreamReader::new(Cursor::new(file)).unwrap();
+    let mut reader = OggStreamReader::new(std::io::Cursor::new(file)).unwrap();
     let mut samples = Vec::new();
     while let Some(channels) = reader.read_dec_packet_generic::<Vec<Vec<f32>>>().unwrap() {
         for frame in 0..channels[0].len() {
@@ -80,7 +84,7 @@ fn assert_similar(samples: &[f32], expected: &[f32]) {
 /// Checks that decoding from any position returns the same samples as decoding the whole file.
 #[track_caller]
 fn assert_seeking_is_exact(file: &[u8], positions: impl IntoIterator<Item = u64>) {
-    let mut decoder = Decoder::new(Cursor::new(file)).unwrap();
+    let mut decoder = Decoder::new(SliceReader::new(file)).unwrap();
     let channel_count = decoder.spec().channels.channels();
     let (samples, _) = decode_with(&mut decoder, 4096);
     for position in positions {

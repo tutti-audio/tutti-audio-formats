@@ -5,6 +5,8 @@ use crate::bit_reader::{BitReader, EndOfPacket, bit_width};
 use crate::codebook::{Codebook, MAX_TOTAL_LEN};
 use crate::floor::Floor;
 use crate::residue::Residue;
+use alloc::vec;
+use alloc::vec::Vec;
 
 /// The type of each header packet.
 const IDENTIFICATION: u8 = 1;

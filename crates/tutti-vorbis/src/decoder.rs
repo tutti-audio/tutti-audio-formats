@@ -1,13 +1,13 @@
 //! Decoding of a file in blocks.
 
-use std::io::{self, Read, Seek};
-use std::ops::Range;
-use std::sync::Arc;
+use alloc::sync::Arc;
+use core::ops::Range;
 
 use tutti_buffers::{ChannelCount, InterleavedMut, SignalSpec};
 use tutti_units::{Frame, SampleRate, Samples};
 
 use crate::channel_layout::channel_map;
+use crate::io::{self, Read, Seek};
 use crate::packet_decoder::PacketDecoder;
 use crate::packet_reader::{PacketReader, ReadError};
 use crate::setup::{Identification, Setup};
@@ -19,6 +19,7 @@ use crate::stream_index::{StreamError, StreamIndex};
 pub enum DecodeError {
     /// Reading the file failed.
     #[error("reading the file failed")]
+    #[cfg(feature = "std")]
     Io(#[from] io::Error),
     /// The file is not an Ogg Vorbis file.
     #[error("not an Ogg Vorbis file")]
@@ -48,11 +49,19 @@ pub enum DecodeError {
     },
 }
 
+#[cfg(not(feature = "std"))]
+impl From<io::Error> for DecodeError {
+    fn from(error: io::Error) -> Self {
+        match error {}
+    }
+}
+
 /// Decodes an Ogg Vorbis file in blocks.
 ///
-/// The decoder reads from any seekable reader, such as a [`File`](std::fs::File) or a
-/// [`Cursor`](io::Cursor). Buffering is not necessary. The decoder starts at the first frame, and
-/// each call to [`decode`](Self::decode) continues after the previous one.
+/// The decoder reads from any seekable reader, such as a [`File`] or a
+/// [`SliceReader`](crate::SliceReader). Without the `std` feature, it only reads from a
+/// [`SliceReader`](crate::SliceReader). Buffering is not necessary. The decoder starts at the first
+/// frame, and each call to [`decode`](Self::decode) continues after the previous one.
 ///
 /// # Examples
 ///
@@ -69,6 +78,8 @@ pub enum DecodeError {
 /// let frames = decoder.decode(InterleavedMut::new(&mut block, channel_count)?)?;
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// [`File`]: https://doc.rust-lang.org/std/fs/struct.File.html
 #[derive(Debug)]
 pub struct Decoder<R> {
     reader: PacketReader<R>,
@@ -135,14 +146,14 @@ impl<R: Read + Seek> Decoder<R> {
     /// Each decoder has its own position, so that several threads can decode parts of a file at the
     /// same time. The samples are the same as when decoding the file with one decoder.
     ///
-    /// `reader` must have its own position. Clones of a [`File`](std::fs::File) share theirs, so open
+    /// `reader` must have its own position. Clones of a [`File`] share theirs, so open
     /// the file again instead. If `reader` contains a different file, the samples are unspecified or
     /// decoding returns an error.
     ///
     /// # Errors
     ///
     /// Returns [`DecodeError::DifferentFile`] if the size of the file is different, or
-    /// [`DecodeError::Io`] if the file cannot be read.
+    /// `DecodeError::Io` if the file cannot be read.
     ///
     /// # Examples
     ///
@@ -181,6 +192,8 @@ impl<R: Read + Seek> Decoder<R> {
     /// })?;
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
+    ///
+    /// [`File`]: https://doc.rust-lang.org/std/fs/struct.File.html
     pub fn with_reader<S: Read + Seek>(&self, reader: S) -> Result<Decoder<S>, DecodeError> {
         let reader = self.reader.with_reader(reader)?;
         if reader.len() != self.reader.len() {

@@ -1,10 +1,8 @@
 //! Tests that a file that is not complete and valid returns an error, and no wrong samples.
 
-use std::io::Cursor;
-
 use tutti_buffers::InterleavedMut;
 use tutti_units::Frame;
-use tutti_vorbis::{DecodeError, Decoder};
+use tutti_vorbis::{DecodeError, Decoder, SliceReader};
 
 use crate::ogg::{Options, Stream, page_ranges, update_checksum};
 use crate::{MONO, STEREO, decode, decode_with};
@@ -20,7 +18,7 @@ fn file_with_pages() -> Vec<u8> {
 /// Decodes a file until the error, and checks that the samples before it are those of `expected`.
 #[track_caller]
 fn decode_error(file: &[u8], expected: &[f32]) -> DecodeError {
-    let mut decoder = match Decoder::new(Cursor::new(file)) {
+    let mut decoder = match Decoder::new(SliceReader::new(file)) {
         Ok(decoder) => decoder,
         Err(error) => return error,
     };
@@ -39,12 +37,12 @@ fn decode_error(file: &[u8], expected: &[f32]) -> DecodeError {
 #[test]
 fn other_formats() {
     for file in [&b""[..], b"OggS", b"fLaC\0\0\0\x22", &[0; 1000]] {
-        let error = Decoder::new(Cursor::new(file)).unwrap_err();
+        let error = Decoder::new(SliceReader::new(file)).unwrap_err();
         assert!(matches!(error, DecodeError::NotVorbis));
     }
     let mut stream = Stream::from_file(MONO);
     stream.headers[0] = [&b"OpusHead"[..], &[0; 22]].concat();
-    let error = Decoder::new(Cursor::new(stream.to_file(Options::default()))).unwrap_err();
+    let error = Decoder::new(SliceReader::new(&stream.to_file(Options::default()))).unwrap_err();
     assert!(matches!(error, DecodeError::NotVorbis));
 }
 
@@ -61,7 +59,7 @@ fn incomplete_file() {
     }
 
     let incomplete = &file[..file.len() - 1];
-    let mut decoder = Decoder::new(Cursor::new(incomplete)).unwrap();
+    let mut decoder = Decoder::new(SliceReader::new(incomplete)).unwrap();
     assert_eq!(decoder.frames(), None);
     let (samples, error) = decode_with(&mut decoder, 1000);
     let end = Frame::new(samples.len() as u64);
@@ -96,7 +94,7 @@ fn damaged_page() {
     // The frames before the damaged page can be decoded from any position.
     let mut damaged = file.clone();
     damaged[ranges[ranges.len() / 2].start + 40] ^= 1;
-    let mut decoder = Decoder::new(Cursor::new(&damaged)).unwrap();
+    let mut decoder = Decoder::new(SliceReader::new(&damaged)).unwrap();
     assert_eq!(decoder.frames(), None);
     let (samples, _) = decode_with(&mut decoder, 500);
     assert!(samples.len() > 5000);
@@ -211,7 +209,7 @@ fn much_data_after_end() {
     let file = file_with_pages();
     let expected = decode(&file);
     let file = [&file[..], &vec![0; 300_000]].concat();
-    let decoder = Decoder::new(Cursor::new(&file)).unwrap();
+    let decoder = Decoder::new(SliceReader::new(&file)).unwrap();
     assert_eq!(decoder.frames(), Some(Frame::new(expected.len() as u64)));
     assert!(decode(&file) == expected);
 }
@@ -317,7 +315,7 @@ fn largest_page_number() {
         page[18..22].copy_from_slice(&(index as u32).wrapping_sub(10).to_le_bytes());
         update_checksum(page);
     }
-    let mut decoder = Decoder::new(Cursor::new(&file)).unwrap();
+    let mut decoder = Decoder::new(SliceReader::new(&file)).unwrap();
     for position in (0..expected.len() - 10).step_by(700).rev() {
         let mut block = [0.0; 10];
         decoder.seek(Frame::new(position as u64)).unwrap();
@@ -330,6 +328,6 @@ fn largest_page_number() {
 fn missing_comments() {
     let mut stream = Stream::from_file(MONO);
     stream.headers[1] = Vec::new();
-    let error = Decoder::new(Cursor::new(stream.to_file(Options::default()))).unwrap_err();
+    let error = Decoder::new(SliceReader::new(&stream.to_file(Options::default()))).unwrap_err();
     assert!(matches!(error, DecodeError::InvalidData(_)));
 }

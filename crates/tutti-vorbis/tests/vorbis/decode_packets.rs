@@ -1,8 +1,6 @@
 //! Tests of the parts of the format that the reference encoder does not use.
 
-use std::io::Cursor;
-
-use tutti_vorbis::Decoder;
+use tutti_vorbis::{Decoder, SliceReader};
 
 use crate::ogg::{Options, Stream};
 use crate::{assert_similar, decode, decode_with};
@@ -440,7 +438,7 @@ fn reserved_floor_codebook() {
         .write(3, 2)
         .to_bytes();
     let file = fields.stream(packets).to_file(Options::default());
-    let mut decoder = Decoder::new(Cursor::new(file)).unwrap();
+    let mut decoder = Decoder::new(SliceReader::new(&file)).unwrap();
     let mut positions = Vec::new();
     for _ in 0..5 {
         let (_, error) = decode_with(&mut decoder, 100);
@@ -461,7 +459,7 @@ fn setup_error(fields: Fields<'_>, change: impl Fn(&mut BitWriter)) -> Option<St
     change(&mut bits);
     stream.headers[2] = bits.to_bytes();
     let file = stream.to_file(Options::default());
-    Decoder::new(Cursor::new(file))
+    Decoder::new(SliceReader::new(&file))
         .err()
         .map(|error| error.to_string())
 }

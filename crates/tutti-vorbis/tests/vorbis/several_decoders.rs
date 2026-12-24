@@ -1,41 +1,19 @@
 //! Tests of decoding a file with several decoders.
 
-use std::cell::Cell;
-use std::fs::File;
-use std::io::{self, Cursor, Read, Seek, SeekFrom};
 use std::thread;
 
 use tutti_buffers::InterleavedMut;
 use tutti_units::Frame;
-use tutti_vorbis::{DecodeError, Decoder};
+use tutti_vorbis::{DecodeError, Decoder, SliceReader};
 
 use crate::{STEREO, decode, decode_with};
-
-/// Counts the bytes that are read.
-struct CountingReader<'a> {
-    file: Cursor<&'a [u8]>,
-    read_len: &'a Cell<usize>,
-}
-
-impl Read for CountingReader<'_> {
-    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
-        let len = self.file.read(bytes)?;
-        self.read_len.set(self.read_len.get() + len);
-        Ok(len)
-    }
-}
-
-impl Seek for CountingReader<'_> {
-    fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
-        self.file.seek(position)
-    }
-}
 
 #[test]
 fn decoder_is_send_and_sync() {
     fn assert_send_and_sync<T: Send + Sync + 'static>() {}
-    assert_send_and_sync::<Decoder<File>>();
-    assert_send_and_sync::<Decoder<Cursor<Vec<u8>>>>();
+    assert_send_and_sync::<Decoder<SliceReader<'static>>>();
+    #[cfg(feature = "std")]
+    assert_send_and_sync::<Decoder<std::fs::File>>();
     assert_send_and_sync::<DecodeError>();
 }
 
@@ -43,7 +21,7 @@ fn decoder_is_send_and_sync() {
 fn several_threads() {
     let file = STEREO;
     let expected = decode(file);
-    let decoder = Decoder::new(Cursor::new(file)).unwrap();
+    let decoder = Decoder::new(SliceReader::new(file)).unwrap();
     let channel_count = decoder.spec().channels.channels();
     let frames = expected.len() / channel_count.count();
     for thread_count in [2, 3, 8] {
@@ -54,7 +32,7 @@ fn several_threads() {
             for (index, part) in parts.enumerate() {
                 let decoder = &decoder;
                 scope.spawn(move || {
-                    let mut decoder = decoder.with_reader(Cursor::new(file)).unwrap();
+                    let mut decoder = decoder.with_reader(SliceReader::new(file)).unwrap();
                     let start = Frame::new((index * part_len) as u64);
                     decoder.seek(start).unwrap();
                     let len = part.len() / channel_count.count();
@@ -72,9 +50,10 @@ fn several_threads() {
 fn starts_at_first_frame() {
     let file = STEREO;
     let expected = decode(file);
-    let mut decoder = Decoder::new(Cursor::new(file)).unwrap();
+    let mut decoder = Decoder::new(SliceReader::new(file)).unwrap();
     decoder.seek(Frame::new(5000)).unwrap();
-    let mut other = decoder.with_reader(Cursor::new(file.to_vec())).unwrap();
+    let copy = file.to_vec();
+    let mut other = decoder.with_reader(SliceReader::new(&copy)).unwrap();
     assert_eq!(other.position(), Frame::ZERO);
     assert_eq!(other.spec(), decoder.spec());
     assert_eq!(other.frames(), decoder.frames());
@@ -84,19 +63,6 @@ fn starts_at_first_frame() {
     assert_eq!(decoder.position(), Frame::new(5000));
 }
 
-#[test]
-fn file_is_not_read_again() {
-    let file = STEREO;
-    let decoder = Decoder::new(Cursor::new(file)).unwrap();
-    let read_len = Cell::new(0);
-    let reader = CountingReader {
-        file: Cursor::new(file),
-        read_len: &read_len,
-    };
-    decoder.with_reader(reader).unwrap();
-    assert_eq!(read_len.get(), 0);
-}
-
 /// The errors of a file are also shared.
 #[test]
 fn incomplete_file() {
@@ -104,8 +70,8 @@ fn incomplete_file() {
     let expected = decode(file);
     // The last page is missing.
     let file = &file[..file.len() - 1];
-    let mut decoder = Decoder::new(Cursor::new(file)).unwrap();
-    let mut other = decoder.with_reader(Cursor::new(file)).unwrap();
+    let mut decoder = Decoder::new(SliceReader::new(file)).unwrap();
+    let mut other = decoder.with_reader(SliceReader::new(file)).unwrap();
     let (samples, error) = decode_with(&mut decoder, 1000);
     let (other_samples, other_error) = decode_with(&mut other, 1000);
     assert!(!samples.is_empty() && samples.len() < expected.len());
@@ -117,9 +83,9 @@ fn incomplete_file() {
 #[test]
 fn file_with_different_size() {
     let file = STEREO;
-    let decoder = Decoder::new(Cursor::new(file)).unwrap();
+    let decoder = Decoder::new(SliceReader::new(file)).unwrap();
     for other in [&file[..file.len() - 1], &[file, &[0]].concat(), &[]] {
-        let error = decoder.with_reader(Cursor::new(other)).unwrap_err();
+        let error = decoder.with_reader(SliceReader::new(other)).unwrap_err();
         assert!(matches!(error, DecodeError::DifferentFile));
     }
 }
