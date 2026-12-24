@@ -6,7 +6,7 @@ use std::io::{self, Seek, SeekFrom, Write};
 use tutti_buffers::{Interleaved, SignalSpec};
 use tutti_units::{Frame, Samples};
 
-use crate::{AiffSample, EncodeError, Encoder, SpecError};
+use crate::{AiffSample, EncodeError, Encoder, Instrument, Marker, MetadataError, SpecError};
 
 /// An error returned when an AIFF file cannot be written.
 #[derive(Debug, thiserror::Error)]
@@ -82,7 +82,8 @@ impl<W: Write + Seek, S: AiffSample> Writer<W, S> {
     /// stay at the end of the file, so shorten the file to prevent this.
     ///
     /// The file must have been written by this crate, with the same `spec` and sample format, as
-    /// described in [`Encoder::resume`]. This is not checked.
+    /// described in [`Encoder::resume`]. This is not checked. Set the instrument and markers again,
+    /// because they are not kept.
     ///
     /// # Errors
     ///
@@ -121,6 +122,32 @@ impl<W: Write + Seek, S: AiffSample> Writer<W, S> {
         Ok(())
     }
 
+    /// Sets the instrument to store in the file, instead of any previous one.
+    ///
+    /// It is written by [`finish`](Self::finish), as described in
+    /// [`Encoder::set_instrument`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if an AIFF file cannot represent `instrument`, or if the file has not enough
+    /// space for it. The writer is then unchanged.
+    pub fn set_instrument(&mut self, instrument: &Instrument) -> Result<(), MetadataError> {
+        self.encoder.set_instrument(instrument)
+    }
+
+    /// Sets the markers to store in the file, instead of any previous ones.
+    ///
+    /// They are written by [`finish`](Self::finish), as described in
+    /// [`Encoder::set_markers`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if an AIFF file cannot represent `markers`, or if the file has not enough
+    /// space for them. The writer is then unchanged.
+    pub fn set_markers(&mut self, markers: &[Marker]) -> Result<(), MetadataError> {
+        self.encoder.set_markers(markers)
+    }
+
     /// Updates the header to describe the frames encoded so far, and flushes the file.
     ///
     /// Call this method periodically to keep an unfinished recording readable.
@@ -142,8 +169,9 @@ impl<W: Write + Seek, S: AiffSample> Writer<W, S> {
     /// # Errors
     ///
     /// Returns [`WriteError::Io`] if writing fails. The frames that were not written are lost.
-    /// The others can be recovered with [`resume`](Self::resume). Compute their number from the size
-    /// of the file, because [`position`](Self::position) also counts the ones that are lost.
+    /// The others can be recovered with [`resume`](Self::resume). Their number is the
+    /// [`position`](Self::position) before this call, or the number that fits in the size of the file
+    /// if that is less. A larger file also contains metadata, which is not a part of the samples.
     pub fn finish(mut self) -> Result<W, WriteError> {
         let header = self.encoder.finish(&mut self.output.buffer);
         self.output.write_buffer()?;

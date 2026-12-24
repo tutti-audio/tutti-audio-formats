@@ -1,17 +1,22 @@
-//! Parsing of the `smpl` chunk of a WAV file.
+//! Parsing and encoding of the `smpl` chunk of a WAV file.
 
 use alloc::vec::Vec;
 use core::num::NonZeroU32;
 use core::ops::Range;
 
-use tutti_units::{Cents, Frame};
+use tutti_units::{Cents, Frame, SampleRate};
 
+use crate::MetadataError;
 use crate::chunk::{Chunk, ChunkError, ChunkReader, is_wav, read_u32};
 
 /// The size of the fields of a `smpl` chunk before its loops, in bytes.
 const FIELDS_LEN: u64 = 36;
 /// The size of a loop in a `smpl` chunk, in bytes.
 const LOOP_LEN: usize = 24;
+/// The identifier of the first encoded loop.
+///
+/// A loop with the identifier of a marker has its name, so this is larger than those of markers.
+const FIRST_LOOP_ID: u32 = 1 << 31;
 /// The number of values of a 32-bit fraction.
 const FRACTIONS_PER_UNIT: f64 = 4_294_967_296.0;
 
@@ -174,6 +179,17 @@ pub enum LoopKind {
 }
 
 impl Instrument {
+    /// Creates an instrument with a base note from 0 to 127, and without loops.
+    #[must_use]
+    pub const fn new(base_note: u8) -> Self {
+        Self {
+            base_note: Some(base_note),
+            base_note_offset: Cents::ZERO,
+            loops: Vec::new(),
+            faults: Vec::new(),
+        }
+    }
+
     /// Parses the instrument in a WAV file.
     ///
     /// `file` is the whole file, because the instrument usually follows the samples. Returns `None`
@@ -249,7 +265,73 @@ impl Instrument {
     }
 }
 
+impl Instrument {
+    /// Encodes the contents of a `smpl` chunk.
+    pub(crate) fn encode(&self, sample_rate: SampleRate) -> Result<Vec<u8>, MetadataError> {
+        let base_note = self.base_note.ok_or(MetadataError::MissingBaseNote)?;
+        if base_note > 127 {
+            return Err(MetadataError::InvalidBaseNote(base_note));
+        }
+        let offset = self.base_note_offset;
+        let pitch_fraction = encode_fraction(offset.get() / Cents::SEMITONE.get())
+            .ok_or(MetadataError::InvalidBaseNoteOffset(offset))?;
+        let loops_len = u32::try_from(self.loops.len()).map_err(|_| MetadataError::TooLong)?;
+        // This is rounded, and only for the sampler to choose a sample rate.
+        let nanoseconds = (1e9 / sample_rate.get() + 0.5) as u32;
+
+        let mut contents = Vec::new();
+        // The manufacturer, product and SMPTE offset are not known, which zeros state.
+        for field in [0, 0, nanoseconds, u32::from(base_note), pitch_fraction] {
+            contents.extend_from_slice(&u32::to_le_bytes(field));
+        }
+        for field in [0, 0, loops_len, 0] {
+            contents.extend_from_slice(&u32::to_le_bytes(field));
+        }
+        for (index, each) in self.loops.iter().enumerate() {
+            let fields = each
+                .encode(FIRST_LOOP_ID + index as u32)
+                .ok_or(MetadataError::InvalidLoop { index })?;
+            for field in fields {
+                contents.extend_from_slice(&field.to_le_bytes());
+            }
+        }
+        Ok(contents)
+    }
+}
+
 impl Loop {
+    /// Creates a loop of `frames` that is played forward and without end.
+    #[must_use]
+    pub const fn new(frames: Range<Frame>) -> Self {
+        Self {
+            kind: LoopKind::Forward,
+            frames,
+            fraction: 0.0,
+            play_count: None,
+        }
+    }
+
+    /// Returns the fields of the loop in the file, or `None` if they cannot represent it.
+    fn encode(&self, id: u32) -> Option<[u32; 6]> {
+        if self.frames.is_empty() {
+            return None;
+        }
+        Some([
+            id,
+            match self.kind {
+                LoopKind::Forward => 0,
+                LoopKind::Alternating => 1,
+                LoopKind::Backward => 2,
+                LoopKind::Other(0..=2) => return None,
+                LoopKind::Other(kind) => kind,
+            },
+            u32::try_from(self.frames.start.get()).ok()?,
+            u32::try_from(self.frames.end.get() - 1).ok()?,
+            encode_fraction(self.fraction)?,
+            self.play_count.map_or(0, NonZeroU32::get),
+        ])
+    }
+
     /// Parses the loop at `index` in the chunk.
     fn parse(fields: &[u8; LOOP_LEN], index: usize) -> Result<Self, InstrumentFault> {
         let start = read_u32(fields, 8);
@@ -274,4 +356,12 @@ impl Loop {
 /// Converts a 32-bit fraction to a number from 0 up to but not including 1.
 fn fraction(value: u32) -> f64 {
     f64::from(value) / FRACTIONS_PER_UNIT
+}
+
+/// Converts a number from 0 up to but not including 1 to the nearest 32-bit fraction.
+fn encode_fraction(value: f64) -> Option<u32> {
+    // The conversion to an integer saturates, so a number just below 1 is the largest fraction.
+    (0.0..1.0)
+        .contains(&value)
+        .then_some((value * FRACTIONS_PER_UNIT + 0.5) as u32)
 }
