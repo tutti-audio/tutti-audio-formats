@@ -7,7 +7,7 @@ use tutti_units::SampleRate;
 
 use crate::byte_reader::ByteReader;
 use crate::channel_layout::ChannelLayout;
-use crate::frame_decoder::FrameHeader;
+use crate::frame_decoder::{FrameHeader, FramePosition};
 use crate::io::{self, Read, Seek};
 use crate::vorbis_comment::find_speaker_mask;
 use crate::{ApplicationBlock, DecodeError, Picture, VorbisComment};
@@ -97,7 +97,7 @@ impl Metadata {
                 }
                 _ => {}
             }
-            reader.seek(position)?;
+            reader.seek(position);
             if is_last {
                 break;
             }
@@ -141,6 +141,24 @@ impl Metadata {
             frames: (frames != 0).then_some(frames),
             data_start,
         })
+    }
+
+    /// Returns the position of the first sample of a frame.
+    pub(crate) fn start_of(&self, header: &FrameHeader, fixed_block_size: u64) -> u64 {
+        match header.position {
+            FramePosition::FrameNumber(number) if self.has_frame_number(header) => {
+                number * fixed_block_size
+            }
+            FramePosition::FrameNumber(number) | FramePosition::SampleNumber(number) => number,
+        }
+    }
+
+    /// Returns whether a header has the number of the frame, and not that of its first sample.
+    pub(crate) fn has_frame_number(&self, header: &FrameHeader) -> bool {
+        // Before 2007, encoders did not mark frames of different sizes, and also stored the
+        // number of samples (RFC 9639, appendix B.1).
+        matches!(header.position, FramePosition::FrameNumber(_))
+            && self.min_block_size == self.max_block_size
     }
 
     /// Returns the format of a frame, or `None` if its sample rate is zero.
@@ -193,10 +211,10 @@ fn read_blocks(
     block_type: u8,
     mut parse: impl FnMut(&[u8]) -> Result<bool, DecodeError>,
 ) -> Result<(), DecodeError> {
-    reader.seek(0)?;
+    reader.seek(0);
     let mut position = skip_id3_tag(reader)? + SIGNATURE.len() as u64;
     loop {
-        reader.seek(position)?;
+        reader.seek(position);
         let header = BlockHeader::read(reader)?;
         position += BlockHeader::LEN + header.len;
         if header.block_type == block_type {
@@ -258,7 +276,10 @@ pub(crate) fn read_pictures(
 /// The type that no metadata block can have.
 const FORBIDDEN_TYPE: u8 = 127;
 
-const INCOMPLETE: DecodeError = DecodeError::InvalidData("the file ends before the first frame");
+/// The reason of the error for a file that ends within its metadata.
+pub(crate) const NO_FRAME: &str = "the file ends before the first frame";
+
+const INCOMPLETE: DecodeError = DecodeError::InvalidData(NO_FRAME);
 
 /// Moves the reader to the end of an ID3v2 tag, and returns the position.
 ///
@@ -272,7 +293,7 @@ fn skip_id3_tag(reader: &mut ByteReader<impl Read + Seek>) -> io::Result<u64> {
                 .iter()
                 .fold(0, |size, &byte| size << 7 | u64::from(byte & 0x7F));
     }
-    reader.seek(position)?;
+    reader.seek(position);
     Ok(position)
 }
 

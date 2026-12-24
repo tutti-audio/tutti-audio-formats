@@ -1,5 +1,6 @@
 //! Decoding of a file in blocks.
 
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::ops::Range;
 
@@ -7,9 +8,10 @@ use tutti_buffers::{ChannelCount, InterleavedMut, Sample, SampleFormat, SignalSp
 use tutti_units::{Frame, Samples};
 
 use crate::byte_reader::ByteReader;
-use crate::frame_decoder::{FrameDecoder, FrameError, FrameHeader, FramePosition, MAX_HEADER_LEN};
+use crate::frame_decoder::{FrameDecoder, FrameError, FrameHeader, MAX_HEADER_LEN};
 use crate::io::{self, Read, Seek};
 use crate::metadata::{self, Metadata, StreamFormat};
+use crate::ogg::{self, CAPTURE_PATTERN, OggStream, StreamError};
 use crate::{ApplicationBlock, Picture, VorbisComment};
 
 /// The maximum size of a frame in bytes, which is several times the size of the largest
@@ -17,6 +19,10 @@ use crate::{ApplicationBlock, Picture, VorbisComment};
 const MAX_FRAME_LEN: usize = 1 << 24;
 /// The number of bytes in which to look for a frame one by one instead of with a binary search.
 const LINEAR_SEARCH_LEN: u64 = 1 << 15;
+
+/// The error for a file whose streams alternate.
+const SEVERAL_STREAMS: DecodeError =
+    DecodeError::Unsupported("the file has several streams at the same time");
 
 /// An error returned when a FLAC file cannot be decoded.
 #[derive(Debug, thiserror::Error)]
@@ -29,6 +35,9 @@ pub enum DecodeError {
     /// The file is not a FLAC file.
     #[error("not a FLAC file")]
     NotFlac,
+    /// The file uses a feature that is not supported.
+    #[error("the file is not supported: {0}")]
+    Unsupported(&'static str),
     /// The file contains invalid data.
     #[error("the file is invalid: {0}")]
     InvalidData(&'static str),
@@ -67,6 +76,18 @@ pub enum DecodeError {
     },
 }
 
+impl DecodeError {
+    /// Returns whether reading the file failed, and not the decoding of its contents.
+    fn is_reader_failure(&self) -> bool {
+        #[cfg(feature = "std")]
+        let is_reader_failure = matches!(self, Self::Io(_));
+        // Reading from memory does not fail.
+        #[cfg(not(feature = "std"))]
+        let is_reader_failure = false;
+        is_reader_failure
+    }
+}
+
 #[cfg(not(feature = "std"))]
 impl From<io::Error> for DecodeError {
     fn from(error: io::Error) -> Self {
@@ -75,6 +96,8 @@ impl From<io::Error> for DecodeError {
 }
 
 /// Decodes a FLAC file in blocks.
+///
+/// The file can also be an Ogg file with FLAC streams (RFC 9639, section 10.1).
 ///
 /// The decoder reads from any seekable reader, such as a [`File`] or a
 /// [`SliceReader`](crate::SliceReader). Without the `std` feature, it only reads from a
@@ -127,6 +150,10 @@ pub struct Decoder<R> {
     position: u64,
     /// Whether the reader is not at `position`, because seeking failed.
     needs_seek: bool,
+    /// The position in the file of the next stream in an Ogg file.
+    next_stream: Option<u64>,
+    /// The end of the last frame that the metadata states, once it was decoded.
+    last_frame_end: Option<u64>,
 }
 
 /// A position between two frames.
@@ -152,49 +179,109 @@ struct FrameLocation {
     end: u64,
 }
 
+/// The properties of a file, or of a stream in an Ogg file.
+struct Contents {
+    metadata: Metadata,
+    fixed_block_size: u64,
+    min_second_start: u64,
+    /// The position of the first frame.
+    start: FrameBoundary,
+    /// The position in the file of the next stream in an Ogg file.
+    next_stream: Option<u64>,
+}
+
+impl Contents {
+    /// Reads the metadata, and moves `reader` to the first frame.
+    fn read(reader: &mut ByteReader<impl Read + Seek>) -> Result<Self, DecodeError> {
+        const INCOMPLETE: &str = "the metadata is incomplete";
+        let metadata = Metadata::read(reader).and_then(|metadata| {
+            if metadata.data_start > reader.len() {
+                return Err(DecodeError::InvalidData(INCOMPLETE));
+            }
+            Ok(metadata)
+        });
+        // The stream ends at the first page that is not valid.
+        let stream_error = reader.stream().and_then(|stream| stream.error);
+        let metadata = metadata.map_err(|error| match (error, stream_error) {
+            (
+                DecodeError::InvalidData(metadata::NO_FRAME | INCOMPLETE),
+                Some(StreamError::SeveralStreams),
+            ) => SEVERAL_STREAMS,
+            (
+                DecodeError::InvalidData(metadata::NO_FRAME | INCOMPLETE),
+                Some(StreamError::Invalid(reason)),
+            ) => DecodeError::InvalidData(reason),
+            (error, _) => error,
+        })?;
+        reader.seek(metadata.data_start);
+        // A comment can be much larger than the frames.
+        reader.release_consumed();
+        // If the first frame is damaged, others can still be decoded.
+        let first = FrameHeader::parse(reader.fill(MAX_HEADER_LEN)?).ok();
+        let first_block_size = first.as_ref().map(|header| header.block_size as u64);
+        let mut contents = Self {
+            metadata,
+            fixed_block_size: first_block_size.unwrap_or(metadata.max_block_size),
+            min_second_start: first_block_size.unwrap_or(metadata.min_block_size.max(1)),
+            start: FrameBoundary {
+                offset: metadata.data_start,
+                start: 0,
+            },
+            next_stream: reader.stream().and_then(|stream| stream.next_stream),
+        };
+        // The recording of a live stream can start with any frame (RFC 9639, section 10.1).
+        if let Some(header) = first.filter(|_| reader.stream().is_some()) {
+            contents.start.start = metadata.start_of(&header, contents.fixed_block_size);
+        }
+        Ok(contents)
+    }
+}
+
 impl<R: Read + Seek> Decoder<R> {
     /// Creates a decoder for the file in `reader`.
     ///
     /// The format can change within a file, and the decoder starts with the first part. See
     /// [`next_part`](Self::next_part).
     ///
+    /// This only reads the metadata, except for an Ogg file, whose first stream is read to find its
+    /// pages.
+    ///
     /// # Errors
     ///
     /// Returns [`DecodeError::NotFlac`] if the file has a different format, or another error if
-    /// the metadata is invalid or cannot be read.
+    /// the metadata is invalid, not supported or cannot be read.
     pub fn new(reader: R) -> Result<Self, DecodeError> {
         let mut reader = ByteReader::new(reader)?;
-        let metadata = Metadata::read(&mut reader)?;
-        if metadata.data_start > reader.len() {
-            return Err(DecodeError::InvalidData("the metadata is incomplete"));
+        if reader
+            .fill(CAPTURE_PATTERN.len())?
+            .starts_with(CAPTURE_PATTERN)
+        {
+            let stream = OggStream::read(&mut reader)?;
+            reader.select_stream(Some(Arc::new(stream)));
         }
-        reader.seek(metadata.data_start)?;
-        // A comment can be much larger than the frames.
-        reader.release_consumed();
-        // If the first frame is damaged, others can still be decoded.
-        let first_block_size = FrameHeader::parse(reader.fill(MAX_HEADER_LEN)?)
-            .ok()
-            .map(|header| header.block_size as u64);
-        let fixed_block_size = first_block_size.unwrap_or(metadata.max_block_size);
-        let min_second_start = first_block_size.unwrap_or(metadata.min_block_size.max(1));
-        let part_start = FrameBoundary {
-            offset: metadata.data_start,
-            start: 0,
-        };
+        let Contents {
+            metadata,
+            fixed_block_size,
+            min_second_start,
+            start,
+            next_stream,
+        } = Contents::read(&mut reader)?;
         Ok(Self {
             reader,
             format: metadata.format,
             metadata,
-            part_start,
-            checked: part_start,
+            part_start: start,
+            checked: start,
             has_next_part: false,
             fixed_block_size,
             min_second_start,
             frame_decoder: FrameDecoder::default(),
             pending: 0..0,
-            next_start: 0,
-            position: 0,
+            next_start: start.start,
+            position: start.start,
             needs_seek: false,
+            next_stream,
+            last_frame_end: None,
         })
     }
 
@@ -258,10 +345,11 @@ impl<R: Read + Seek> Decoder<R> {
     /// [`File`]: https://doc.rust-lang.org/std/fs/struct.File.html
     pub fn with_reader<S: Read + Seek>(&self, reader: S) -> Result<Decoder<S>, DecodeError> {
         let mut reader = ByteReader::new(reader)?;
-        if reader.len() != self.reader.len() {
+        if reader.file_len() != self.reader.file_len() {
             return Err(DecodeError::DifferentFile);
         }
-        reader.seek(self.part_start.offset)?;
+        reader.select_stream(self.reader.stream().cloned());
+        reader.seek(self.part_start.offset);
         Ok(Decoder {
             reader,
             metadata: self.metadata,
@@ -276,6 +364,8 @@ impl<R: Read + Seek> Decoder<R> {
             next_start: self.part_start.start,
             position: self.part_start.start,
             needs_seek: false,
+            next_stream: self.reader.stream().and_then(|stream| stream.next_stream),
+            last_frame_end: self.last_frame_end,
         })
     }
 
@@ -299,8 +389,8 @@ impl<R: Read + Seek> Decoder<R> {
         }
     }
 
-    /// Returns the number of frames from the start of this part to the end of the file, or `None` if
-    /// the file does not store it.
+    /// Returns the number of frames from the start of this part to the end of the file, or of the
+    /// stream in an Ogg file. Returns `None` if the file does not store it.
     ///
     /// This includes the parts after this one, because the file does not state where they start. Only
     /// few files have several parts.
@@ -411,6 +501,8 @@ impl<R: Read + Seek> Decoder<R> {
     /// changes. Positions count from its start. The metadata is that of the whole file, but the
     /// channel map in it is only used for parts with the same number of channels.
     ///
+    /// In an Ogg file, the next stream is also a new part. Each stream has its own metadata.
+    ///
     /// This method can be called at any position. It decodes the frames of this part that were not
     /// decoded before, because the file does not state where the next part starts. Damaged frames
     /// are left out. So are the first frames of another FLAC file that was appended, which the format
@@ -418,8 +510,10 @@ impl<R: Read + Seek> Decoder<R> {
     ///
     /// # Errors
     ///
-    /// Returns an error if the file cannot be read. The decoder is then still in the same part, at the
-    /// same position.
+    /// Returns an error if the file cannot be read, or if the next stream of an Ogg file is not a
+    /// valid FLAC stream. The decoder is then still in the same part, at the same position. The next
+    /// call continues with the next stream whose first page is valid, and so skips one that has a
+    /// different format. If the file could not be read, the next call tries the same part again.
     ///
     /// # Examples
     ///
@@ -452,17 +546,63 @@ impl<R: Read + Seek> Decoder<R> {
         self.needs_seek = true;
         self.pending = 0..0;
         let Some(first) = self.find_next_part()? else {
-            return Ok(false);
+            return self.select_next_stream();
         };
-        self.reader.seek(self.checked.offset)?;
         self.format = first.format;
         self.min_second_start = first.end - first.start;
-        self.part_start = self.checked;
-        self.has_next_part = false;
-        self.next_start = self.part_start.start;
-        self.position = self.part_start.start;
-        self.needs_seek = false;
+        self.start_part(self.checked);
         Ok(true)
+    }
+
+    /// Moves the decoder to the next stream in an Ogg file, or returns `false` if there is none.
+    fn select_next_stream(&mut self) -> Result<bool, DecodeError> {
+        let Some(offset) = self.next_stream else {
+            return Ok(false);
+        };
+        let previous = self.reader.stream().cloned();
+        self.reader.select_stream(None);
+        self.reader.seek(offset);
+        let contents = OggStream::read(&mut self.reader).and_then(|stream| {
+            self.reader.select_stream(Some(Arc::new(stream)));
+            Contents::read(&mut self.reader)
+        });
+        match contents {
+            Ok(contents) => {
+                self.metadata = contents.metadata;
+                self.format = contents.metadata.format;
+                self.fixed_block_size = contents.fixed_block_size;
+                self.min_second_start = contents.min_second_start;
+                self.next_stream = contents.next_stream;
+                self.last_frame_end = None;
+                self.start_part(contents.start);
+                Ok(true)
+            }
+            Err(error) => {
+                // After a failure of the reader, the same stream is tried again.
+                let next_stream = if error.is_reader_failure() {
+                    Ok(Some(offset))
+                } else {
+                    self.reader.select_stream(None);
+                    self.reader.seek(offset);
+                    ogg::skip_page(&mut self.reader)
+                        .and_then(|()| ogg::find_stream(&mut self.reader))
+                };
+                self.reader.select_stream(previous);
+                self.next_stream = next_stream?;
+                Err(error)
+            }
+        }
+    }
+
+    /// Moves the decoder to the start of a part whose format is already set.
+    fn start_part(&mut self, start: FrameBoundary) {
+        self.reader.seek(start.offset);
+        self.part_start = start;
+        self.checked = start;
+        self.has_next_part = false;
+        self.next_start = start.start;
+        self.position = start.start;
+        self.needs_seek = false;
     }
 
     /// Checks the frames after `checked` until the next part, and returns its first frame.
@@ -472,7 +612,7 @@ impl<R: Read + Seek> Decoder<R> {
             .frames
             .is_none_or(|frames| self.checked.start < frames)
         {
-            self.reader.seek(self.checked.offset)?;
+            self.reader.seek(self.checked.offset);
             let frame = match self.read_frame(MAX_FRAME_LEN)? {
                 // Frames can be missing before this one.
                 Ok(frame) if frame.start >= self.checked.start => frame,
@@ -589,14 +729,10 @@ impl<R: Read + Seek> Decoder<R> {
         read: impl FnOnce(&mut ByteReader<R>) -> Result<T, DecodeError>,
     ) -> Result<T, DecodeError> {
         let offset = self.reader.offset();
-        let metadata = read(&mut self.reader).and_then(|metadata| {
-            self.reader.seek(offset)?;
-            Ok(metadata)
-        });
+        let metadata = read(&mut self.reader);
+        self.reader.seek(offset);
         // A block can be much larger than the frames.
         self.reader.release_consumed();
-        // After an error, the reader is not at the next frame.
-        self.needs_seek |= metadata.is_err();
         metadata
     }
 
@@ -627,7 +763,7 @@ impl<R: Read + Seek> Decoder<R> {
                 _ => break,
             }
         }
-        self.reader.seek(before.offset)?;
+        self.reader.seek(before.offset);
         self.next_start = before.start;
         Ok(())
     }
@@ -656,10 +792,15 @@ impl<R: Read + Seek> Decoder<R> {
                 return Err(DecodeError::PartEnd);
             }
             if self.reader.fill(1)?.is_empty() {
-                return match self.metadata.frames {
-                    Some(_) => Err(self.unexpected_end()),
-                    None => Ok(false),
-                };
+                // Without a container, nothing shows whether the end is missing.
+                let is_missing = self
+                    .reader
+                    .stream()
+                    .is_some_and(|stream| stream.error.is_some());
+                if self.metadata.frames.is_some() || is_missing {
+                    return Err(self.unexpected_end());
+                }
+                break;
             }
             let (start, end) = match self.read_frame(MAX_FRAME_LEN)? {
                 Ok(frame) if frame.start != self.next_start => {
@@ -692,21 +833,53 @@ impl<R: Read + Seek> Decoder<R> {
                 Err(FrameError::Invalid(reason)) => return Err(DecodeError::InvalidData(reason)),
             };
             self.next_start = end;
+            if self.metadata.frames.is_some_and(|frames| end >= frames) {
+                self.last_frame_end = Some(self.reader.offset());
+            }
             if end > self.position {
                 self.pending = (self.position - start) as usize..(end - start) as usize;
                 return Ok(true);
             }
         }
-        Ok(false)
+        match self.reader.stream() {
+            // The pages after this error can contain audio.
+            Some(stream)
+                if matches!(
+                    stream.error,
+                    Some(StreamError::SeveralStreams | StreamError::Invalid(_))
+                ) =>
+            {
+                Err(self.unexpected_end())
+            }
+            // The pages show that the data after the last frame belongs to this stream.
+            Some(_)
+                if self
+                    .last_frame_end
+                    .is_some_and(|end| end < self.reader.len()) =>
+            {
+                Err(DecodeError::InvalidData(
+                    "the Ogg stream has more frames than its metadata states",
+                ))
+            }
+            _ if self.next_stream.is_some() => Err(DecodeError::PartEnd),
+            _ => Ok(false),
+        }
     }
 
+    /// Returns the reason why the next frame is not in the file or in the stream.
     fn unexpected_end(&self) -> DecodeError {
-        match self.metadata.frames {
-            Some(frames) => DecodeError::UnexpectedEnd {
+        let stream_error = self.reader.stream().and_then(|stream| stream.error);
+        match (stream_error, self.metadata.frames) {
+            (Some(StreamError::SeveralStreams), _) => SEVERAL_STREAMS,
+            (Some(StreamError::Invalid(reason)), _) => DecodeError::InvalidData(reason),
+            (_, Some(frames)) => DecodeError::UnexpectedEnd {
                 expected: self.in_part(frames),
                 found: self.in_part(self.next_start),
             },
-            None => DecodeError::InvalidData("the last frame is incomplete"),
+            (Some(StreamError::Missing), None) => {
+                DecodeError::InvalidData("the last Ogg page is missing")
+            }
+            (None, None) => DecodeError::InvalidData("the last frame is incomplete"),
         }
     }
 
@@ -722,7 +895,7 @@ impl<R: Read + Seek> Decoder<R> {
         min_start: u64,
         format: Option<StreamFormat>,
     ) -> Result<Option<FrameLocation>, DecodeError> {
-        self.reader.seek(offsets.start)?;
+        self.reader.seek(offsets.start);
         while self.reader.offset() < offsets.end {
             let bytes = self.reader.fill(MAX_HEADER_LEN)?;
             match bytes.iter().position(|&byte| byte == 0xFF) {
@@ -763,25 +936,9 @@ impl<R: Read + Seek> Decoder<R> {
             // it can be decoded after the one before.
             return Ok(self.metadata.frames.is_none());
         }
-        Ok(FrameHeader::parse(following).is_ok_and(|header| self.start_of(&header) == frame.end))
-    }
-
-    /// Returns the position of the first sample of a frame.
-    fn start_of(&self, header: &FrameHeader) -> u64 {
-        match header.position {
-            FramePosition::FrameNumber(number) if self.has_frame_number(header) => {
-                number * self.fixed_block_size
-            }
-            FramePosition::FrameNumber(number) | FramePosition::SampleNumber(number) => number,
-        }
-    }
-
-    /// Returns whether a header has the number of the frame, and not that of its first sample.
-    fn has_frame_number(&self, header: &FrameHeader) -> bool {
-        // Before 2007, encoders did not mark frames of different sizes, and also stored the
-        // number of samples (RFC 9639, appendix B.1).
-        matches!(header.position, FramePosition::FrameNumber(_))
-            && self.metadata.min_block_size == self.metadata.max_block_size
+        Ok(FrameHeader::parse(following).is_ok_and(|header| {
+            self.metadata.start_of(&header, self.fixed_block_size) == frame.end
+        }))
     }
 
     /// Decodes the frame at the position of the reader, without moving the reader.
@@ -798,12 +955,14 @@ impl<R: Read + Seek> Decoder<R> {
         };
         let bits_per_sample = format.bits_per_sample;
         // Only the last frame can have another size, and none can be larger (RFC 9639, section 8.2).
-        if self.has_frame_number(&header) && header.block_size as u64 > self.fixed_block_size {
+        if self.metadata.has_frame_number(&header)
+            && header.block_size as u64 > self.fixed_block_size
+        {
             return Ok(Err(FrameError::Invalid(
                 "a frame is larger than the fixed block size",
             )));
         }
-        let start = self.start_of(&header);
+        let start = self.metadata.start_of(&header, self.fixed_block_size);
         let mut len = header.uncompressed_len(bits_per_sample);
         loop {
             let bytes = self.reader.fill(len)?;
