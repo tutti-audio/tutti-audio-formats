@@ -1,0 +1,47 @@
+[package]
+name = "tutti-audio-formats-benchmarks"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[features]
+# The comparison with FFmpeg, which needs the development files of its libraries.
+ffmpeg = ["dep:cc", "dep:pkg-config"]
+
+[dependencies]
+tutti-aiff = { path = "../crates/tutti-aiff" }
+tutti-flac = { path = "../crates/tutti-flac" }
+tutti-mp3 = { path = "../crates/tutti-mp3" }
+tutti-vorbis = { path = "../crates/tutti-vorbis" }
+tutti-wav = { path = "../crates/tutti-wav" }
+# The revisions that the crates use.
+tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "898db6df32dca2a4058cda05138debe214450968", default-features = false }
+tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "0ff6aa07ce3b47aff8c9daa6374da4c527e5d0e4", default-features = false }
+
+[dev-dependencies]
+criterion = "0.8"
+# CI installs the `gungraun-runner` of the same version.
+gungraun = "=0.20.2"
+
+[build-dependencies]
+cc = { version = "1", optional = true }
+pkg-config = { version = "0.3", optional = true }
+
+[[bin]]
+name = "compare"
+required-features = ["ffmpeg"]
+
+[[bench]]
+name = "time"
+harness = false
+
+[[bench]]
+name = "instructions"
+harness = false
+
+# Its own workspace, so that the crates do not depend on these tools.
+[workspace]
+
+[profile.bench]
+# For the names of functions in the profiles.
+debug = 1

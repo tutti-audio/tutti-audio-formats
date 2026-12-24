@@ -1,0 +1,112 @@
+//! The number of instructions to open, decode, seek in and encode files, which Valgrind counts.
+//!
+//! The numbers hardly differ between runs, also on a busy computer, so that CI can compare them.
+//! They are not the time: instructions differ in their cost, and Valgrind has no AVX-512.
+//!
+//! ```text
+//! cargo bench --bench instructions
+//! ```
+
+use std::hint::black_box;
+
+use gungraun::{library_benchmark, library_benchmark_group, main};
+use tutti_audio_formats_benchmarks::{Decoder, MUSIC_FLAC, MUSIC_MP3, MUSIC_OGG, music};
+use tutti_buffers::{
+    AnyAudioBuf, AudioBuf, ChannelMap, Interleaved, Origin, PlanesBuf, SignalSpec,
+};
+use tutti_units::{Frame, SampleRate};
+
+fn audio() -> AudioBuf<i16> {
+    let spec = SignalSpec::new(ChannelMap::STEREO, SampleRate::HZ_44100);
+    let samples = music(100_000);
+    let block = Interleaved::new(&samples, spec.channels.channels()).unwrap();
+    AudioBuf::from_parts(PlanesBuf::from_interleaved(block), spec, Origin::Stated).unwrap()
+}
+
+fn flac() -> &'static [u8] {
+    MUSIC_FLAC
+}
+
+fn mp3() -> &'static [u8] {
+    MUSIC_MP3
+}
+
+fn vorbis() -> &'static [u8] {
+    MUSIC_OGG
+}
+
+fn decoder(file: &'static [u8]) -> Decoder<'static> {
+    Decoder::new(file).unwrap()
+}
+
+#[library_benchmark]
+#[bench::flac(flac())]
+#[bench::mp3(mp3())]
+#[bench::vorbis(vorbis())]
+fn open(file: &'static [u8]) -> Decoder<'static> {
+    Decoder::new(black_box(file)).unwrap()
+}
+
+#[library_benchmark]
+#[bench::flac(decoder(flac()))]
+#[bench::mp3(decoder(mp3()))]
+#[bench::vorbis(decoder(vorbis()))]
+fn decode(mut decoder: Decoder<'static>) -> usize {
+    decoder.count_frames().unwrap()
+}
+
+#[library_benchmark]
+#[bench::flac(decoder(flac()))]
+#[bench::mp3(decoder(mp3()))]
+#[bench::vorbis(decoder(vorbis()))]
+fn seek(mut decoder: Decoder<'static>) {
+    for position in [100_000, 5_000, 70_000, 131_000, 0] {
+        decoder.seek(Frame::new(position)).unwrap();
+        black_box(decoder.decode(1).unwrap());
+    }
+}
+
+#[library_benchmark]
+#[bench::audio(audio())]
+fn encode_flac(audio: AudioBuf<i16>) -> Vec<u8> {
+    tutti_flac::encode(black_box(&audio)).unwrap()
+}
+
+#[library_benchmark]
+#[bench::audio(audio())]
+fn encode_wav(audio: AudioBuf<i16>) -> Vec<u8> {
+    tutti_wav::encode(black_box(&audio)).unwrap()
+}
+
+#[library_benchmark]
+#[bench::audio(audio())]
+fn encode_aiff(audio: AudioBuf<i16>) -> Vec<u8> {
+    tutti_aiff::encode(black_box(&audio)).unwrap()
+}
+
+#[library_benchmark]
+#[bench::audio(tutti_wav::encode(&audio()).unwrap())]
+fn decode_wav(file: Vec<u8>) -> AnyAudioBuf {
+    tutti_wav::decode(black_box(&file)).unwrap()
+}
+
+#[library_benchmark]
+#[bench::audio(tutti_aiff::encode(&audio()).unwrap())]
+fn decode_aiff(file: Vec<u8>) -> AnyAudioBuf {
+    tutti_aiff::decode(black_box(&file)).unwrap()
+}
+
+library_benchmark_group!(
+    name = benchmarks,
+    benchmarks = [
+        open,
+        decode,
+        seek,
+        encode_flac,
+        encode_wav,
+        encode_aiff,
+        decode_wav,
+        decode_aiff
+    ]
+);
+main!(library_benchmark_groups = benchmarks);

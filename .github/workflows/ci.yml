@@ -88,6 +88,33 @@ jobs:
             fuzz/run.sh "$(basename "$target" .rs)" 20
           done
 
+  # The number of instructions of each benchmark, compared with the base of the pull request, and the
+  # decoded samples compared with FFmpeg.
+  benchmarks:
+    runs-on: ubuntu-latest
+    env:
+      # Not set by the environment of the workflow, which the instructions would depend on.
+      RUSTFLAGS: ""
+      GUNGRAUN_HOME: ${{ github.workspace }}/target/gungraun
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: sudo apt-get update && sudo apt-get install -y valgrind libavformat-dev
+      - run: rustup show
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-binstall
+      - run: cargo binstall --no-confirm gungraun-runner@0.20.2
+      - run: cargo clippy --manifest-path benchmarks/Cargo.toml --all-targets --features ffmpeg --locked -- -D warnings
+      - name: Compare the samples with FFmpeg
+        run: |
+          cargo run --release --locked --manifest-path benchmarks/Cargo.toml --features ffmpeg --bin compare -- \
+            samples benchmarks/data/*.{flac,mp3,ogg} crates/*/tests/data/*.{flac,mp3,ogg}
+      - name: Compare the number of instructions with the base
+        if: github.event_name == 'pull_request'
+        run: benchmarks/compare-instructions.sh "origin/${{ github.base_ref }}"
+
   # Licences, advisories, bans and sources of the dependency tree, from deny.toml.
   deny:
     runs-on: ubuntu-latest

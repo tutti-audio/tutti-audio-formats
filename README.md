@@ -31,6 +31,10 @@ The crates do not open files or convert samples. Use [tutti-dsp](https://github.
 
 The tests of each crate compare it with the specification and with other decoders. [`fuzz`](fuzz) checks the guarantees above with random files, every day.
 
+## Speed
+
+[`benchmarks`](benchmarks) measures the crates and compares them with FFmpeg.
+
 ## Minimum Rust version
 
 Rust 1.100, the toolchain `rust-toolchain.toml` pins. Raising it is a minor release.
