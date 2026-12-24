@@ -6,6 +6,7 @@ mod frame;
 mod id3;
 mod invalid_files;
 mod long_codes;
+mod parts;
 #[cfg(feature = "std")]
 mod readers;
 mod several_decoders;

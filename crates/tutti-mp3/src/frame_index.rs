@@ -1,4 +1,4 @@
-//! The positions of the frames in a file.
+//! The positions of the frames in a part of a file.
 
 use alloc::vec;
 use alloc::vec::Vec;
@@ -8,16 +8,14 @@ use crate::byte_reader::ByteReader;
 use crate::encoder_tag::EncoderTag;
 use crate::header::{HEADER_LEN, Header, HeaderError};
 use crate::io::{self, Read, Seek};
-use crate::tags::{Id3Positions, find_first_id3v2, find_tags, skip_tags};
+use crate::tags::{Id3Positions, find_first_id3v2, find_tags, skip_after_audio};
 
 /// The maximum size of a frame whose header does not state it.
 const MAX_FREE_LEN: usize = 1 << 13;
 /// The number of bytes in which to search for the first frame.
 const MAX_SEARCH_LEN: u64 = 1 << 16;
 
-const SEVERAL_PARTS: &str = "the file has more than one part";
-
-/// The frames of a file.
+/// The frames of a part of a file, which all have the same format.
 #[derive(Debug)]
 pub(crate) struct FrameIndex {
     /// The header of the first frame.
@@ -26,15 +24,44 @@ pub(crate) struct FrameIndex {
     pub(crate) id3: Id3Positions,
     /// The positions of all frames with audio, and the end of the last one.
     offsets: Vec<u64>,
-    /// The reason why the file ends after the last frame, if it is not complete.
+    /// The reason why the part ends after the last frame, if it is not complete.
     pub(crate) error: Option<IndexError>,
+    next_part: Option<NextPart>,
+    /// The tags at the end of the file.
+    file_end: FileEnd,
+}
+
+/// The position of the next part.
+#[derive(Clone, Copy, Debug)]
+struct NextPart {
+    /// The start of its tags.
+    start: u64,
+    /// The start of its first frame.
+    first_frame: u64,
+}
+
+impl NextPart {
+    /// Returns the position of a part that starts with a frame.
+    fn without_tags(first_frame: u64) -> Self {
+        Self {
+            start: first_frame,
+            first_frame,
+        }
+    }
+}
+
+/// The tags at the end of a file.
+#[derive(Clone, Debug)]
+struct FileEnd {
+    /// The position of the first tag, or the end of the file.
+    start: u64,
+    id3: Id3Positions,
 }
 
 /// The reason why there are no more frames.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum IndexError {
     UnexpectedEnd,
-    Unsupported(&'static str),
     Invalid(&'static str),
 }
 
@@ -53,22 +80,54 @@ impl From<io::Error> for StartError {
 }
 
 impl FrameIndex {
-    /// Finds all frames.
+    /// Finds all frames of the first part.
     pub(crate) fn new<R: Read + Seek>(reader: &mut ByteReader<R>) -> Result<Self, StartError> {
         let mut id3 = Id3Positions::default();
-        let end = find_tags(reader, &mut id3)?;
-        let (tags_end, first) = find_first_id3v2(reader, 0, end)?;
-        if first.is_some() {
-            id3.second_version = first;
-        }
-        let (start, header, free_len) = find_start(reader, tags_end, end)?;
-        let audio_end = end;
+        let start = find_tags(reader, &mut id3)?;
+        let file_end = FileEnd { start, id3 };
+        let (tags_end, second_version) = find_first_id3v2(reader, 0, start)?;
+        let start = find_start(reader, tags_end, start)?;
+        Self::with_start(reader, start, second_version, file_end)
+    }
+
+    /// Finds all frames of the next part, or returns `None` if there is none.
+    pub(crate) fn next_part<R: Read + Seek>(
+        &self,
+        reader: &mut ByteReader<R>,
+    ) -> Result<Option<Self>, StartError> {
+        let Some(NextPart { start, first_frame }) = self.next_part else {
+            return Ok(None);
+        };
+        // There can be padding between the tags and the first frame.
+        let (_, second_version) = find_first_id3v2(reader, start, first_frame)?;
+        reader.seek(first_frame)?;
+        let start = match Header::parse(reader.fill(HEADER_LEN)?) {
+            // The position is known, so no other data has to be skipped.
+            Ok(header) if header.frame_len().is_some() => (first_frame, header, 0),
+            _ => find_start(reader, first_frame, self.file_end.start)?,
+        };
+        Self::with_start(reader, start, second_version, self.file_end.clone()).map(Some)
+    }
+
+    /// Finds all frames of the part whose first frame has this position, header and size.
+    fn with_start<R: Read + Seek>(
+        reader: &mut ByteReader<R>,
+        (start, header, free_len): (u64, Header, usize),
+        second_version: Option<Range<u64>>,
+        file_end: FileEnd,
+    ) -> Result<Self, StartError> {
+        let audio_end = file_end.start;
         let mut index = Self {
             header,
             encoder_tag: EncoderTag::default(),
-            id3,
+            id3: Id3Positions {
+                second_version: second_version.clone(),
+                first_version: None,
+            },
             offsets: vec![start],
             error: None,
+            next_part: None,
+            file_end,
         };
         let mut has_encoder_tag = false;
         let mut offset = start;
@@ -77,13 +136,11 @@ impl FrameIndex {
             let header = match Header::parse(reader.fill(HEADER_LEN)?) {
                 Ok(header) if header.is_compatible(&index.header) => header,
                 Ok(_) => {
-                    index.error = Some(IndexError::Unsupported(
-                        "the sample rate, the channel count or the version changes",
-                    ));
+                    index.check_next_part(reader, offset, offset)?;
                     break;
                 }
                 Err(_) => {
-                    index.error = find_end_error(reader, offset, audio_end)?;
+                    index.find_next_part(reader, offset)?;
                     break;
                 }
             };
@@ -101,7 +158,7 @@ impl FrameIndex {
             }
             if let Some(tag) = EncoderTag::parse(frame, &header) {
                 if has_encoder_tag || index.offsets.len() > 1 {
-                    index.error = Some(IndexError::Unsupported(SEVERAL_PARTS));
+                    index.next_part = Some(NextPart::without_tags(offset));
                     break;
                 }
                 has_encoder_tag = true;
@@ -121,10 +178,93 @@ impl FrameIndex {
                 index.error.get_or_insert(IndexError::UnexpectedEnd);
             } else if index.len() > count {
                 index.offsets.truncate(count + 1);
-                index.error = Some(IndexError::Unsupported(SEVERAL_PARTS));
+                index.error = None;
+                // The tags after the frames belong to another part.
+                index.id3 = Id3Positions {
+                    second_version,
+                    first_version: None,
+                };
+                index.next_part = index.offsets.last().copied().map(NextPart::without_tags);
+            }
+        }
+        // The tags at the end of the file belong to its last part.
+        if index.next_part.is_none() {
+            let id3 = &index.file_end.id3;
+            index.id3.first_version = index.id3.first_version.or(id3.first_version);
+            if index.id3.second_version.is_none() {
+                index.id3.second_version.clone_from(&id3.second_version);
             }
         }
         Ok(index)
+    }
+
+    /// Finds what follows the last frame, which ends at `offset` where there is no other one.
+    fn find_next_part<R: Read + Seek>(
+        &mut self,
+        reader: &mut ByteReader<R>,
+        offset: u64,
+    ) -> io::Result<()> {
+        let audio_end = self.file_end.start;
+        let after = skip_after_audio(reader, offset, audio_end)?;
+        self.id3.first_version = after.id3v1;
+        if self.id3.second_version.is_none() {
+            self.id3.second_version = after.id3v2;
+        }
+        if after.end >= audio_end {
+            return Ok(());
+        }
+        self.check_next_part(reader, after.next_part, after.end)
+    }
+
+    /// Checks whether a part starts at `start`, whose first frame is at `offset`.
+    ///
+    /// A damaged header can look like one of another format, but not at the right distance from the
+    /// next one. Otherwise, the audio between them would be missing without an error.
+    fn check_next_part<R: Read + Seek>(
+        &mut self,
+        reader: &mut ByteReader<R>,
+        start: u64,
+        offset: u64,
+    ) -> io::Result<()> {
+        let audio_end = self.file_end.start;
+        reader.seek(offset)?;
+        let bytes = reader.fill(HEADER_LEN)?;
+        if audio_end - offset < HEADER_LEN as u64 || bytes.len() < HEADER_LEN {
+            self.error = Some(IndexError::UnexpectedEnd);
+            return Ok(());
+        }
+        if let Ok(header) = Header::parse(bytes) {
+            let len = header.frame_len().unwrap_or_default();
+            if audio_end - offset < len as u64 {
+                self.error = Some(IndexError::UnexpectedEnd);
+                return Ok(());
+            }
+            match find_start(reader, offset, audio_end) {
+                Ok((first, ..)) if first == offset => {
+                    self.next_part = Some(NextPart {
+                        start,
+                        first_frame: offset,
+                    });
+                    return Ok(());
+                }
+                Err(StartError::Io(error)) => return Err(error),
+                _ => {}
+            }
+        }
+        self.error = Some(IndexError::Invalid("there is no frame after another one"));
+        // The last frame can be incomplete, so that the next ones start within it.
+        let start = self.offsets[self.len().saturating_sub(1)] + HEADER_LEN as u64;
+        self.next_part = match find_start(reader, start, audio_end) {
+            Ok((start, ..)) => Some(NextPart::without_tags(start)),
+            Err(StartError::Io(error)) => return Err(error),
+            Err(StartError::NoFrames | StartError::OtherLayer) => None,
+        };
+        Ok(())
+    }
+
+    /// Returns whether another part follows.
+    pub(crate) fn has_next_part(&self) -> bool {
+        self.next_part.is_some()
     }
 
     /// Returns the number of frames.
@@ -142,44 +282,6 @@ impl FrameIndex {
     pub(crate) fn range(&self, frame: usize) -> Range<u64> {
         self.offsets[frame]..self.offsets[frame + 1]
     }
-}
-
-/// Returns the reason why there is no frame at `offset`, or `None` if it is the end of the audio.
-fn find_end_error<R: Read + Seek>(
-    reader: &mut ByteReader<R>,
-    offset: u64,
-    end: u64,
-) -> io::Result<Option<IndexError>> {
-    let mut offset = skip_tags(reader, offset, end)?;
-    // Zeros are used as padding.
-    while offset < end {
-        reader.seek(offset)?;
-        let bytes = reader.fill(1)?;
-        if bytes.is_empty() {
-            // The file became smaller.
-            return Ok(Some(IndexError::UnexpectedEnd));
-        }
-        if let Some(index) = bytes.iter().position(|&byte| byte != 0) {
-            offset += index as u64;
-            break;
-        }
-        offset += bytes.len() as u64;
-    }
-    let offset = skip_tags(reader, offset, end)?;
-    if offset >= end {
-        return Ok(None);
-    }
-    reader.seek(offset)?;
-    let bytes = reader.fill(HEADER_LEN)?;
-    Ok(Some(
-        if end - offset < HEADER_LEN as u64 || bytes.len() < HEADER_LEN {
-            IndexError::UnexpectedEnd
-        } else if Header::parse(bytes).is_ok() {
-            IndexError::Unsupported(SEVERAL_PARTS)
-        } else {
-            IndexError::Invalid("there is no frame after another one")
-        },
-    ))
 }
 
 /// Returns the position and the header of the first frame, and the size without padding of the
@@ -214,10 +316,20 @@ fn find_start<R: Read + Seek>(
                 .filter(|next| next.is_compatible(&header))
         };
         if let Some(len) = header.frame_len() {
+            if len < header.data_start() || len > rest_len {
+                continue;
+            }
             if len == rest_len || next_header(len).is_some() {
                 return Ok((offset, header, 0));
             }
             if offset == tags_end {
+                // The first part can have only one frame.
+                if bytes
+                    .get(len..)
+                    .is_some_and(|next| Header::parse(next).is_ok())
+                {
+                    return Ok((offset, header, 0));
+                }
                 let frame = &bytes[..bytes.len().min(len)];
                 if EncoderTag::parse(frame, &header).is_some() {
                     return Ok((offset, header, 0));

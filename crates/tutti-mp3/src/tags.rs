@@ -9,6 +9,8 @@ use crate::io::{self, Read, Seek};
 
 /// The size of the header and of the footer of an ID3v2 tag.
 pub(crate) const ID3V2_HEADER_LEN: usize = 10;
+/// The flag of an ID3v2 tag with a footer.
+const ID3V2_FOOTER_FLAG: u8 = 0x10;
 /// The size of a tag that extends the ID3v1 tag after it.
 const ID3V1_EXTENSION_LEN: usize = 227;
 /// The size of the header and of the footer of an APE tag.
@@ -20,13 +22,60 @@ const LYRICS_END_LEN: usize = 15;
 /// The maximum size of a Lyrics3v1 tag.
 const MAX_LYRICS_LEN: usize = 5120;
 
-/// Returns the position after the tags at `offset`.
-pub(crate) fn skip_tags<R: Read + Seek>(
+/// What follows the last frame of a part.
+pub(crate) struct AfterAudio {
+    /// The position of the first byte that is not in a tag or padding.
+    pub(crate) end: u64,
+    /// The start of the ID3v1 tag, which belongs to the part.
+    pub(crate) id3v1: Option<u64>,
+    /// The first ID3v2 tag with a footer, which only tags after the audio have.
+    pub(crate) id3v2: Option<Range<u64>>,
+    /// The start of the first ID3v2 tag before the next part, or `end`.
+    pub(crate) next_part: u64,
+}
+
+/// Skips the tags and the zeros used as padding at `offset`, before `end`.
+pub(crate) fn skip_after_audio<R: Read + Seek>(
     reader: &mut ByteReader<R>,
-    offset: u64,
+    mut offset: u64,
     end: u64,
-) -> io::Result<u64> {
-    find_first_id3v2(reader, offset, end).map(|(tags_end, _)| tags_end)
+) -> io::Result<AfterAudio> {
+    let mut id3v1 = None;
+    let mut id3v2 = None;
+    let mut next_part = None;
+    while offset < end {
+        if let Some(tag) = FirstTag::find(reader, offset, end)? {
+            if tag.is_id3v2 {
+                if tag.has_footer && next_part.is_none() {
+                    id3v2.get_or_insert(offset..tag.end);
+                } else {
+                    next_part.get_or_insert(offset);
+                }
+            }
+            offset = tag.end;
+            continue;
+        }
+        reader.seek(offset)?;
+        let bytes = reader.fill(ID3V1_EXTENSION_LEN)?;
+        let len = if bytes.starts_with(b"TAG+") && bytes.len() >= ID3V1_EXTENSION_LEN {
+            ID3V1_EXTENSION_LEN
+        } else if bytes.starts_with(b"TAG") && bytes.len() >= ID3V1_LEN {
+            id3v1.get_or_insert(offset);
+            ID3V1_LEN
+        } else {
+            bytes.iter().take_while(|&&byte| byte == 0).count()
+        };
+        if len == 0 {
+            break;
+        }
+        offset = end.min(offset + len as u64);
+    }
+    Ok(AfterAudio {
+        end: offset,
+        id3v1,
+        id3v2,
+        next_part: next_part.unwrap_or(offset),
+    })
 }
 
 /// Returns the position after the tags at `offset`, and the first ID3v2 tag of them.
@@ -36,26 +85,46 @@ pub(crate) fn find_first_id3v2<R: Read + Seek>(
     end: u64,
 ) -> io::Result<(u64, Option<Range<u64>>)> {
     let mut first = None;
-    loop {
+    while let Some(tag) = FirstTag::find(reader, offset, end)? {
+        if tag.is_id3v2 {
+            first.get_or_insert(offset..tag.end);
+        }
+        offset = tag.end;
+    }
+    Ok((offset, first))
+}
+
+/// A tag that is found from its start.
+struct FirstTag {
+    end: u64,
+    is_id3v2: bool,
+    has_footer: bool,
+}
+
+impl FirstTag {
+    /// Finds the ID3v2 or APE tag at `offset`.
+    fn find<R: Read + Seek>(
+        reader: &mut ByteReader<R>,
+        offset: u64,
+        end: u64,
+    ) -> io::Result<Option<Self>> {
         reader.seek(offset)?;
         let bytes = reader.fill(APE_HEADER_LEN)?;
         let id3v2_len = id3v2_len(bytes);
         let len = id3v2_len.or_else(|| ape_len(bytes));
-        match len.and_then(|len| offset.checked_add(len)) {
-            // An invalid tag can be empty.
-            Some(tag_end) if offset < tag_end && tag_end <= end => {
-                if id3v2_len.is_some() {
-                    first.get_or_insert(offset..tag_end);
-                }
-                offset = tag_end;
-            }
-            _ => return Ok((offset, first)),
-        }
+        let tag_end = len.and_then(|len| offset.checked_add(len));
+        // An invalid tag can be empty.
+        let tag_end = tag_end.filter(|&tag_end| offset < tag_end && tag_end <= end);
+        Ok(tag_end.map(|end| Self {
+            end,
+            is_id3v2: id3v2_len.is_some(),
+            has_footer: bytes[5] & ID3V2_FOOTER_FLAG != 0,
+        }))
     }
 }
 
-/// The positions of the ID3 tags in a file.
-#[derive(Debug, Default)]
+/// The positions of the ID3 tags of a part.
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Id3Positions {
     /// The first tag before the audio, or the last one after it.
     pub(crate) second_version: Option<Range<u64>>,
@@ -182,7 +251,7 @@ fn id3v2_len(bytes: &[u8]) -> Option<u64> {
         return None;
     };
     let size = synchsafe(*rest.first_chunk()?)?;
-    let footer_len = if flags & 0x10 != 0 {
+    let footer_len = if flags & ID3V2_FOOTER_FLAG != 0 {
         ID3V2_HEADER_LEN
     } else {
         0

@@ -94,36 +94,6 @@ fn incomplete_frame() {
     }
 }
 
-/// The samples that an encoder added at the end of the first part are removed.
-#[test]
-fn files_with_several_parts() {
-    let expected = decode(STEREO);
-    let message = "the file is not supported: the file has more than one part";
-    let lyrics = b"LYRICSBEGININD0000210000021LYRICS200".to_vec();
-    let mut id3v1 = b"TAG".to_vec();
-    id3v1.resize(128, 0);
-    for separator in [vec![], vec![0; 100]] {
-        assert_invalid(&[STEREO, &separator, STEREO].concat(), &expected, message);
-    }
-    // The second part has no tag, but there are more frames than the first one states.
-    assert_invalid(&[STEREO, &STEREO[417..]].concat(), &expected, message);
-    // Tags that are only allowed at the end of a file, and one whose size is wrong.
-    let message = "the file is invalid: there is no frame after another one";
-    for separator in [
-        [lyrics, id3v1].concat(),
-        b"ID3\x04\0\0\x7F\x7F\x7F\x7F".to_vec(),
-    ] {
-        assert_invalid(&[STEREO, &separator, STEREO].concat(), &expected, message);
-    }
-    // The first part has no tag.
-    let first = Format::DEFAULT.random_file(3);
-    assert_invalid(
-        &[&first, STEREO].concat(),
-        &decode(&first),
-        "the file is not supported: the file has more than one part",
-    );
-}
-
 /// Tags with a wrong size do not contain the audio before them.
 #[test]
 fn tags_with_wrong_size() {
@@ -179,49 +149,6 @@ fn invalid_frame_in_start_padding() {
     let (samples, error) = decode_invalid(&file);
     assert!(samples.is_empty());
     assert!(matches!(error, DecodeError::InvalidData(_)));
-}
-
-#[test]
-fn format_changes() {
-    let format = Format::DEFAULT;
-    let first = format.random_file(2);
-    let expected = decode(&first);
-    for changed in [
-        Format { rate: 1, ..format },
-        Format {
-            version: 2,
-            ..format
-        },
-        Format {
-            mode: Mode::Mono,
-            ..format
-        },
-    ] {
-        let file = [first.clone(), changed.random_file(2)].concat();
-        assert_invalid(
-            &file,
-            &expected,
-            "the file is not supported: the sample rate, the channel count or the version changes",
-        );
-    }
-    // Other properties can change.
-    for changed in [
-        Format {
-            bit_rate: 9,
-            ..format
-        },
-        Format {
-            mode: Mode::MidSide,
-            ..format
-        },
-        Format {
-            has_checksum: true,
-            ..format
-        },
-    ] {
-        let file = [first.clone(), changed.random_file(2)].concat();
-        assert_eq!(decode(&file).len(), 4 * 2304);
-    }
 }
 
 #[test]

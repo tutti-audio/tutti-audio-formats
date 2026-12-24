@@ -6,7 +6,8 @@ use std::io::Cursor;
 use libfuzzer_sys::fuzz_target;
 use tutti_audio_formats_fuzz::check_decoder;
 use tutti_buffers::InterleavedMut;
-use tutti_mp3::Decoder;
+use tutti_mp3::{DecodeError, Decoder};
+use tutti_units::Frame;
 
 /// Checks that reading the tags does not change the samples.
 fn check_tags(file: &[u8]) {
@@ -30,7 +31,26 @@ fn check_tags(file: &[u8]) {
     assert!(decode(&mut decoder) == decode(&mut expected));
 }
 
+/// Checks that the next part can be opened if the end of the part says that there is one.
+fn check_part_end(file: &[u8]) {
+    let Ok(mut decoder) = Decoder::new(Cursor::new(file)) else {
+        return;
+    };
+    for _ in 0..4 {
+        let channel_count = decoder.spec().channels.channels();
+        // Seeking past the end does not decode anything.
+        decoder.seek(Frame::new(u64::MAX)).unwrap();
+        let mut samples = vec![0.0; channel_count.count()];
+        let block = InterleavedMut::new(&mut samples, channel_count).unwrap();
+        if !matches!(decoder.decode(block), Err(DecodeError::PartEnd)) {
+            return;
+        }
+        assert!(decoder.next_part().unwrap());
+    }
+}
+
 fuzz_target!(|file: &[u8]| {
     check_decoder::<Decoder<_>>(file);
     check_tags(file);
+    check_part_end(file);
 });
