@@ -7,7 +7,7 @@ use tutti_wav::{DecodeError, Header, HeaderError, decode, encode};
 use crate::{spec, test_audio};
 
 /// Creates a WAV file from chunk identifiers and contents.
-fn wav_file(chunks: &[(&[u8; 4], &[u8])]) -> Vec<u8> {
+pub(crate) fn wav_file(chunks: &[(&[u8; 4], &[u8])]) -> Vec<u8> {
     let mut file = b"RIFF\0\0\0\0WAVE".to_vec();
     for (id, body) in chunks {
         file.extend_from_slice(*id);
@@ -21,7 +21,7 @@ fn wav_file(chunks: &[(&[u8; 4], &[u8])]) -> Vec<u8> {
 }
 
 /// Creates the contents of a plain `fmt ` chunk with a sample rate of 48 kHz.
-fn format_chunk(tag: u16, channels: u16, frame_bytes: u16, bits: u16) -> Vec<u8> {
+pub(crate) fn format_chunk(tag: u16, channels: u16, frame_bytes: u16, bits: u16) -> Vec<u8> {
     let rate = 48_000u32;
     let mut body = tag.to_le_bytes().to_vec();
     body.extend_from_slice(&channels.to_le_bytes());

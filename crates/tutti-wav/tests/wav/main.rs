@@ -3,6 +3,7 @@
 mod channel_layout;
 mod encoded_header;
 mod hound;
+mod instrument;
 mod limits;
 mod parse_header;
 mod round_trip;
