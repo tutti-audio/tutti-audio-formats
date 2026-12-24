@@ -1,5 +1,7 @@
 //! Encoding and decoding in memory.
 
+use std::cell::RefCell;
+use std::io::Cursor;
 use std::ops::Range;
 
 use tutti_buffers::{
@@ -61,7 +63,7 @@ impl<'a> Input<'a> {
 macro_rules! format_checks {
     ($module:ident, $crate_name:ident, $sample:ident, [$($format:ty),*]) => {
         pub mod $module {
-            use $crate_name::{$sample, Encoder, decode, encode};
+            use $crate_name::{$sample, Encoder, Writer, decode, encode};
             use tutti_buffers::Interleaved;
 
             use super::*;
@@ -94,6 +96,14 @@ macro_rules! format_checks {
                 }
                 let header = encoder.finish(&mut file);
                 file[..header.as_bytes().len()].copy_from_slice(header.as_bytes());
+
+                let mut writer = Writer::<_, S>::new(Cursor::new(Vec::new()), input.spec).unwrap();
+                for block in samples.chunks(input.block_len * channel_count.count()) {
+                    let block = Interleaved::new(block, channel_count).unwrap();
+                    writer.encode(block).unwrap();
+                }
+                let written = writer.finish().unwrap().into_inner();
+                assert!(written == file, "the writer changes the file");
 
                 let decoded = decode(&file).expect("the file is valid");
                 assert_eq!(decoded.format(), S::FORMAT);
@@ -146,10 +156,21 @@ macro_rules! file_check {
                 let texts = markers.markers.iter().map(|each| each.name.len() + each.comment.len());
                 assert!(texts.sum::<usize>() <= file.len(), "a text is copied several times");
             }
+            let reader = $crate_name::Reader::new(Cursor::new(file));
+            match (&reader, $crate_name::Header::parse(file)) {
+                (Ok(reader), Ok(header)) => assert_eq!(*reader.header(), header),
+                (
+                    Err($crate_name::ReadError::Decode($crate_name::DecodeError::Header(error))),
+                    Err(expected),
+                ) => assert_eq!(*error, expected),
+                (reader, header) => panic!("{reader:?} is not {header:?}"),
+            }
             let Ok(audio) = $crate_name::decode(file) else {
                 return;
             };
-            let header = $crate_name::Header::parse(file).unwrap();
+            let reader = RefCell::new(reader.unwrap());
+            let header = *reader.borrow().header();
+            assert_eq!(reader.borrow().frames(), Some(header.frames()));
             assert_eq!(audio.spec(), header.spec());
             match &audio {
                 $(AnyAudioBuf::$variant(audio) => {
@@ -158,6 +179,13 @@ macro_rules! file_check {
                         let range = decoder.byte_range(frames);
                         let bytes = &file[range.start as usize..range.end as usize];
                         decoder.decode(bytes, block).unwrap();
+                    });
+                    check_parts(audio, Random::new(file), |frames, block| {
+                        let mut reader = reader.borrow_mut();
+                        reader.seek(frames.start).unwrap();
+                        let len = block.frames();
+                        assert_eq!(reader.decode(block).unwrap(), len);
+                        assert_eq!(reader.position(), frames.end);
                     });
                     // Some files have properties that the encoder does not write.
                     if let Ok(encoded) = $crate_name::encode(audio) {

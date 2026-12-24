@@ -3,7 +3,7 @@ name = "tutti-wav"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Encoding and decoding of WAV files in memory"
+description = "Encoding and decoding of WAV files"
 readme = "README.md"
 license.workspace = true
 repository.workspace = true
@@ -13,6 +13,11 @@ exclude = ["tests/"]
 
 [lints]
 workspace = true
+
+[features]
+default = ["std"]
+# Reading and writing with `std::io`.
+std = []
 
 [dependencies]
 # The sample formats, the channel map and the buffers a file is read from and into.

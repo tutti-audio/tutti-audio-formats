@@ -3,13 +3,13 @@
 [![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
 [![rust 1.100+](https://img.shields.io/badge/rust-1.100%2B-orange.svg)](../../Cargo.toml)
 
-Encoding and decoding of WAV files in memory.
+Encoding and decoding of WAV files.
 
-Samples are stored and loaded exactly, without conversion or dither. The crate performs no I/O, so it works with files, sockets and buffers alike. It supports `no_std` with `alloc`.
+Samples are stored and loaded exactly, without conversion or dither. The crate works with files, sockets and buffers alike, and supports `no_std` with `alloc`.
 
 - `encode` and `decode` convert a whole file.
-- `Encoder` encodes a file block by block.
-- `Header` parses the start of a file, and `Decoder` decodes any range of its frames.
+- `Reader` and `Writer` read and write a file block by block, with any `Read + Seek` or `Write + Seek`.
+- `Encoder`, `Header` and `Decoder` do the same with bytes, without I/O: `Encoder` encodes blocks, `Header` parses the start of a file, and `Decoder` decodes any range of its frames.
 - `Instrument` parses the base note and the loops for a sampler, from the `smpl` chunk. It cannot be encoded.
 - `Markers` parses named positions and regions, from the `cue `, `LIST` and `r64m` chunks. They cannot be encoded.
 - `BroadcastExtension` parses the origin of a recording and its position on a timeline, from the `bext` chunk. It cannot be encoded.
@@ -27,6 +27,14 @@ let read = tutti_wav::decode(&file)?;
 assert_eq!(read.spec().channels, ChannelMap::MONO);
 assert_eq!(read, AnyAudioBuf::from(audio));
 # Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+## Without `std`
+
+The feature `std` is enabled by default, and adds `Reader` and `Writer`. Without it, the crate needs only `alloc`:
+
+```toml
+tutti-wav = { version = "0.1", default-features = false }
 ```
 
 ## Supported files

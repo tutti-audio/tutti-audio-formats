@@ -86,7 +86,7 @@ impl From<HeaderBytes> for Vec<u8> {
 
 /// Encodes blocks of samples as the bytes of an AIFF file.
 ///
-/// The encoder performs no I/O. A file consists of the [`header`](Self::header), followed by the
+/// The encoder performs no I/O, and `Writer` writes to a file directly. A file consists of the [`header`](Self::header), followed by the
 /// bytes from each call to [`encode`](Self::encode), followed by the bytes from
 /// [`finish`](Self::finish). Splitting the samples into different blocks does not change the
 /// bytes.
@@ -270,7 +270,7 @@ impl<S: AiffSample> Encoder<S> {
     }
 
     /// Returns the size of the encoded samples in bytes, without padding.
-    fn data_len(&self) -> u64 {
+    pub(crate) fn data_len(&self) -> u64 {
         self.frames * self.bytes_per_frame()
     }
 

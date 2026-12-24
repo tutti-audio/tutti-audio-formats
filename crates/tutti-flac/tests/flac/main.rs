@@ -18,6 +18,8 @@ mod readers;
 mod round_trip;
 #[cfg(feature = "std")]
 mod several_decoders;
+#[cfg(feature = "std")]
+mod writer;
 
 use tutti_buffers::{AudioBuf, Sample};
 
