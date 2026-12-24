@@ -7,6 +7,8 @@ use crate::huffman_codes::{
     CODES_12, CODES_13, CODES_15, CODES_16, CODES_24, Codes, QUADS_0, QUADS_1,
 };
 use crate::side_info::Granule;
+use alloc::vec;
+use alloc::vec::Vec;
 
 /// The number of bits that are decoded with one table access.
 const TABLE_BITS: u32 = 9;

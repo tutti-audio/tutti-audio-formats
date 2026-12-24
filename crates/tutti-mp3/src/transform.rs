@@ -1,7 +1,9 @@
 //! The transform of a granule from frequencies to samples in 32 subbands.
 
-use std::f64::consts::PI;
+use core::f64::consts::PI;
 
+#[cfg(not(any(feature = "std", test)))]
+use crate::float::Float;
 use crate::header::GRANULE_LEN;
 use crate::side_info::BlockType;
 
@@ -40,10 +42,10 @@ impl Transform {
             _ => 0.0,
         };
         let long_windows = [
-            std::array::from_fn(|index| sine(index, 36) as f32),
-            std::array::from_fn(|index| start(index) as f32),
+            core::array::from_fn(|index| sine(index, 36) as f32),
+            core::array::from_fn(|index| start(index) as f32),
             [0.0; 36],
-            std::array::from_fn(|index| start(35 - index) as f32),
+            core::array::from_fn(|index| start(35 - index) as f32),
         ];
         Self {
             aliasing: ALIASING.map(|factor| {
@@ -51,7 +53,7 @@ impl Transform {
                 [(1.0 / scale) as f32, (factor / scale) as f32]
             }),
             long_windows,
-            short_window: std::array::from_fn(|index| sine(index, 12) as f32),
+            short_window: core::array::from_fn(|index| sine(index, 12) as f32),
             long_cosines: cosines(),
             short_cosines: cosines(),
         }
@@ -95,7 +97,7 @@ impl Transform {
             .enumerate()
         {
             if index >= used_count {
-                *output = std::mem::replace(overlap, [0.0; SUBBAND_LEN]);
+                *output = core::mem::replace(overlap, [0.0; SUBBAND_LEN]);
             } else if index < long_count {
                 let window = if index < normal_count {
                     BlockType::Long
@@ -161,8 +163,8 @@ impl Transform {
 /// Only the first quarter of the block and the third one are necessary: the second one is the
 /// first one in reverse and negated, and the fourth one is the third one in reverse.
 fn cosines<const LEN: usize>() -> [[f32; LEN]; LEN] {
-    std::array::from_fn(|frequency| {
-        std::array::from_fn(|index| {
+    core::array::from_fn(|frequency| {
+        core::array::from_fn(|index| {
             let sample = if index < LEN / 2 {
                 index
             } else {

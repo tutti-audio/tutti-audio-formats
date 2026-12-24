@@ -1,11 +1,13 @@
 //! The positions of the frames in a file.
 
-use std::io::{self, Read, Seek};
-use std::ops::Range;
+use alloc::vec;
+use alloc::vec::Vec;
+use core::ops::Range;
 
 use crate::byte_reader::ByteReader;
 use crate::encoder_tag::EncoderTag;
 use crate::header::{HEADER_LEN, Header, HeaderError};
+use crate::io::{self, Read, Seek};
 use crate::tags::{find_tags, skip_tags};
 
 /// The maximum size of a frame whose header does not state it.

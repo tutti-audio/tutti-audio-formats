@@ -5,12 +5,15 @@ mod decode_frames;
 mod frame;
 mod invalid_files;
 mod long_codes;
+#[cfg(feature = "std")]
+mod readers;
 mod several_decoders;
 
-use std::io::{Cursor, Read, Seek};
+#[cfg(feature = "std")]
+use std::io::{Read, Seek};
 
 use tutti_buffers::InterleavedMut;
-use tutti_mp3::{DecodeError, Decoder};
+use tutti_mp3::{DecodeError, Decoder, SliceReader};
 use tutti_units::Frame;
 
 /// Files that LAME created: 44.1 kHz with checksums, 22.05 kHz with a variable bit rate, 8 kHz, and
@@ -23,15 +26,16 @@ const FREE_FORMAT: &[u8] = include_bytes!("../data/free_format.mp3");
 /// Decodes a file, and returns the interleaved samples.
 #[track_caller]
 fn decode(file: &[u8]) -> Vec<f32> {
-    let (samples, error) = decode_with(&mut Decoder::new(Cursor::new(file)).unwrap(), 1000);
+    let (samples, error) = decode_with(&mut Decoder::new(SliceReader::new(file)).unwrap(), 1000);
     assert!(error.is_none(), "{error:?}");
     samples
 }
 
 /// Decodes blocks of `block_len` frames until the end or an error, and returns the interleaved
 /// samples before it.
-fn decode_with<R: Read + Seek>(
-    decoder: &mut Decoder<R>,
+fn decode_with(
+    #[cfg(feature = "std")] decoder: &mut Decoder<impl Read + Seek>,
+    #[cfg(not(feature = "std"))] decoder: &mut Decoder<SliceReader<'_>>,
     block_len: usize,
 ) -> (Vec<f32>, Option<DecodeError>) {
     let channels = decoder.spec().channels.channels();
@@ -73,7 +77,7 @@ fn assert_similar(samples: &[f32], expected: &[f32], tolerance: f32) {
 #[track_caller]
 fn assert_seeking_is_exact(file: &[u8], positions: impl IntoIterator<Item = u64>) {
     let expected = decode(file);
-    let mut decoder = Decoder::new(Cursor::new(file)).unwrap();
+    let mut decoder = Decoder::new(SliceReader::new(file)).unwrap();
     let channels = decoder.spec().channels.channels();
     for position in positions {
         decoder.seek(Frame::new(position)).unwrap();

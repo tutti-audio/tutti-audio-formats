@@ -31,6 +31,8 @@ debug_assert_with_mut_call = "warn"
 # revision `tutti-buffers` pins, or their types do not unify.
 tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "898db6df32dca2a4058cda05138debe214450968", version = "0.1.0", default-features = false }
 tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "0ff6aa07ce3b47aff8c9daa6374da4c527e5d0e4", version = "0.1.0", default-features = false }
+# The mathematical functions that `core` does not have.
+libm = "0.2.15"
 # `no_std`: the `Error` derive of the crates' error types, with core's `Error`.
 thiserror = { version = "2", default-features = false }
 # The compression of FLAC frames. The default features add threads, logging and `serde`.

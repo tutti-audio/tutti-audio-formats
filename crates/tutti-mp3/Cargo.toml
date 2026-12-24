@@ -7,14 +7,21 @@ description = "Decoding of MP3 files"
 readme = "README.md"
 license.workspace = true
 repository.workspace = true
-keywords = ["audio", "mp3", "mpeg", "decoder"]
-categories = ["multimedia::audio", "multimedia::encoding", "compression"]
+keywords = ["audio", "mp3", "mpeg", "decoder", "no_std"]
+categories = ["multimedia::audio", "multimedia::encoding", "compression", "no-std"]
 exclude = ["tests/"]
 
 [lints]
 workspace = true
 
+[features]
+default = ["std"]
+# Reading from `std::io`, and the mathematical functions of `std`.
+std = []
+
 [dependencies]
+# The mathematical functions without `std`.
+libm.workspace = true
 # The channel map and the buffers a file is decoded to.
 tutti-buffers.workspace = true
 # `Frame`, `Samples` and `SampleRate`.
