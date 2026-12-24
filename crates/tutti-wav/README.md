@@ -32,7 +32,7 @@ assert_eq!(read, AnyAudioBuf::from(audio));
 - **Sample formats:** `u8`, `i16`, `I24`, `i32`, `f32` and `f64`. Compressed formats are not supported.
 - **Channel maps:** speakers in the order of the WAV channel mask, `ChannelMap::Discrete`, and full-sphere Furse-Malham ambisonics of order 1 to 3. Other channel maps return an error, including `SoundSystem::Surround71`, which has its side speakers before its back speakers. Ambisonic files should have the extension `.amb`.
 - **Sample rates:** whole numbers of hertz.
-- **File size:** up to 4 GiB. RF64 is not supported.
+- **File size:** up to 4 GiB when encoding. Larger files can be decoded in the RF64 and BW64 variants of the format.
 
 WAV does not define the speakers of a plain PCM file with more than two channels, so these files are decoded as `ChannelMap::Discrete`.
 
@@ -41,6 +41,8 @@ WAV does not define the speakers of a plain PCM file with more than two channels
 - [Multimedia Programming Interface and Data Specifications 1.0](https://www.mmsp.ece.mcgill.ca/Documents/AudioFormats/WAVE/Docs/riffmci.pdf) (1991): the RIFF structure and PCM format. Wave lists (`wavl`) are not supported.
 - [New Multimedia Data Types and Data Techniques](https://www.mmsp.ece.mcgill.ca/Documents/AudioFormats/WAVE/Docs/RIFFNEW.pdf) (1994): the `fact` and `smpl` chunks.
 - [Multiple Channel Audio Data and WAVE Files](https://learn.microsoft.com/en-us/previous-versions/windows/hardware/design/dn653308(v=vs.85)): `WAVE_FORMAT_EXTENSIBLE` and the channel mask.
+- [MBWF / RF64: An Extended File Format for Audio](https://tech.ebu.ch/docs/tech/tech3306v1_1.pdf) (EBU Tech 3306, 2009): files over 4 GiB.
+- [Recommendation ITU-R BS.2088](https://www.itu.int/rec/R-REC-BS.2088): the BW64 variant. Only its `ds64` chunk is read, by the rules of RF64.
 - File Format for B-Format, by Martin Leese (2005): ambisonics.
 
 ## License
