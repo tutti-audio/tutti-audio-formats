@@ -10,7 +10,9 @@ use crate::byte_reader::ByteReader;
 use crate::frame_decoder::{FrameDecoder, MAX_RESERVOIR_LEN};
 use crate::frame_index::{FrameIndex, IndexError, StartError};
 use crate::header::{GRANULE_LEN, Header};
+use crate::id3v1::ID3V1_LEN;
 use crate::io::{self, Read, Seek};
+use crate::{Id3v1Tag, Id3v2Tag};
 
 /// The number of granules that affect the samples of the next one.
 ///
@@ -328,6 +330,75 @@ impl<R: Read + Seek> Decoder<R> {
         Ok(())
     }
 
+    /// Reads the ID3v2 tag, which contains the title, the artist, pictures and other information.
+    ///
+    /// Returns `None` if the file has none. If it has several, this is the first one before the
+    /// audio, or the last one after it. Tags of version 2.2 to 2.4 are supported.
+    /// Also returns `None` if the tag has version 2.2 and is compressed as a whole, because the
+    /// specification requires to ignore it.
+    ///
+    /// The [`position`](Self::position) does not change.
+    ///
+    /// # Errors
+    ///
+    /// Returns `DecodeError::Io` if the file cannot be read. Can return
+    /// [`DecodeError::InvalidData`] if the reader of [`with_reader`](Self::with_reader) contains a
+    /// different file.
+    ///
+    /// Invalid data in the tag is not an error. The [`faults`](Id3v2Tag::faults) of the tag list the
+    /// frames that are left out, and [`Id3v2Contents::Other`](crate::Id3v2Contents::Other) has the
+    /// contents of frames that cannot be parsed.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use std::fs::File;
+    ///
+    /// use tutti_mp3::Decoder;
+    ///
+    /// let mut decoder = Decoder::new(File::open("music.mp3")?)?;
+    /// if let Some(tag) = decoder.id3v2_tag()? {
+    ///     println!("Title: {}", tag.text(*b"TIT2").unwrap_or("unknown"));
+    ///     println!("Artist: {}", tag.text(*b"TPE1").unwrap_or("unknown"));
+    /// }
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn id3v2_tag(&mut self) -> Result<Option<Id3v2Tag>, DecodeError> {
+        let Some(range) = self.index.id3.second_version.clone() else {
+            return Ok(None);
+        };
+        let tag = self.read_tag(range)?;
+        if !tag.starts_with(b"ID3") {
+            return Err(CHANGED);
+        }
+        Ok(Id3v2Tag::parse(tag))
+    }
+
+    /// Reads the ID3v1 tag, which contains the title, the artist and other short texts.
+    ///
+    /// Returns `None` if the file has none. The [`position`](Self::position) does not change.
+    ///
+    /// # Errors
+    ///
+    /// Returns `DecodeError::Io` if the file cannot be read. Can return
+    /// [`DecodeError::InvalidData`] if the reader of [`with_reader`](Self::with_reader) contains a
+    /// different file.
+    pub fn id3v1_tag(&mut self) -> Result<Option<Id3v1Tag>, DecodeError> {
+        let Some(start) = self.index.id3.first_version else {
+            return Ok(None);
+        };
+        let tag = self.read_tag(start..start + ID3V1_LEN as u64)?;
+        let tag = tag.as_array().and_then(Id3v1Tag::parse);
+        tag.ok_or(CHANGED).map(Some)
+    }
+
+    /// Reads the bytes of a tag, whose size is not limited to that of an MP3 frame.
+    fn read_tag(&mut self, range: Range<u64>) -> Result<&[u8], DecodeError> {
+        let len = usize::try_from(range.end - range.start).map_err(|_| CHANGED)?;
+        self.reader.seek(range.start)?;
+        self.reader.fill(len)?.get(..len).ok_or(CHANGED)
+    }
+
     /// Returns the position in the samples of all MP3 frames.
     fn sample_position(&self) -> u64 {
         self.position
@@ -402,13 +473,15 @@ impl<R: Read + Seek> Decoder<R> {
     }
 }
 
+/// The error for a reader with other contents than when the file was opened.
+const CHANGED: DecodeError = DecodeError::InvalidData("the file has changed");
+
 /// Reads an MP3 frame.
 fn read_frame<'a, R: Read + Seek>(
     reader: &'a mut ByteReader<R>,
     index: &FrameIndex,
     frame: usize,
 ) -> Result<(Header, &'a [u8]), DecodeError> {
-    const CHANGED: DecodeError = DecodeError::InvalidData("the file has changed");
     let range = index.range(frame);
     let len = (range.end - range.start) as usize;
     reader.seek(range.start)?;

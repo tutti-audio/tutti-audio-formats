@@ -42,6 +42,50 @@ impl Seek for TestReader<'_> {
     }
 }
 
+/// After an error while a tag is read, the tag and the samples can still be read.
+#[test]
+fn reader_errors_in_tags() {
+    // The tags are far from the frames that are decoded, so that they are not in memory.
+    let audio = Format {
+        bit_rate: 14,
+        ..Format::DEFAULT
+    }
+    .random_file(100);
+    let mut last_tag = [0; 128];
+    last_tag[..3].copy_from_slice(b"TAG");
+    let first_tag = b"ID3\x03\0\0\0\0\0\x0CTIT2\0\0\0\x02\0\0\0a";
+    let file = [&first_tag[..], &audio, &last_tag].concat();
+    let errors_in = Cell::new(usize::MAX);
+    let reader = TestReader {
+        file: Cursor::new(&file),
+        errors_in: &errors_in,
+    };
+    let mut decoder = Decoder::new(reader).unwrap();
+    let position = Frame::new(50_000);
+    decoder.seek(position).unwrap();
+    // Reading a tag needs a seek and at least one read.
+    for count in [0, 1] {
+        errors_in.set(count);
+        assert!(matches!(decoder.id3v2_tag(), Err(DecodeError::Io(_))));
+        errors_in.set(count);
+        assert!(matches!(decoder.id3v1_tag(), Err(DecodeError::Io(_))));
+        errors_in.set(usize::MAX);
+        assert_eq!(decoder.position(), position);
+    }
+    let tag = decoder.id3v2_tag().unwrap().unwrap();
+    assert_eq!(tag.text(*b"TIT2"), Some("a"));
+    assert!(decoder.id3v1_tag().unwrap().is_some());
+    let (samples, error) = decode_with(&mut decoder, 500);
+    assert!(error.is_none());
+    let expected = decode(&file);
+    let start = expected.len() - samples.len();
+    assert_eq!(
+        start as u64,
+        position.get() * u64::from(u16::from(decoder.spec().channels.channels()))
+    );
+    assert!(samples == expected[start..]);
+}
+
 /// After an error of the reader, decoding continues with the same samples.
 #[test]
 fn reader_errors() {

@@ -6,6 +6,7 @@ Decoding of MP3 files (MPEG Audio Layer III), as part of [Tutti](https://github.
 - **Streaming:** samples can be decoded in blocks of any size, and the block size does not change the result.
 - **Exact seeking:** decoding from any position returns the same samples as decoding the whole file.
 - **Exact length:** the samples that an encoder added at the start and the end are removed, if the file states their number in the tag of LAME.
+- **Tags:** `Decoder::id3v2_tag` and `Decoder::id3v1_tag` return the title, artist, pictures and other information.
 - **Errors instead of wrong samples:** a file that is invalid or incomplete returns an error after the frames before the damage.
 
 ## Example
@@ -43,7 +44,7 @@ The same code also works with `std`, for example if another crate enables the fe
 - **Sample rates:** 8 kHz to 48 kHz. This includes MPEG-1, MPEG-2, and the MPEG-2.5 extension.
 - **Channels:** mono and stereo. Two independent channels, such as two languages, are also decoded as stereo.
 - **Bit rates:** constant, variable, and free format.
-- **Tags:** the `Xing` and `Info` tags of encoders are used. `VBRI`, ID3, APE and Lyrics3 tags are skipped.
+- **Tags:** the `Xing` and `Info` tags of encoders are used. ID3 tags of the versions 1, 1.1, 2.2, 2.3 and 2.4 can be read, except for those that are compressed or encrypted. `VBRI`, APE and Lyrics3 tags are skipped.
 
 **Not supported:** encoding, Layers I and II, and files whose sample rate or channel count changes. They return an error.
 
@@ -61,6 +62,7 @@ Opening a file reads all of it to find the frames, because the format has no rel
 
 - ISO/IEC 11172-3:1993 (MPEG-1 Audio).
 - ISO/IEC 13818-3:1998 (MPEG-2 Audio, lower sample rates).
+- ID3 tags: [version 1](https://id3.org/ID3v1), [2.2](https://id3.org/id3v2-00), [2.3](https://id3.org/id3v2.3.0) and [2.4](https://id3.org/id3v2.4.0-structure) with its [frames](https://id3.org/id3v2.4.0-frames).
 
 ## License
 

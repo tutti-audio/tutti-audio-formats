@@ -3,6 +3,7 @@
 mod decode_files;
 mod decode_frames;
 mod frame;
+mod id3;
 mod invalid_files;
 mod long_codes;
 #[cfg(feature = "std")]
