@@ -44,7 +44,7 @@ tutti-wav = { version = "0.1", default-features = false }
 ## Supported files
 
 - **Sample formats:** `u8`, `i16`, `I24`, `i32`, `f32` and `f64`. Compressed formats are not supported.
-- **Channel maps:** speakers in the order of the WAV channel mask, `ChannelMap::Discrete`, and full-sphere Furse-Malham ambisonics of order 1 to 3. Other channel maps return an error, including `SoundSystem::Surround71`, which has its side speakers before its back speakers. Ambisonic files should have the extension `.amb`.
+- **Channel maps:** speakers in the order of the WAV channel mask, `ChannelMap::Discrete`, and Furse-Malham ambisonics up to third order, also with fewer or no vertical components. Other channel maps return an error, including `SoundSystem::Surround71`, which has its side speakers before its back speakers. Ambisonic files should have the extension `.amb`.
 - **Sample rates:** whole numbers of hertz.
 - **File size:** up to 4 GiB, or more in the RF64 variant of the format, which `Encoder::new_rf64` encodes. BW64 files can be decoded.
 
@@ -58,7 +58,7 @@ WAV does not define the speakers of a plain PCM file with more than two channels
 - [MBWF / RF64: An Extended File Format for Audio](https://tech.ebu.ch/docs/tech/tech3306v1_1.pdf) (EBU Tech 3306, 2009): files over 4 GiB.
 - [Specification of the Broadcast Wave Format](https://tech.ebu.ch/docs/tech/tech3285.pdf) (EBU Tech 3285 version 2, 2011): the `bext` chunk.
 - [Recommendation ITU-R BS.2088](https://www.itu.int/rec/R-REC-BS.2088): the BW64 variant. Only its `ds64` chunk is read, by the rules of RF64.
-- File Format for B-Format, by Martin Leese (2005): ambisonics.
+- [The AMB Ambisonic File Format](https://web.archive.org/web/20130522012313/http://people.bath.ac.uk/masrwd/bformat.html), by Richard Dobson: ambisonics.
 
 ## License
 
