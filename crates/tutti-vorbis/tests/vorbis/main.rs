@@ -1,5 +1,6 @@
 //! Tests of the decoder.
 
+mod comments;
 mod decode_files;
 mod decode_packets;
 mod encode;
