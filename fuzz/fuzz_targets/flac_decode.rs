@@ -6,14 +6,14 @@ use std::io::Cursor;
 
 use libfuzzer_sys::fuzz_target;
 use tutti_audio_formats_fuzz::{
-    check_decoder, check_decoder_without_seeking, has_repeated_frames, repair_flac,
+    check_decoder, check_decoder_without_seeking, has_overlapping_frames, repair_flac,
 };
 use tutti_buffers::{AudioBuf, I24, InterleavedMut, Sample, SampleFormat};
 use tutti_flac::{Decoder, EncoderOptions};
 use tutti_units::SampleRate;
 
 fn check(file: &[u8]) {
-    if has_repeated_frames(file) {
+    if has_overlapping_frames(file) {
         check_decoder_without_seeking::<Decoder<_>>(file);
     } else {
         check_decoder::<Decoder<_>>(file);

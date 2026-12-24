@@ -90,6 +90,8 @@ jobs:
           tool: cargo-fuzz
       - run: rustup toolchain install
         working-directory: fuzz
+      - run: cargo test --lib --locked
+        working-directory: fuzz
       - run: |
           for target in fuzz/fuzz_targets/*.rs; do
             fuzz/run.sh "$(basename "$target" .rs)" 20
