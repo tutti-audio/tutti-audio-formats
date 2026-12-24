@@ -339,7 +339,7 @@ fn read_array<const N: usize>(bytes: &[u8], offset: u64) -> Result<[u8; N], Head
     Ok(core::array::from_fn(|index| slice[index]))
 }
 
-fn read_u16(bytes: &[u8], offset: usize) -> u16 {
+pub(crate) fn read_u16(bytes: &[u8], offset: usize) -> u16 {
     u16::from_be_bytes([bytes[offset], bytes[offset + 1]])
 }
 
