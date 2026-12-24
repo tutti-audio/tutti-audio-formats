@@ -1,0 +1,27 @@
+[package]
+name = "tutti-mp3"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Decoding of MP3 files"
+readme = "README.md"
+license.workspace = true
+repository.workspace = true
+keywords = ["audio", "mp3", "mpeg", "decoder"]
+categories = ["multimedia::audio", "multimedia::encoding", "compression"]
+exclude = ["tests/"]
+
+[lints]
+workspace = true
+
+[dependencies]
+# The channel map and the buffers a file is decoded to.
+tutti-buffers.workspace = true
+# `Frame`, `Samples` and `SampleRate`.
+tutti-units.workspace = true
+thiserror.workspace = true
+
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]

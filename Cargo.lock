@@ -515,6 +515,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-mp3"
+version = "0.1.0"
+dependencies = [
+ "thiserror",
+ "tutti-buffers",
+ "tutti-units",
+]
+
+[[package]]
 name = "tutti-rt-metrics"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-rt?rev=761d4eda99a6a15ce1bc90d7bb3a81caec7ae237#761d4eda99a6a15ce1bc90d7bb3a81caec7ae237"
