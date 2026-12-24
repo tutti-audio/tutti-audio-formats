@@ -209,3 +209,8 @@ pub(crate) fn read_u32(bytes: &[u8], offset: usize) -> u32 {
 pub(crate) fn read_u64(bytes: &[u8], offset: usize) -> u64 {
     u64::from(read_u32(bytes, offset)) | u64::from(read_u32(bytes, offset + 4)) << 32
 }
+
+/// Returns the bytes before the first null character.
+pub(crate) fn until_null(text: &[u8]) -> &[u8] {
+    text.split(|byte| *byte == 0).next().unwrap_or_default()
+}

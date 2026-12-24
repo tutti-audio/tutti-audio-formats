@@ -5,6 +5,7 @@
 
 extern crate alloc;
 
+mod broadcast;
 mod channel_layout;
 mod chunk;
 mod decoder;
@@ -15,6 +16,9 @@ mod instrument;
 mod markers;
 mod sample;
 
+pub use broadcast::{
+    BroadcastError, BroadcastExtension, BroadcastFault, Date, Loudness, LoudnessKind, Time,
+};
 pub use decoder::{DecodeError, Decoder};
 pub use encoder::{EncodeError, Encoder, HeaderBytes, SpecError};
 pub use file::{decode, encode};

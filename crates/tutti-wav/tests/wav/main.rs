@@ -1,5 +1,6 @@
 //! Integration tests for `tutti-wav`.
 
+mod broadcast;
 mod channel_layout;
 mod encoded_header;
 mod hound;

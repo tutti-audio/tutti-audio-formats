@@ -175,8 +175,20 @@ macro_rules! file_check {
     };
 }
 
+/// Checks the parts of `file` and encodes its samples again, if it can be decoded.
+pub fn check_wav_file(file: &[u8]) {
+    if let Ok(Some(extension)) = tutti_wav::BroadcastExtension::parse(file) {
+        assert!(
+            extension
+                .date
+                .is_none_or(|date| date.year <= 9999 && date.day <= 31)
+        );
+    }
+    check_wav_samples(file);
+}
+
 file_check!(
-    check_wav_file,
+    check_wav_samples,
     tutti_wav,
     |instrument: tutti_wav::Instrument| instrument.loops,
     [U8, I16, I24, I32, F32, F64]

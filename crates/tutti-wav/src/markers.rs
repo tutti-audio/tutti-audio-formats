@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 
 use tutti_units::{Frame, Samples};
 
-use crate::chunk::{Chunk, ChunkError, ChunkReader, is_wav, read_u32, read_u64};
+use crate::chunk::{Chunk, ChunkError, ChunkReader, is_wav, read_u32, read_u64, until_null};
 
 /// The size of a cue point, in bytes.
 const CUE_POINT_LEN: usize = 24;
@@ -375,9 +375,4 @@ fn parse_rf64_markers(
         markers.push(texts.into_marker(Frame::new(read_u64(entry, 4))));
     }
     markers
-}
-
-/// Returns the bytes before the first null character.
-fn until_null(text: &[u8]) -> &[u8] {
-    text.split(|byte| *byte == 0).next().unwrap_or_default()
 }
