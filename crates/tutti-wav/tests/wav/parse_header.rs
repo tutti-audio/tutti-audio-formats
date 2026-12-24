@@ -129,8 +129,8 @@ fn not_a_wav_file() {
 #[test]
 fn invalid_format_chunk() {
     let with = |fmt: Vec<u8>| parse_error(&wav_file(&[(b"fmt ", &fmt), (b"data", &[0; 8])]));
-    // A-law, 64-bit integers, 16-bit floats, and zero bits per sample.
-    for (format_tag, bits_per_sample) in [(6, 8), (1, 64), (3, 16), (1, 0)] {
+    // MP3, 64-bit integers, 16-bit floats, and zero bits per sample.
+    for (format_tag, bits_per_sample) in [(0x55, 8), (1, 64), (3, 16), (1, 0)] {
         assert_eq!(
             with(format_chunk(
                 format_tag,

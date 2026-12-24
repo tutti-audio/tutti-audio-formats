@@ -223,6 +223,11 @@ fn compare_samples(file: &[u8]) -> CompareResult {
             "FFmpeg changes the order of more than two Vorbis channels",
         ));
     }
+    if codec_name == "adpcm_ima_wav" && ffmpeg::version().starts_with("8.0") {
+        return Ok(Outcome::Skipped(
+            "FFmpeg 8.0 rounds IMA ADPCM differently than the specification",
+        ));
+    }
     let (reference, reference_errors) = reference.samples();
     let difference = own
         .iter()

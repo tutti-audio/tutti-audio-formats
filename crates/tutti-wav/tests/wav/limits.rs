@@ -143,7 +143,7 @@ fn block_shape_mismatch() {
     let decoder = Header::parse(&file).unwrap().decoder::<i16>().unwrap();
     let mut block = [7i16; 2];
     assert_eq!(
-        decoder.decode(&file[44..48], InterleavedMut::mono(&mut block)),
+        decoder.decode(Frame::ZERO, &file[44..48], InterleavedMut::mono(&mut block)),
         Err(DecodeError::ChannelCountMismatch {
             expected: ChannelCount::STEREO,
             found: ChannelCount::MONO
@@ -151,7 +151,7 @@ fn block_shape_mismatch() {
     );
     let stereo = InterleavedMut::new(&mut block, ChannelCount::STEREO).unwrap();
     assert_eq!(
-        decoder.decode(&file[44..47], stereo),
+        decoder.decode(Frame::ZERO, &file[44..47], stereo),
         Err(DecodeError::LengthMismatch {
             expected: 4,
             found: 3

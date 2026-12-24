@@ -70,6 +70,7 @@ impl ChunkRange {
 struct LargeSizes {
     file: u64,
     data: u64,
+    frames: u64,
     /// The identifiers and sizes of other chunks, sorted by identifier.
     ///
     /// Searching an unsorted table for every chunk would take minutes for a file made for that.
@@ -127,6 +128,7 @@ impl<'a> ChunkReader<'a> {
         reader.large_sizes = Some(LargeSizes {
             file: read_u64(fields, 0),
             data: read_u64(fields, 8),
+            frames: read_u64(fields, 16),
             table,
         });
         Ok(reader)
@@ -203,6 +205,11 @@ impl<'a> ChunkReader<'a> {
     pub(crate) fn stated_file_len(&self) -> u64 {
         self.size(read_u32(self.bytes, 4), |sizes| Some(sizes.file))
             .saturating_add(HEADER_LEN)
+    }
+
+    /// Returns the number of frames that the file states, where `stored` is that in the `fact` chunk.
+    pub(crate) fn stated_frames(&self, stored: u32) -> u64 {
+        self.size(stored, |sizes| Some(sizes.frames))
     }
 
     /// Returns the size that the 32-bit field `stored` stands for.

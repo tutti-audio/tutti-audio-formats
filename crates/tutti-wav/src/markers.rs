@@ -5,9 +5,9 @@ use alloc::vec::Vec;
 
 use tutti_units::{Frame, Samples};
 
-use crate::MetadataError;
 use crate::chunk::{ChunkError, ChunkRange, ChunkReader, is_wav, read_u32, read_u64, until_null};
 use crate::metadata::{check_text, encode_chunk};
+use crate::{Header, MetadataError};
 
 /// The size of a cue point, in bytes.
 const CUE_POINT_LEN: usize = 24;
@@ -188,8 +188,8 @@ impl Markers {
     ///
     /// Incomplete chunks after the stated end are ignored, except those of the markers.
     ///
-    /// The position of a cue point is its sample offset, which counts from the first sample in files
-    /// that are not compressed. The start of its chunk and block is for other files, and is ignored.
+    /// The position of a cue point is its sample offset, which counts from the first sample. In a
+    /// compressed file, it counts from the start of a block, whose position is also in the cue point.
     ///
     /// The text and purpose of a region (`ltxt`), files embedded for a marker (`file`), and the order
     /// in which to play the regions (`plst`) are not returned.
@@ -236,7 +236,11 @@ impl Markers {
         let markers = if let Some(contents) = rf64_markers {
             parse_rf64_markers(contents, &mut texts, &mut faults)
         } else {
-            let markers = parse_cue_points(cue_points.unwrap_or(&[0; 4]), &mut texts, &mut faults);
+            // The markers of a file with an invalid header are parsed as if it was not compressed.
+            let header = Header::parse(file).ok();
+            let header = header.filter(|header| header.compression().is_some());
+            let contents = cue_points.unwrap_or(&[0; 4]);
+            let markers = parse_cue_points(contents, header.as_ref(), &mut texts, &mut faults);
             faults.extend(texts.into_keys().map(MarkerFault::MissingMarker));
             markers
         };
@@ -321,8 +325,11 @@ fn set_first<T>(field: &mut Option<T>, value: T) -> bool {
 }
 
 /// Parses the contents of a `cue ` chunk, and removes the texts of its markers.
+///
+/// `header` is that of a compressed file.
 fn parse_cue_points(
     contents: &[u8],
+    header: Option<&Header>,
     texts: &mut BTreeMap<u32, Texts<'_>>,
     faults: &mut Vec<MarkerFault>,
 ) -> Vec<Marker> {
@@ -349,8 +356,13 @@ fn parse_cue_points(
             faults.push(MarkerFault::NotInSamples { id, chunk });
             continue;
         }
-        // The other fields are for compressed samples, several `data` chunks, and playlists.
-        markers.push(texts.into_marker(Frame::new(u64::from(read_u32(point, 20)))));
+        let block_start = header.map_or(0, |header| {
+            let block = u64::from(read_u32(point, 16)) / header.bytes_per_block();
+            block * header.frames_per_block().get() as u64
+        });
+        // The other fields are for several `data` chunks and playlists.
+        let position = block_start + u64::from(read_u32(point, 20));
+        markers.push(texts.into_marker(Frame::new(position)));
     }
     markers
 }

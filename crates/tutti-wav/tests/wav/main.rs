@@ -3,6 +3,7 @@
 mod broadcast;
 mod channel_layout;
 mod chunks;
+mod compression;
 mod encoded_header;
 mod hound;
 mod info;
