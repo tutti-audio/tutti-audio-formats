@@ -23,6 +23,7 @@ mod metadata;
 #[cfg(feature = "std")]
 mod reader;
 mod sample;
+mod segments;
 #[cfg(feature = "std")]
 mod writer;
 
@@ -43,5 +44,6 @@ pub use metadata::MetadataError;
 #[cfg(feature = "std")]
 pub use reader::{ReadError, Reader};
 pub use sample::WavSample;
+pub use segments::{Segment, Segments, segments};
 #[cfg(feature = "std")]
 pub use writer::{WriteError, Writer};

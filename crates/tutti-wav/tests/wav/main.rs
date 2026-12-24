@@ -16,6 +16,7 @@ mod parse_header;
 #[cfg(feature = "std")]
 mod reader;
 mod round_trip;
+mod segments;
 #[cfg(feature = "std")]
 mod writer;
 
