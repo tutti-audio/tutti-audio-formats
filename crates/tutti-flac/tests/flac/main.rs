@@ -10,9 +10,12 @@ mod decode_frames;
 #[cfg(feature = "std")]
 mod encoded_header;
 #[cfg(feature = "std")]
+mod encoder_options;
+#[cfg(feature = "std")]
 mod encoding;
 #[cfg(feature = "std")]
 mod limits;
+mod metadata;
 #[cfg(feature = "std")]
 mod readers;
 #[cfg(feature = "std")]

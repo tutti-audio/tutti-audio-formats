@@ -89,7 +89,7 @@ impl<W: Write + Seek, S: FlacSample> Writer<W, S> {
         Self::with_encoder(writer, Encoder::with_compression_level(spec, level)?)
     }
 
-    fn with_encoder(writer: W, encoder: Encoder<S>) -> Result<Self, WriteError> {
+    pub(crate) fn with_encoder(writer: W, encoder: Encoder<S>) -> Result<Self, WriteError> {
         let header = encoder.header();
         let mut output = Output {
             writer,

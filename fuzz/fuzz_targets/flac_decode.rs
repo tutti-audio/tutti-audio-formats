@@ -8,8 +8,9 @@ use libfuzzer_sys::fuzz_target;
 use tutti_audio_formats_fuzz::{
     check_decoder, check_decoder_without_seeking, has_repeated_frames, repair_flac,
 };
-use tutti_buffers::{I24, InterleavedMut, Sample, SampleFormat};
-use tutti_flac::Decoder;
+use tutti_buffers::{AudioBuf, I24, InterleavedMut, Sample, SampleFormat};
+use tutti_flac::{Decoder, EncoderOptions};
+use tutti_units::SampleRate;
 
 fn check(file: &[u8]) {
     if has_repeated_frames(file) {
@@ -19,6 +20,7 @@ fn check(file: &[u8]) {
     }
     compare_with_claxon(file);
     check_application_blocks(file);
+    check_metadata(file);
 }
 
 /// Checks that reading the application blocks does not change the next samples, and that the blocks
@@ -43,6 +45,32 @@ fn check_application_blocks(file: &[u8]) {
             return;
         }
     }
+}
+
+/// Checks that the metadata is the same after it is stored in a new file.
+fn check_metadata(file: &[u8]) {
+    let Ok(mut decoder) = Decoder::new(Cursor::new(file)) else {
+        return;
+    };
+    let fields = match decoder.vorbis_comment() {
+        Ok(Some(comment)) => comment.fields,
+        _ => Vec::new(),
+    };
+    let mut pictures = decoder.pictures().unwrap_or_default();
+    if fields.is_empty() && pictures.is_empty() {
+        return;
+    }
+    let mut options = EncoderOptions::new();
+    // Every decoded field is valid.
+    options.comment_fields(&fields).unwrap();
+    // The specification does not allow some of the pictures.
+    pictures.retain(|picture| options.picture(picture).is_ok());
+    let audio = AudioBuf::from_mono(SampleRate::HZ_48000, &[1i16]);
+    let encoded = options.encode(&audio).unwrap();
+    let mut decoder = Decoder::new(Cursor::new(&encoded)).unwrap();
+    let comment = decoder.vorbis_comment().unwrap();
+    assert_eq!(comment.map_or(Vec::new(), |comment| comment.fields), fields);
+    assert_eq!(decoder.pictures().unwrap(), pictures);
 }
 
 /// Checks that the samples are the same as those of another decoder, up to the first error of one.

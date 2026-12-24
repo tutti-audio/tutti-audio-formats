@@ -37,12 +37,16 @@ const MAX_RESERVED_SAMPLES: usize = 1 << 20;
 /// # Ok::<(), tutti_flac::EncodeError>(())
 /// ```
 #[cfg(feature = "std")]
-#[expect(
-    clippy::missing_panics_doc,
-    reason = "each block has the length of its frames, so no `expect` can fail"
-)]
 pub fn encode<S: FlacSample>(audio: &AudioBuf<S>) -> Result<Vec<u8>, EncodeError> {
-    let mut encoder = Encoder::<S>::new(audio.spec())?;
+    encode_with(Encoder::new(audio.spec())?, audio)
+}
+
+/// Encodes a buffer with an encoder that has not encoded anything.
+#[cfg(feature = "std")]
+pub(crate) fn encode_with<S: FlacSample>(
+    mut encoder: Encoder<S>,
+    audio: &AudioBuf<S>,
+) -> Result<Vec<u8>, EncodeError> {
     let mut file = encoder.header().as_bytes().to_vec();
     let channel_count = audio.channels();
     let frames = audio.frames().get();

@@ -1,9 +1,10 @@
 //! Encoding of the metadata before the first frame of a FLAC file.
 
 use crate::channel_layout::ChannelLayout;
+use crate::encoder_options::EncodedMetadata;
 use crate::frame_encoder::BLOCK_SIZE;
 use crate::metadata::{
-    SIGNATURE, SPEAKER_MASK_FIELD, STREAM_INFO, STREAM_INFO_LEN, VORBIS_COMMENT,
+    PICTURE, SIGNATURE, SPEAKER_MASK_FIELD, STREAM_INFO, STREAM_INFO_LEN, VORBIS_COMMENT,
 };
 use alloc::format;
 use alloc::vec::Vec;
@@ -61,15 +62,23 @@ pub(crate) struct Totals {
 }
 
 /// Encodes a header (RFC 9639, section 8).
-pub(crate) fn encode(format: Format, totals: Totals) -> HeaderBytes {
-    let vorbis_comment = match format.channel_layout {
-        ChannelLayout::Default => None,
-        ChannelLayout::SpeakerMask(mask) => Some(vorbis_comment(mask)),
-    };
+pub(crate) fn encode(format: Format, totals: Totals, metadata: &EncodedMetadata) -> HeaderBytes {
+    let vorbis_comment = vorbis_comment(format.channel_layout, metadata);
+    let pictures = metadata.pictures.iter().map(|picture| (PICTURE, picture));
+    let mut blocks = vorbis_comment
+        .iter()
+        .map(|comment| (VORBIS_COMMENT, comment))
+        .chain(pictures)
+        .peekable();
 
     let mut header = SIGNATURE.to_vec();
-    let is_last = if vorbis_comment.is_none() { 0x80 } else { 0 };
-    header.extend_from_slice(&[is_last | STREAM_INFO, 0, 0, STREAM_INFO_LEN]);
+    let is_last = |is_last| if is_last { 0x80 } else { 0 };
+    header.extend_from_slice(&[
+        is_last(blocks.peek().is_none()) | STREAM_INFO,
+        0,
+        0,
+        STREAM_INFO_LEN,
+    ]);
     // Every block has the same size, except for the last, which is not taken into account.
     header.extend_from_slice(&(BLOCK_SIZE as u16).to_be_bytes());
     header.extend_from_slice(&(BLOCK_SIZE as u16).to_be_bytes());
@@ -82,22 +91,34 @@ pub(crate) fn encode(format: Format, totals: Totals) -> HeaderBytes {
     header.extend_from_slice(&packed.to_be_bytes());
     header.extend_from_slice(&totals.checksum);
 
-    if let Some(contents) = vorbis_comment {
-        header.push(0x80 | VORBIS_COMMENT);
+    while let Some((block_type, contents)) = blocks.next() {
+        header.push(is_last(blocks.peek().is_none()) | block_type);
         header.extend_from_slice(&(contents.len() as u32).to_be_bytes()[1..]);
-        header.extend_from_slice(&contents);
+        header.extend_from_slice(contents);
     }
     HeaderBytes(header)
 }
 
-/// Returns a Vorbis comment that contains a speaker mask. Its integers are little-endian.
-fn vorbis_comment(speaker_mask: u32) -> Vec<u8> {
-    let field = format!("{SPEAKER_MASK_FIELD}=0x{speaker_mask:X}");
+/// Returns the contents of a Vorbis comment, or `None` if it has no fields.
+///
+/// Its integers are little-endian.
+fn vorbis_comment(layout: ChannelLayout, metadata: &EncodedMetadata) -> Option<Vec<u8>> {
+    let mask_field = match layout {
+        ChannelLayout::Default => None,
+        ChannelLayout::SpeakerMask(mask) => Some(format!("{SPEAKER_MASK_FIELD}=0x{mask:X}")),
+    };
+    let field_count = metadata.field_count + u32::from(mask_field.is_some());
+    if field_count == 0 {
+        return None;
+    }
     let mut contents = Vec::new();
     contents.extend_from_slice(&(VENDOR.len() as u32).to_le_bytes());
     contents.extend_from_slice(VENDOR.as_bytes());
-    contents.extend_from_slice(&1u32.to_le_bytes()); // The number of fields.
-    contents.extend_from_slice(&(field.len() as u32).to_le_bytes());
-    contents.extend_from_slice(field.as_bytes());
-    contents
+    contents.extend_from_slice(&field_count.to_le_bytes());
+    if let Some(field) = mask_field {
+        contents.extend_from_slice(&(field.len() as u32).to_le_bytes());
+        contents.extend_from_slice(field.as_bytes());
+    }
+    contents.extend_from_slice(&metadata.fields);
+    Some(contents)
 }
