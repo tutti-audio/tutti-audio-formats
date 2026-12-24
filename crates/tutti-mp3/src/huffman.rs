@@ -1,0 +1,181 @@
+//! Reading of the values in a spectrum.
+
+use crate::bit_reader::BitReader;
+use crate::header::GRANULE_LEN;
+use crate::huffman_codes::{
+    CODES_1, CODES_2, CODES_3, CODES_5, CODES_6, CODES_7, CODES_8, CODES_9, CODES_10, CODES_11,
+    CODES_12, CODES_13, CODES_15, CODES_16, CODES_24, Codes, QUADS_0, QUADS_1,
+};
+use crate::side_info::Granule;
+
+/// The number of bits that are decoded with one table access.
+const TABLE_BITS: u32 = 9;
+/// The largest value that has a code. Larger ones are stored with additional bits.
+const MAX_CODE_VALUE: u16 = 15;
+
+/// The number of additional bits of the tables from 16, all of which use one of two codes.
+const EXTRA_BITS: [u32; 16] = [1, 2, 3, 4, 6, 8, 10, 13, 4, 5, 6, 7, 8, 9, 11, 13];
+
+/// A Huffman code.
+#[derive(Debug)]
+struct CodeTable {
+    /// The length and the value of the code at the start of each sequence of `TABLE_BITS` bits, or
+    /// a length of 0 if it is longer.
+    short_codes: Vec<(u8, u8)>,
+    /// The first bits, the length and the value of each code in ascending order.
+    codes: Vec<(u32, u8, u8)>,
+}
+
+impl CodeTable {
+    fn new(lens: Codes) -> Self {
+        let mut codes = Vec::with_capacity(lens.len());
+        let mut start = 0u32;
+        for &(len, value) in lens {
+            codes.push((start, len, value));
+            start = start.wrapping_add(1 << (32 - len));
+        }
+        debug_assert_eq!(start, 0, "the codes are complete");
+        let mut table = Self {
+            short_codes: Vec::new(),
+            codes,
+        };
+        table.short_codes = (0..1u32 << TABLE_BITS)
+            .map(|index| {
+                let (len, value) = table.search(index << (32 - TABLE_BITS));
+                let is_short = u32::from(len) <= TABLE_BITS;
+                if is_short { (len, value) } else { (0, 0) }
+            })
+            .collect();
+        table
+    }
+
+    /// Returns the length and the value of the code at the start of `bits`.
+    fn search(&self, bits: u32) -> (u8, u8) {
+        let index = self.codes.partition_point(|&(start, ..)| start <= bits);
+        let (_, len, value) = self.codes[index - 1];
+        (len, value)
+    }
+
+    /// Takes a code from the start of `next`, and returns its value and the number of used bits.
+    #[inline(always)]
+    fn take(&self, next: &mut u32) -> (u8, u32) {
+        let (mut len, mut value) = self.short_codes[(*next >> (32 - TABLE_BITS)) as usize];
+        if len == 0 {
+            (len, value) = self.search(*next);
+        }
+        *next <<= len;
+        (value, len.into())
+    }
+}
+
+/// The Huffman codes of all tables.
+#[derive(Debug)]
+pub(crate) struct HuffmanDecoder {
+    /// The codes of pairs of values.
+    pair_tables: Vec<CodeTable>,
+    /// The codes that state which of four values are not zero.
+    quad_tables: [CodeTable; 2],
+}
+
+impl HuffmanDecoder {
+    pub(crate) fn new() -> Self {
+        let codes = [
+            CODES_1, CODES_2, CODES_3, CODES_5, CODES_6, CODES_7, CODES_8, CODES_9, CODES_10,
+            CODES_11, CODES_12, CODES_13, CODES_15, CODES_16, CODES_24,
+        ];
+        Self {
+            pair_tables: codes.into_iter().map(CodeTable::new).collect(),
+            quad_tables: [QUADS_0, QUADS_1].map(CodeTable::new),
+        }
+    }
+
+    /// Reads the spectrum of a granule, which ends at the bit position `end`, and returns the
+    /// number of values. The rest of `values` is zero.
+    pub(crate) fn read(
+        &self,
+        bits: &mut BitReader<'_>,
+        end: usize,
+        granule: &Granule,
+        values: &mut [i16; GRANULE_LEN],
+    ) -> Result<usize, &'static str> {
+        let mut start = 0;
+        for (region, &number) in granule.tables.iter().enumerate() {
+            let region_end = granule.region_ends.get(region).copied();
+            let region_end = region_end.unwrap_or(GRANULE_LEN).min(granule.paired_len);
+            let region = &mut values[start.min(region_end)..region_end];
+            start = region_end.max(start);
+            let (table, extra_bits) = match number {
+                _ if region.is_empty() => continue,
+                0 => {
+                    region.fill(0);
+                    continue;
+                }
+                4 | 14 => return Err("a granule has an invalid Huffman table"),
+                1..4 => (number - 1, 0),
+                5..14 => (number - 2, 0),
+                15 => (12, 0),
+                16..24 => (13, EXTRA_BITS[usize::from(number) - 16]),
+                _ => (14, EXTRA_BITS[usize::from(number) - 16]),
+            };
+            let table = &self.pair_tables[usize::from(table)];
+            for pair in region.as_chunks_mut::<2>().0 {
+                // A code has up to 19 bits, so that it fits together with the signs.
+                let mut next = bits.peek();
+                let (codes, code_len) = table.take(&mut next);
+                let codes = [codes >> 4, codes & 15].map(u16::from);
+                if extra_bits > 0 && codes.contains(&MAX_CODE_VALUE) {
+                    bits.skip(code_len);
+                    for (output, mut value) in pair.iter_mut().zip(codes) {
+                        if value == MAX_CODE_VALUE {
+                            value += bits.read(extra_bits) as u16;
+                        }
+                        let (value, sign_len) = take_sign(&mut bits.peek(), value);
+                        *output = value;
+                        bits.skip(sign_len);
+                    }
+                    continue;
+                }
+                let (first, first_len) = take_sign(&mut next, codes[0]);
+                let (second, second_len) = take_sign(&mut next, codes[1]);
+                *pair = [first, second];
+                bits.skip(code_len + first_len + second_len);
+            }
+        }
+        if bits.position() > end {
+            return Err("a granule has too few bits");
+        }
+
+        let table = &self.quad_tables[usize::from(granule.has_second_quad_table)];
+        while start + 4 <= GRANULE_LEN && bits.position() < end {
+            let mut next = bits.peek();
+            let (code, mut len) = table.take(&mut next);
+            let mut quad = [0; 4];
+            for (index, output) in quad.iter_mut().enumerate() {
+                let (value, sign_len) = take_sign(&mut next, u16::from(code >> (3 - index) & 1));
+                *output = value;
+                len += sign_len;
+            }
+            bits.skip(len);
+            // Some encoders store a part of a group, which is ignored.
+            if bits.position() > end {
+                break;
+            }
+            values[start..start + 4].copy_from_slice(&quad);
+            start += 4;
+        }
+        values[start..].fill(0);
+        Ok(start)
+    }
+}
+
+/// Takes the sign of a value from the start of `next`, and returns the signed value and the number of
+/// used bits. A value of zero has no sign.
+///
+/// This has no branches, because the processor cannot predict the signs.
+#[inline(always)]
+fn take_sign(next: &mut u32, value: u16) -> (i16, u32) {
+    let len = u32::from(value != 0);
+    let mask = -((*next >> 31 & len) as i16);
+    *next <<= len;
+    ((value as i16 ^ mask) - mask, len)
+}

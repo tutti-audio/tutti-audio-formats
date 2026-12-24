@@ -1,0 +1,51 @@
+# tutti-mp3
+
+Decoding of MP3 files (MPEG Audio Layer III), as part of [Tutti](https://github.com/tutti-audio), a Rust audio stack.
+
+- **Any storage:** the decoder reads from any `Read + Seek`.
+- **Streaming:** samples can be decoded in blocks of any size, and the block size does not change the result.
+- **Exact seeking:** decoding from any position returns the same samples as decoding the whole file.
+- **Exact length:** the samples that an encoder added at the start and the end are removed, if the file states their number in the tag of LAME.
+- **Errors instead of wrong samples:** a file that is invalid or incomplete returns an error after the frames before the damage.
+
+## Example
+
+```rust,no_run
+let file = std::fs::read("music.mp3")?;
+let audio = tutti_mp3::decode(&file)?;
+println!("{} at {:?}", audio.frames(), audio.spec());
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+Use `Decoder` to decode a file in blocks or from any position.
+
+## Supported files
+
+- **Samples:** `f32`, which can be outside the range from -1 to 1. They are not clipped.
+- **Sample rates:** 8 kHz to 48 kHz. This includes MPEG-1, MPEG-2, and the MPEG-2.5 extension.
+- **Channels:** mono and stereo. Two independent channels, such as two languages, are also decoded as stereo.
+- **Bit rates:** constant, variable, and free format.
+- **Tags:** the `Xing` and `Info` tags of encoders are used. `VBRI`, ID3, APE and Lyrics3 tags are skipped.
+
+**Not supported:** encoding, Layers I and II, and files whose sample rate or channel count changes. They return an error.
+
+Opening a file reads all of it to find the frames, because the format has no reliable index. The decoder is part of this crate and is written in Rust without `unsafe` code.
+
+## Limits of the format
+
+- Most files have no checksums, so damage is only found if it makes the data invalid.
+- Only the tag of the encoder states the number of frames. With it, a file that is incomplete or is followed by another one returns an error. Without it, a file that ends between two frames is accepted, and so are several files without tags that follow each other.
+- Damage is only found when decoding a frame. `Decoder::frames` is `None` if the structure of the file is not complete, but not for other damage. The frames after the damage can be decoded after seeking past it.
+- A file that was cut from a longer one can start with frames whose data is missing. They are silent. Data before the first frame is ignored, up to 64 KiB, or 8 KiB if the headers do not state the bit rate. This includes a first frame that no other one follows.
+- The field for emphasis is ignored, as in other decoders. The samples are not corrected.
+
+## Specification
+
+- ISO/IEC 11172-3:1993 (MPEG-1 Audio).
+- ISO/IEC 13818-3:1998 (MPEG-2 Audio, lower sample rates).
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT) at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in this crate by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.
