@@ -8,7 +8,9 @@ use libfuzzer_sys::fuzz_target;
 use tutti_audio_formats_fuzz::{check_decoder, repair_ogg};
 use tutti_buffers::{AudioBuf, InterleavedMut};
 use tutti_units::SampleRate;
-use tutti_vorbis::{Decoder, EncoderOptions};
+use tutti_vorbis::{
+    CommentField, CommentHeader, Decoder, EncoderOptions, MetadataError, Picture, PictureKind,
+};
 
 /// Checks that the comments are the same after they are stored in a new file, and that reading them
 /// does not change the samples.
@@ -32,14 +34,41 @@ fn check_comments(file: &[u8]) {
     let Ok(comments) = comments else {
         return;
     };
+    check_pictures(&comments);
     let audio = AudioBuf::from_mono(SampleRate::HZ_48000, &[0.5]);
     let mut options = EncoderOptions::new();
-    let encoded = options
-        .comment_fields(&comments.fields)
-        .unwrap()
-        .encode(&audio);
+    let encoded = match options.comment_fields(&comments.fields) {
+        Ok(options) => options.encode(&audio),
+        Err(error) => {
+            // A file with several icons can be read, but not written.
+            assert!(
+                matches!(error, MetadataError::RepeatedIcon(kind) if count(&comments, kind) > 1)
+            );
+            return;
+        }
+    };
     let mut decoder = Decoder::new(Cursor::new(encoded.unwrap())).unwrap();
     assert_eq!(decoder.comment_header().unwrap().fields, comments.fields);
+}
+
+fn count(comments: &CommentHeader, kind: PictureKind) -> usize {
+    let pictures = comments.pictures().flatten();
+    pictures.filter(|picture| picture.kind == kind).count()
+}
+
+/// Checks that each picture that can be encoded is the same after it.
+fn check_pictures(comments: &CommentHeader) {
+    for picture in comments.pictures().flatten() {
+        let Ok(field) = CommentField::from_picture(&picture) else {
+            continue;
+        };
+        let header = CommentHeader {
+            vendor: String::new(),
+            fields: vec![field],
+        };
+        let pictures: Vec<Picture> = header.pictures().map(Result::unwrap).collect();
+        assert_eq!(pictures, [picture]);
+    }
 }
 
 fuzz_target!(|file: &[u8]| {

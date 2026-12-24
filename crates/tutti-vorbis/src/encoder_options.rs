@@ -6,17 +6,34 @@ use alloc::vec::Vec;
 use tutti_buffers::AudioBuf;
 
 use crate::comment_header::is_valid_name;
-use crate::{CommentField, EncodeError, Quality};
+use crate::picture::PICTURE_FIELD;
+use crate::{CommentField, EncodeError, Picture, PictureKind, Quality};
 
-/// An error returned when a file cannot store a comment field.
+/// An error returned when a file cannot store a comment field or a picture.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum MetadataError {
     /// The name of the field has a character that is `=`, `~` or not printable ASCII.
     #[error("the name {0:?} has a character that is `=`, `~` or not printable ASCII")]
     InvalidFieldName(String),
-    /// The fields, or one of them, need a number that is larger than a file can store.
-    #[error("the comment fields are too long")]
+    /// A picture has a media type that the format does not allow.
+    #[error("the media type {0:?} is not `image/png`, `image/jpeg`, `image/` or empty")]
+    InvalidMediaType(String),
+    /// A [`PngFileIcon`](PictureKind::PngFileIcon) has this media type, instead of `image/png`.
+    #[error("the icon has the media type {0:?} instead of `image/png`")]
+    IconNotPng(String),
+    /// A picture has the kind [`Reserved`](PictureKind::Reserved) with this number.
+    #[error("a picture of the kind `Reserved({0})` cannot be encoded")]
+    ReservedPictureKind(u32),
+    /// The URI of a picture has a character after U+00FF.
+    #[error("the URI {0:?} has a character after U+00FF")]
+    InvalidUri(String),
+    /// The fields have several icons of this kind.
+    #[error("there are several pictures of the kind {0:?}")]
+    RepeatedIcon(PictureKind),
+    /// The number of fields, or the size of a field, picture or description, is larger than a file
+    /// can store.
+    #[error("the metadata is too long")]
     TooLong,
 }
 
@@ -75,14 +92,25 @@ impl EncoderOptions {
     ///
     /// # Errors
     ///
-    /// Returns an error if a name is invalid, or if there are 2^32 fields or more, or a field has
-    /// 4 GiB or more. The options are then unchanged.
+    /// Returns an error if a name is invalid, if two pictures have the kind
+    /// [`PngFileIcon`](PictureKind::PngFileIcon) or two have [`FileIcon`](PictureKind::FileIcon), if
+    /// there are 2^32 fields or more, or if a field has 4 GiB or more. The options are then unchanged.
     pub fn comment_fields(&mut self, fields: &[CommentField]) -> Result<&mut Self, MetadataError> {
         let count = u32::try_from(fields.len()).map_err(|_| MetadataError::TooLong)?;
         let mut bytes = Vec::new();
+        let mut icons = Vec::new();
         for CommentField { name, contents } in fields {
             if !is_valid_name(name) {
                 return Err(MetadataError::InvalidFieldName(name.clone()));
+            }
+            if name.eq_ignore_ascii_case(PICTURE_FIELD)
+                && let Ok(Picture { kind, .. }) = Picture::parse(contents)
+                && matches!(kind, PictureKind::PngFileIcon | PictureKind::FileIcon)
+            {
+                if icons.contains(&kind) {
+                    return Err(MetadataError::RepeatedIcon(kind));
+                }
+                icons.push(kind);
             }
             let len = name.len() as u64 + 1 + contents.len() as u64;
             let len = u32::try_from(len).map_err(|_| MetadataError::TooLong)?;

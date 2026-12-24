@@ -29,7 +29,7 @@ let file = tutti_vorbis::encode(&audio, Quality::default())?;
 # Ok::<(), tutti_vorbis::EncodeError>(())
 ```
 
-It needs all samples at the same time. `EncoderOptions` also stores comments, such as the title and artist, and `Decoder::comment_header` returns those of a file.
+It needs all samples at the same time. `EncoderOptions` also stores comments, such as the title and artist, and `Decoder::comment_header` returns those of a file. A comment can also contain a picture, such as the cover of an album.
 
 Use `Decoder` to decode a file in blocks or from any position. `Decoder::with_reader` creates more decoders for the same file without reading it again, for example to decode its parts on several threads.
 
@@ -65,6 +65,7 @@ Opening a file reads all of it, because a page can only be checked with the ones
 
 - [Vorbis I specification](https://xiph.org/vorbis/doc/Vorbis_I_spec.html) (2020).
 - [RFC 3533: The Ogg Encapsulation Format Version 0](https://www.rfc-editor.org/rfc/rfc3533) (2003).
+- Pictures: [METADATA_BLOCK_PICTURE](https://wiki.xiph.org/VorbisComment#METADATA_BLOCK_PICTURE), [RFC 9639: FLAC](https://www.rfc-editor.org/rfc/rfc9639#section-8.8) (2024) and [RFC 4648: Base64](https://www.rfc-editor.org/rfc/rfc4648#section-4) (2006).
 
 ## License
 
