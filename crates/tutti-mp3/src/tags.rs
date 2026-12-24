@@ -22,6 +22,12 @@ const LYRICS_END_LEN: usize = 15;
 /// The maximum size of a Lyrics3v1 tag.
 const MAX_LYRICS_LEN: usize = 5120;
 
+/// Returns whether `bytes` are the start of a tag that can follow a frame.
+pub(crate) fn starts_with_tag(bytes: &[u8]) -> bool {
+    let names = [b"ID3", b"TAG", APE_NAME, LYRICS_NAME];
+    names.iter().any(|name| bytes.starts_with(name))
+}
+
 /// What follows the last frame of a part.
 pub(crate) struct AfterAudio {
     /// The position of the first byte that is not in a tag or padding.

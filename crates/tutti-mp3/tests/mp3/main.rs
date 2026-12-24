@@ -5,6 +5,7 @@ mod decode_frames;
 mod frame;
 mod id3;
 mod invalid_files;
+mod layers;
 mod long_codes;
 mod parts;
 #[cfg(feature = "std")]

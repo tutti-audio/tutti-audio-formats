@@ -76,6 +76,10 @@ Reference *reference_open(const uint8_t *bytes, size_t len, int *channels, int *
     const AVCodec *codec = NULL;
     reference->stream = av_find_best_stream(reference->format, AVMEDIA_TYPE_AUDIO, -1, -1, &codec, 0);
     if (reference->stream < 0 || !codec) goto fail;
+    // By default, these layers are decoded to 16-bit samples.
+    if (codec->id == AV_CODEC_ID_MP2) codec = avcodec_find_decoder_by_name("mp2float");
+    if (codec && codec->id == AV_CODEC_ID_MP1) codec = avcodec_find_decoder_by_name("mp1float");
+    if (!codec) goto fail;
     AVStream *stream = reference->format->streams[reference->stream];
     reference->codec = avcodec_alloc_context3(codec);
     if (!reference->codec) goto fail;

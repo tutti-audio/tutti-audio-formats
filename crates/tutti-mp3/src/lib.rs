@@ -10,6 +10,7 @@ extern crate std;
 #[cfg(feature = "std")]
 use std::io;
 
+mod allocation;
 mod bands;
 mod bit_reader;
 mod byte_reader;
@@ -33,6 +34,7 @@ mod scale_factors;
 mod side_info;
 mod slice_reader;
 mod stereo;
+mod subbands;
 mod synthesis;
 mod synthesis_window;
 mod tags;

@@ -19,7 +19,7 @@ fn decode_part(decoder: &mut Decoder<SliceReader<'_>>) -> (Vec<f32>, Option<Deco
 
 /// Asserts that a file has these parts, which are the same as in their own files.
 #[track_caller]
-fn assert_parts(file: &[u8], parts: &[&[u8]]) {
+pub(crate) fn assert_parts(file: &[u8], parts: &[&[u8]]) {
     let mut decoder = Decoder::new(SliceReader::new(file)).unwrap();
     for (index, part) in parts.iter().enumerate() {
         let expected = Decoder::new(SliceReader::new(part)).unwrap();
@@ -35,7 +35,7 @@ fn assert_parts(file: &[u8], parts: &[&[u8]]) {
 }
 
 /// Returns an ID3v2 tag with a title, and an ID3v1 tag with the same one.
-fn id3_tags(title: u8) -> (Vec<u8>, Vec<u8>) {
+pub(crate) fn id3_tags(title: u8) -> (Vec<u8>, Vec<u8>) {
     let second = [b"ID3\x04\0\0\0\0\0\x0CTIT2\0\0\0\x02\0\0\0", &[title][..]].concat();
     let mut first = [b"TAG", &[title][..]].concat();
     first.resize(128, 0);
@@ -299,25 +299,11 @@ fn parts_with_one_frame() {
         &[STEREO, &tag, &padding, &frame, &padding].concat(),
         &[STEREO, &frame],
     );
-}
-
-/// Another layer follows. The decoder stays in its part.
-#[test]
-fn part_with_another_layer() {
-    let mut other = Format::DEFAULT.random_file(3);
-    for frame in other.chunks_mut(Format::DEFAULT.frame_len()) {
-        frame[1] = 0xFD;
+    // The first part has one frame, and tags follow it.
+    let (second_version, first_version) = id3_tags(b'b');
+    for tag in [second_version, first_version] {
+        assert_parts(&[&frame, &tag, STEREO].concat(), &[&frame, STEREO]);
     }
-    let file = [STEREO, &other].concat();
-    let mut decoder = Decoder::new(SliceReader::new(&file)).unwrap();
-    decoder.seek(Frame::new(3000)).unwrap();
-    for _ in 0..2 {
-        assert!(!decoder.next_part().unwrap());
-        assert_eq!(decoder.position(), Frame::new(3000));
-    }
-    let (samples, error) = decode_with(&mut decoder, 700);
-    assert!(samples == decode(STEREO)[6000..]);
-    assert!(error.is_some());
 }
 
 #[test]

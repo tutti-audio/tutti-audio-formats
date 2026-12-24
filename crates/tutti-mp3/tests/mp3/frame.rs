@@ -5,13 +5,13 @@ const HEADER_LEN: usize = 4;
 
 /// Writes numbers with any number of bits, starting at the most significant bit.
 #[derive(Default)]
-struct BitWriter {
-    bytes: Vec<u8>,
-    len: usize,
+pub(crate) struct BitWriter {
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) len: usize,
 }
 
 impl BitWriter {
-    fn write(&mut self, value: u32, bits: u32) {
+    pub(crate) fn write(&mut self, value: u32, bits: u32) {
         for bit in (0..bits).rev() {
             if self.len.is_multiple_of(8) {
                 self.bytes.push(0);
@@ -276,7 +276,7 @@ impl Format {
             }
         }
         if self.has_checksum {
-            update_checksum(&mut frame, self.side_info_len());
+            update_checksum(&mut frame, self.side_info_len() * 8);
         }
         frame
     }
@@ -289,17 +289,15 @@ impl Format {
     }
 }
 
-/// Calculates the checksum of a frame one bit at a time.
-pub(crate) fn update_checksum(frame: &mut [u8], side_info_len: usize) {
+/// Calculates the checksum of the header of a frame and the next `bit_count` bits, one bit at a time.
+pub(crate) fn update_checksum(frame: &mut [u8], bit_count: usize) {
     let mut checksum = 0xFFFF_u16;
-    for byte in frame[2..4].iter().chain(&frame[6..6 + side_info_len]) {
-        for bit in (0..8).rev() {
-            let bit = u16::from(byte >> bit & 1);
-            let is_divided = checksum >> 15 != bit;
-            checksum <<= 1;
-            if is_divided {
-                checksum ^= 0x8005;
-            }
+    for position in (16..32).chain(48..48 + bit_count) {
+        let bit = u16::from(frame[position / 8] >> (7 - position % 8) & 1);
+        let is_divided = checksum >> 15 != bit;
+        checksum <<= 1;
+        if is_divided {
+            checksum ^= 0x8005;
         }
     }
     frame[4..6].copy_from_slice(&checksum.to_be_bytes());

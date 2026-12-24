@@ -240,7 +240,10 @@ fn compare_samples(file: &[u8]) -> CompareResult {
                 if difference <= max { max } else { difference }
             },
         );
-    let is_lossy = matches!(codec_name.as_str(), "mp3float" | "mp3" | "vorbis");
+    let is_lossy = matches!(
+        codec_name.as_str(),
+        "mp1float" | "mp2float" | "mp3float" | "mp3" | "vorbis"
+    );
     let tolerance = if is_lossy { TOLERANCE } else { 0.0 };
     let frames = own.len() / channel_count;
     let reference_frames = reference.len() / channel_count;

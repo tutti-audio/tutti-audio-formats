@@ -9,15 +9,16 @@ use tutti_units::{Frame, SampleRate, Samples};
 use crate::byte_reader::ByteReader;
 use crate::frame_decoder::{FrameDecoder, MAX_RESERVOIR_LEN};
 use crate::frame_index::{FrameIndex, IndexError, StartError};
-use crate::header::{GRANULE_LEN, Header};
+use crate::header::{Header, Layer};
 use crate::id3v1::ID3V1_LEN;
 use crate::io::{self, Read, Seek};
 use crate::{Id3v1Tag, Id3v2Tag};
 
-/// The number of granules that affect the samples of the next one.
+/// The number of samples to decode before a position, which affect the samples there.
 ///
-/// The filter contains the samples of one granule, whose blocks overlap with the one before.
-const PREVIOUS_GRANULES: usize = 2;
+/// The filter contains the samples of one granule of Layer III, whose blocks overlap with the one
+/// before. The other layers need fewer.
+const PREVIOUS_SAMPLES: u64 = 1152;
 
 /// An error returned when an MP3 file cannot be decoded.
 #[derive(Debug, thiserror::Error)]
@@ -27,12 +28,9 @@ pub enum DecodeError {
     #[error("reading the file failed")]
     #[cfg(feature = "std")]
     Io(#[from] io::Error),
-    /// The file is not an MP3 file.
+    /// The file is not a file of MPEG Audio Layer III (MP3), II or I.
     #[error("not an MP3 file")]
     NotMp3,
-    /// The file uses a feature that is not supported.
-    #[error("the file is not supported: {0}")]
-    Unsupported(&'static str),
     /// The file contains invalid data.
     #[error("the file is invalid: {0}")]
     InvalidData(&'static str),
@@ -76,7 +74,7 @@ impl From<io::Error> for DecodeError {
 /// frame, and each call to [`decode`](Self::decode) continues after the previous one.
 ///
 /// In this documentation, a frame is one sample of each channel. The frames of the MP3 format,
-/// which contain 576 or 1152 of them, are called MP3 frames.
+/// which contain 384, 576 or 1152 of them, are called MP3 frames, also in files of the other layers.
 ///
 /// # Examples
 ///
@@ -327,7 +325,7 @@ impl<R: Read + Seek> Decoder<R> {
     /// is none.
     ///
     /// MP3 files can be joined by appending one to another. A new part also starts where the channel
-    /// count, the sample rate or the version of the format changes. Each part has its own spec, number
+    /// count, the sample rate, the layer or the version of the format changes. Each part has its own spec, number
     /// of frames and tags, and positions count from its start. This method can be called at any
     /// position. It reads the next part to find the MP3 frames.
     ///
@@ -461,12 +459,12 @@ impl<R: Read + Seek> Decoder<R> {
     fn find_position(&mut self) -> Result<(), DecodeError> {
         let frame = usize::try_from(self.sample_position() / self.frame_len);
         let frame = frame.unwrap_or(usize::MAX).min(self.index.len());
-        let granule_count = self.index.header.granule_count();
-        let start = frame.saturating_sub(PREVIOUS_GRANULES.div_ceil(granule_count));
-        // The first of them can use the data of previous ones.
+        let start = frame.saturating_sub(PREVIOUS_SAMPLES.div_ceil(self.frame_len) as usize);
+        // The first of them can use the data of previous ones in Layer III.
+        let has_reservoir = self.index.header.layer == Layer::Third;
         let mut data_start = start;
         let mut data_len = 0;
-        while data_start > 0 && data_len < MAX_RESERVOIR_LEN {
+        while has_reservoir && data_start > 0 && data_len < MAX_RESERVOIR_LEN {
             data_start -= 1;
             let range = self.index.range(data_start);
             // The size of the checksum is not known here.
@@ -530,7 +528,6 @@ impl From<StartError> for DecodeError {
         match error {
             StartError::Io(error) => error.into(),
             StartError::NoFrames => Self::NotMp3,
-            StartError::OtherLayer => Self::Unsupported("the file is not Layer III"),
         }
     }
 }
@@ -551,7 +548,7 @@ fn spec(header: &Header) -> SignalSpec {
 
 /// Returns the number of samples of an MP3 frame.
 fn frame_len(header: &Header) -> u64 {
-    (header.granule_count() * GRANULE_LEN) as u64
+    header.sample_count() as u64
 }
 
 /// The error for a reader with other contents than when the file was opened.
@@ -567,7 +564,7 @@ fn read_frame<'a, R: Read + Seek>(
     let len = (range.end - range.start) as usize;
     reader.seek(range.start)?;
     let bytes = reader.fill(len)?.get(..len).ok_or(CHANGED)?;
-    let header = Header::parse(bytes).map_err(|_| CHANGED)?;
+    let header = Header::parse(bytes).ok_or(CHANGED)?;
     if !header.is_compatible(&index.header) || len < header.data_start() {
         return Err(CHANGED);
     }

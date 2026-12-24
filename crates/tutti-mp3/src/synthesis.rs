@@ -6,13 +6,12 @@ use core::f64::consts::PI;
 
 #[cfg(not(any(feature = "std", test)))]
 use crate::float::Float;
-use crate::header::GRANULE_LEN;
 use crate::synthesis_window::WINDOW;
 use crate::transform::{SUBBAND_COUNT, SUBBAND_LEN};
 
 /// The number of values that are added to the history for each group of 32 samples.
 const STEP_LEN: usize = 64;
-/// The number of values that are kept for the next granule.
+/// The number of values that are kept for the next samples.
 const HISTORY_LEN: usize = 15 * STEP_LEN;
 
 /// The coefficients of the filter.
@@ -65,28 +64,24 @@ impl SynthesisFilter {
         }
     }
 
-    /// Converts the samples of the subbands to 32 times as many samples.
-    pub(crate) fn synthesize(
+    /// Converts up to [`SUBBAND_LEN`] samples of each subband to 32 times as many samples.
+    pub(crate) fn synthesize<const LEN: usize>(
         &self,
-        subbands: &[[f32; SUBBAND_LEN]; SUBBAND_COUNT],
+        subbands: &[[f32; LEN]; SUBBAND_COUNT],
         history: &mut SynthesisHistory,
-        output: &mut [f32; GRANULE_LEN],
+        output: &mut [[f32; SUBBAND_COUNT]; LEN],
     ) {
+        const { assert!(LEN <= SUBBAND_LEN) }
         let values = &mut history.values;
-        values.copy_within(..HISTORY_LEN, SUBBAND_LEN * STEP_LEN);
+        values.copy_within(..HISTORY_LEN, LEN * STEP_LEN);
         let mut spectrum = *subbands;
         transform(
             &mut spectrum,
-            &mut [[0.0; SUBBAND_LEN]; SUBBAND_COUNT],
+            &mut [[0.0; LEN]; SUBBAND_COUNT],
             &self.factors,
         );
-        for (time, output) in output
-            .as_chunks_mut::<SUBBAND_COUNT>()
-            .0
-            .iter_mut()
-            .enumerate()
-        {
-            let start = (SUBBAND_LEN - 1 - time) * STEP_LEN;
+        for (time, output) in output.iter_mut().enumerate() {
+            let start = (LEN - 1 - time) * STEP_LEN;
             let values = &mut values[start..start + 16 * STEP_LEN];
             store(&spectrum, time, &mut values[..STEP_LEN]);
             *output = [0.0; SUBBAND_COUNT];
@@ -103,7 +98,11 @@ impl SynthesisFilter {
 }
 
 /// Stores the values of one time step. Half of them follow from the symmetry of the cosines.
-fn store(spectrum: &[[f32; SUBBAND_LEN]; SUBBAND_COUNT], time: usize, values: &mut [f32]) {
+fn store<const LEN: usize>(
+    spectrum: &[[f32; LEN]; SUBBAND_COUNT],
+    time: usize,
+    values: &mut [f32],
+) {
     let values: &mut [f32; STEP_LEN] = values.try_into().expect("the length is constant");
     for index in 0..16 {
         values[index] = spectrum[16 + index][time];
@@ -118,7 +117,11 @@ fn store(spectrum: &[[f32; SUBBAND_LEN]; SUBBAND_COUNT], time: usize, values: &m
 /// Calculates the discrete cosine transform of all time steps at once.
 ///
 /// Each step divides it into two transforms of half the size.
-fn transform(values: &mut [[f32; SUBBAND_LEN]], other: &mut [[f32; SUBBAND_LEN]], factors: &[f32]) {
+fn transform<const LEN: usize>(
+    values: &mut [[f32; LEN]],
+    other: &mut [[f32; LEN]],
+    factors: &[f32],
+) {
     let len = values.len();
     if len == 1 {
         return;
@@ -129,7 +132,7 @@ fn transform(values: &mut [[f32; SUBBAND_LEN]], other: &mut [[f32; SUBBAND_LEN]]
     let pairs = low.iter().zip(high.iter().rev());
     let outputs = sums.iter_mut().zip(differences.iter_mut());
     for (((low, high), (sum, difference)), factor) in pairs.zip(outputs).zip(&factors[half - 1..]) {
-        for time in 0..SUBBAND_LEN {
+        for time in 0..LEN {
             sum[time] = low[time] + high[time];
             difference[time] = (low[time] - high[time]) * factor;
         }
@@ -139,8 +142,8 @@ fn transform(values: &mut [[f32; SUBBAND_LEN]], other: &mut [[f32; SUBBAND_LEN]]
     transform(differences, second, factors);
     for index in 0..half {
         values[2 * index] = sums[index];
-        let next = differences.get(index + 1).copied().unwrap_or_default();
-        for time in 0..SUBBAND_LEN {
+        let next = differences.get(index + 1).copied().unwrap_or([0.0; LEN]);
+        for time in 0..LEN {
             values[2 * index + 1][time] = differences[index][time] + next[time];
         }
     }

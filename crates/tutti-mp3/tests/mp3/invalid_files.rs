@@ -46,15 +46,6 @@ fn other_formats() {
             Err(DecodeError::NotMp3)
         ));
     }
-    // Layer II.
-    let mut file = Format::DEFAULT.random_file(3);
-    for frame in file.chunks_mut(Format::DEFAULT.frame_len()) {
-        frame[1] = 0xFD;
-    }
-    assert!(matches!(
-        Decoder::new(SliceReader::new(&file)),
-        Err(DecodeError::Unsupported("the file is not Layer III"))
-    ));
 }
 
 /// Cutting a file at any position returns the frames before it, and then an error.
@@ -204,7 +195,7 @@ fn assert_configuration_is_invalid(format: Format, expected: &str, change: impl 
     let valid = decode(&file[..format.frame_len()]);
     let frame = &mut file[format.frame_len()..][..format.frame_len()];
     change(&mut frame[6..]);
-    update_checksum(frame, format.side_info_len());
+    update_checksum(frame, format.side_info_len() * 8);
     assert_invalid(&file, &valid, expected);
 }
 

@@ -14,62 +14,76 @@ pub(crate) enum Version {
     Mpeg25,
 }
 
-/// The header of a Layer III frame.
+/// A way to store the samples. Each layer compresses better than the one before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Layer {
+    First,
+    Second,
+    Third,
+}
+
+/// The header of a frame.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Header {
     pub(crate) version: Version,
+    pub(crate) layer: Layer,
     /// The index of the sample rate among those of the version.
     rate_index: usize,
     pub(crate) sample_rate: u32,
     pub(crate) has_checksum: bool,
     /// The number of bits per second, or `None` if it is not one of the standard ones.
-    bit_rate: Option<u32>,
+    pub(crate) bit_rate: Option<u32>,
     has_padding: bool,
     pub(crate) channel_count: usize,
-    /// Whether the channels are stored as their sum and difference.
+    /// The number of subbands in Layers I and II whose samples are stored for each channel.
+    pub(crate) separate_subbands: usize,
+    /// Whether the channels are stored as their sum and difference in Layer III.
     pub(crate) has_mid_side: bool,
-    /// Whether the upper part of the spectrum is only stored for one channel.
+    /// Whether the upper part of the spectrum is only stored for one channel in Layer III.
     pub(crate) has_intensity: bool,
 }
 
-/// An error returned when the bytes do not start with the header of a Layer III frame.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum HeaderError {
-    /// There is no header.
-    None,
-    /// The header of a different layer.
-    OtherLayer,
-}
-
 impl Header {
-    pub(crate) fn parse(bytes: &[u8]) -> Result<Self, HeaderError> {
-        let Some(&[first, second, third, fourth]) = bytes.first_chunk() else {
-            return Err(HeaderError::None);
-        };
+    /// Parses the header at the start of `bytes`, or returns `None` if there is none.
+    pub(crate) fn parse(bytes: &[u8]) -> Option<Self> {
+        let &[first, second, third, fourth] = bytes.first_chunk()?;
         if first != 0xFF || second & 0xE0 != 0xE0 {
-            return Err(HeaderError::None);
+            return None;
         }
         let version = match second >> 3 & 3 {
             0 => Version::Mpeg25,
             2 => Version::Mpeg2,
             3 => Version::Mpeg1,
-            _ => return Err(HeaderError::None),
+            _ => return None,
         };
-        let layer = second >> 1 & 3;
+        let layer = match second >> 1 & 3 {
+            1 => Layer::Third,
+            2 => Layer::Second,
+            3 => Layer::First,
+            _ => return None,
+        };
         let bit_rate_index = usize::from(third >> 4);
         let rate_index = usize::from(third >> 2 & 3);
-        if layer == 0 || bit_rate_index == 15 || rate_index == 3 {
-            return Err(HeaderError::None);
+        if bit_rate_index == 15 || rate_index == 3 {
+            return None;
         }
-        if layer != 1 {
-            return Err(HeaderError::OtherLayer);
-        }
-        let bit_rates: [u32; 14] = match version {
-            Version::Mpeg1 => [
+        let bit_rates: &[u32; 14] = match (version, layer) {
+            (Version::Mpeg1, Layer::First) => &[
+                32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448,
+            ],
+            (Version::Mpeg1, Layer::Second) => &[
+                32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384,
+            ],
+            (Version::Mpeg1, Layer::Third) => &[
                 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320,
             ],
-            Version::Mpeg2 | Version::Mpeg25 => {
-                [8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160]
+            // The extension only has Layer III.
+            (Version::Mpeg25, Layer::First | Layer::Second) => return None,
+            (Version::Mpeg2, Layer::First) => &[
+                32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256,
+            ],
+            (Version::Mpeg2 | Version::Mpeg25, _) => {
+                &[8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160]
             }
         };
         let divisor = match version {
@@ -79,8 +93,9 @@ impl Header {
         };
         let mode = fourth >> 6;
         let is_joint = mode == 1;
-        Ok(Self {
+        Some(Self {
             version,
+            layer,
             rate_index,
             sample_rate: [44_100, 48_000, 32_000][rate_index] / divisor,
             has_checksum: second & 1 == 0,
@@ -89,12 +104,17 @@ impl Header {
                 .map(|index| bit_rates[index] * 1000),
             has_padding: third & 2 != 0,
             channel_count: if mode == 3 { 1 } else { 2 },
+            separate_subbands: if is_joint {
+                4 * (usize::from(fourth >> 4 & 3) + 1)
+            } else {
+                32
+            },
             has_mid_side: is_joint && fourth & 0x20 != 0,
             has_intensity: is_joint && fourth & 0x10 != 0,
         })
     }
 
-    /// Returns the number of granules.
+    /// Returns the number of granules in a frame of Layer III.
     pub(crate) fn granule_count(&self) -> usize {
         match self.version {
             Version::Mpeg1 => 2,
@@ -104,14 +124,32 @@ impl Header {
 
     /// Returns the size of the frame in bytes, or `None` if the header does not state it.
     pub(crate) fn frame_len(&self) -> Option<usize> {
-        let samples = (self.granule_count() * GRANULE_LEN) as u32;
-        let len = samples / 8 * self.bit_rate? / self.sample_rate;
-        Some(len as usize + self.padding())
+        // Each frame consists of a whole number of slots.
+        let slots = self.sample_count() / 8 / self.slot_len();
+        let count = slots as u32 * self.bit_rate? / self.sample_rate;
+        Some(count as usize * self.slot_len() + self.padding())
+    }
+
+    /// Returns the size in bytes by which the frames can differ.
+    fn slot_len(&self) -> usize {
+        match self.layer {
+            Layer::First => 4,
+            Layer::Second | Layer::Third => 1,
+        }
+    }
+
+    /// Returns the number of samples of the frame for each channel.
+    pub(crate) fn sample_count(&self) -> usize {
+        match self.layer {
+            Layer::First => 384,
+            Layer::Second => 1152,
+            Layer::Third => self.granule_count() * GRANULE_LEN,
+        }
     }
 
     /// Returns the number of bytes that are added to some frames.
     pub(crate) fn padding(&self) -> usize {
-        usize::from(self.has_padding)
+        if self.has_padding { self.slot_len() } else { 0 }
     }
 
     /// Returns the size of the checksum in bytes.
@@ -119,8 +157,11 @@ impl Header {
         if self.has_checksum { 2 } else { 0 }
     }
 
-    /// Returns the size in bytes of the configuration, which follows the checksum.
+    /// Returns the size in bytes of the configuration in Layer III, which follows the checksum.
     pub(crate) fn side_info_len(&self) -> usize {
+        if self.layer != Layer::Third {
+            return 0;
+        }
         match (self.version, self.channel_count) {
             (Version::Mpeg1, 1) => 17,
             (Version::Mpeg1, _) => 32,
@@ -146,7 +187,8 @@ impl Header {
 
     /// Returns whether both frames can be in the same file.
     pub(crate) fn is_compatible(&self, other: &Self) -> bool {
-        self.band_index() == other.band_index()
+        self.layer == other.layer
+            && self.band_index() == other.band_index()
             && self.channel_count == other.channel_count
             && self.bit_rate.is_some() == other.bit_rate.is_some()
     }
