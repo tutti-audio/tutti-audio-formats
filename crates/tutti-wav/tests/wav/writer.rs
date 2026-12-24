@@ -6,7 +6,8 @@ use std::io::{self, BufWriter, Cursor, Seek, SeekFrom, Write};
 use tutti_buffers::{ChannelCount, ChannelMap, I24, Interleaved};
 use tutti_units::Frame;
 use tutti_wav::{
-    EncodeError, Instrument, SpecError, WavSample, WriteError, Writer, decode, encode,
+    BroadcastExtension, EncodeError, Info, InfoId, InfoText, Instrument, Marker, Markers,
+    SpecError, WavSample, WriteError, Writer, decode, encode,
 };
 
 use crate::{discrete, spec, test_audio, test_samples};
@@ -265,6 +266,30 @@ impl Seek for NoSecondHeader {
     fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
         self.0.seek(position)
     }
+}
+
+/// Setting one kind of metadata keeps the others.
+#[test]
+fn all_metadata() {
+    let instrument = Instrument::new(60);
+    let markers = [Marker::new(Frame::new(1), "Start")];
+    let texts = [InfoText::new(InfoId::NAME, "Morning")];
+    let mut extension = BroadcastExtension::new();
+    extension.description = b"Birds".to_vec();
+
+    let mut writer =
+        Writer::<_, i16>::new(Cursor::new(Vec::new()), spec(ChannelMap::MONO)).unwrap();
+    writer.encode(Interleaved::mono(&[1, 2, 3])).unwrap();
+    writer.set_markers(&markers).unwrap();
+    writer.set_broadcast_extension(&extension).unwrap();
+    writer.set_instrument(&instrument).unwrap();
+    writer.set_info(&texts).unwrap();
+    let file = writer.finish().unwrap().into_inner();
+
+    assert_eq!(Instrument::parse(&file), Ok(Some(instrument)));
+    assert_eq!(Markers::parse(&file).unwrap().unwrap().markers, markers);
+    assert_eq!(Info::parse(&file).unwrap().unwrap().texts, texts);
+    assert_eq!(BroadcastExtension::parse(&file), Ok(Some(extension)));
 }
 
 /// The metadata after the samples is not a part of the recovered samples.

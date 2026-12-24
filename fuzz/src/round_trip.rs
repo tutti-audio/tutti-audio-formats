@@ -160,10 +160,11 @@ macro_rules! metadata_check {
                 if let Some(encoded) = encode(&|encoder| encoder.$set($argument).is_ok()) {
                     $value.faults.clear();
                     let again = $kind::parse(&encoded).unwrap().unwrap_or_else(|| {
-                        // A file without markers has no chunk for them.
+                        // A file without markers or texts has no chunk for them.
                         let mut empty = $value.clone();
                         empty.faults.clear();
-                        assert!(format!("{empty:?}").contains("markers: []"));
+                        let empty_text = format!("{empty:?}");
+                        assert!(["markers: []", "texts: []"].iter().any(|list| empty_text.contains(list)));
                         empty
                     });
                     assert_eq!(again, $value);
@@ -176,7 +177,8 @@ macro_rules! metadata_check {
 metadata_check!(check_wav_metadata, tutti_wav, u8, [
     Instrument, set_instrument, |instrument| &instrument;
     Markers, set_markers, |markers| &markers.markers;
-    BroadcastExtension, set_broadcast_extension, |extension| &extension
+    BroadcastExtension, set_broadcast_extension, |extension| &extension;
+    Info, set_info, |info| &info.texts
 ]);
 metadata_check!(check_aiff_metadata, tutti_aiff, i8, [
     Instrument, set_instrument, |instrument| &instrument;

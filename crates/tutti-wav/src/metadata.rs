@@ -6,7 +6,7 @@ use tutti_units::{Cents, Frame};
 
 use crate::{Date, LoudnessKind, Time};
 
-/// An error returned when a WAV file cannot represent an instrument, markers or an extension.
+/// An error returned when a WAV file cannot represent an instrument, markers or other metadata.
 #[derive(Clone, Copy, Debug, PartialEq, thiserror::Error)]
 #[non_exhaustive]
 pub enum MetadataError {
@@ -39,6 +39,9 @@ pub enum MetadataError {
     /// A text contains a null character, which marks the end of a text in the file.
     #[error("a text contains a null character")]
     NullInText,
+    /// The identifier of a text has a character that is not printable ASCII.
+    #[error("the identifier `{}` has a character that is not printable ASCII", .0.escape_ascii())]
+    InvalidInfoId([u8; 4]),
     /// A text of a broadcast extension is longer than its field.
     #[error("a text has {found} bytes, but its field has {max}")]
     TextTooLong {

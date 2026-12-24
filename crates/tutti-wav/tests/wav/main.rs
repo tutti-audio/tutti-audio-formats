@@ -5,6 +5,7 @@ mod channel_layout;
 mod chunks;
 mod encoded_header;
 mod hound;
+mod info;
 mod instrument;
 mod large_files;
 mod limits;

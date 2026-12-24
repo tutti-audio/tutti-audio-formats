@@ -13,9 +13,10 @@ Samples are stored and loaded exactly, without conversion or dither. The crate w
 - `Instrument` parses the base note and the loops for a sampler, from the `smpl` chunk.
 - `Markers` parses named positions and regions, from the `cue `, `LIST` and `r64m` chunks.
 - `BroadcastExtension` parses the origin of a recording and its position on a timeline, from the `bext` chunk.
+- `Info` parses the title, artist and other texts that describe the file, from the `LIST` chunk with the type `INFO`.
 - `chunks` returns all chunks with their contents, also those that this crate does not parse.
 
-`Encoder` and `Writer` can also store an instrument, markers and a broadcast extension, after the samples.
+`Encoder` and `Writer` can also store an instrument, markers, a broadcast extension and texts, after the samples.
 
 ## Example
 
@@ -51,7 +52,7 @@ WAV does not define the speakers of a plain PCM file with more than two channels
 
 ## Specifications
 
-- [Multimedia Programming Interface and Data Specifications 1.0](https://www.mmsp.ece.mcgill.ca/Documents/AudioFormats/WAVE/Docs/riffmci.pdf) (1991): the RIFF structure and PCM format. Wave lists (`wavl`) are not supported.
+- [Multimedia Programming Interface and Data Specifications 1.0](https://www.mmsp.ece.mcgill.ca/Documents/AudioFormats/WAVE/Docs/riffmci.pdf) (1991): the RIFF structure, the PCM format and the `INFO` list. Wave lists (`wavl`) are not supported.
 - [New Multimedia Data Types and Data Techniques](https://www.mmsp.ece.mcgill.ca/Documents/AudioFormats/WAVE/Docs/RIFFNEW.pdf) (1994): the `fact` and `smpl` chunks.
 - [Multiple Channel Audio Data and WAVE Files](https://learn.microsoft.com/en-us/previous-versions/windows/hardware/design/dn653308(v=vs.85)): `WAVE_FORMAT_EXTENSIBLE` and the channel mask.
 - [MBWF / RF64: An Extended File Format for Audio](https://tech.ebu.ch/docs/tech/tech3306v1_1.pdf) (EBU Tech 3306, 2009): files over 4 GiB.
