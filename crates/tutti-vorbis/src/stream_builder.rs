@@ -7,6 +7,7 @@ use crate::bit_reader::bit_width;
 use crate::bit_writer::BitWriter;
 use crate::checksum::crc32;
 use crate::codebook_builder::CodebookBuilder;
+use crate::encoder_options::EncodedFields;
 use crate::floor_builder::FloorBuilder;
 use crate::page_writer::PageWriter;
 use crate::residue_builder::ResidueBuilder;
@@ -65,6 +66,7 @@ pub(crate) struct StreamBuilder<'a> {
     pub(crate) frames: u64,
     pub(crate) block_lens: [usize; 2],
     pub(crate) floors: &'a [FloorBuilder; 2],
+    pub(crate) fields: &'a EncodedFields,
 }
 
 impl StreamBuilder<'_> {
@@ -78,10 +80,10 @@ impl StreamBuilder<'_> {
         let formats = self.formats(blocks, coupling);
         let setup = self.setup_header(&formats, coupling);
         // Different files have different numbers, as far as possible without a random one.
-        let mut pages = PageWriter::new(crc32(0, &setup));
+        let mut pages = PageWriter::new(crc32(crc32(0, &setup), &self.fields.bytes));
         pages.write_packet(&self.identification_header(), 0);
         pages.end_page(false);
-        pages.write_packet(&comment_header(), 0);
+        pages.write_packet(&comment_header(self.fields), 0);
         pages.write_packet(&setup, 0);
         if self.frames == 0 {
             return pages.finish();
@@ -247,11 +249,12 @@ impl Format {
 }
 
 /// Returns the second packet (section 5).
-fn comment_header() -> Vec<u8> {
+fn comment_header(fields: &EncodedFields) -> Vec<u8> {
     let mut bits = header(COMMENT);
     bits.write(VENDOR.len() as u32, 32);
     bits.write_bytes(VENDOR.as_bytes());
-    bits.write(0, 32); // The number of comments.
+    bits.write(fields.count, 32);
+    bits.write_bytes(&fields.bytes);
     bits.write_flag(true);
     bits.finish()
 }

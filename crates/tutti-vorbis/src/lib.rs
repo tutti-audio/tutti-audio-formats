@@ -18,9 +18,11 @@ mod channel_layout;
 mod checksum;
 mod codebook;
 mod codebook_builder;
+mod comment_header;
 mod decibel_table;
 mod decoder;
 mod encoder;
+mod encoder_options;
 mod file;
 #[cfg(not(any(feature = "std", test)))]
 mod float;
@@ -41,7 +43,9 @@ mod stream_builder;
 mod stream_index;
 mod transform;
 
+pub use comment_header::{CommentField, CommentHeader};
 pub use decoder::{DecodeError, Decoder};
 pub use encoder::{EncodeError, Quality, encode};
+pub use encoder_options::{EncoderOptions, MetadataError};
 pub use file::decode;
 pub use slice_reader::SliceReader;

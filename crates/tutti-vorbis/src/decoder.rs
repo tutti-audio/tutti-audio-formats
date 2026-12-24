@@ -7,9 +7,10 @@ use tutti_buffers::{ChannelCount, InterleavedMut, SignalSpec};
 use tutti_units::{Frame, SampleRate, Samples};
 
 use crate::channel_layout::channel_map;
+use crate::comment_header::{self, CommentHeader};
 use crate::io::{self, Read, Seek};
 use crate::packet_decoder::PacketDecoder;
-use crate::packet_reader::{PacketReader, ReadError};
+use crate::packet_reader::{PacketPosition, PacketReader, ReadError};
 use crate::setup::{Identification, Setup};
 use crate::stream_index::{StreamError, StreamIndex};
 
@@ -92,7 +93,8 @@ pub struct Decoder<R> {
     next_start: u64,
     /// The position of the next frame to return.
     position: u64,
-    /// Whether the reader is not at `position`, because seeking or decoding failed.
+    /// Whether the reader is not at `position`, because seeking or decoding failed, or because the
+    /// comments were read.
     needs_seek: bool,
 }
 
@@ -119,7 +121,7 @@ impl<R: Read + Seek> Decoder<R> {
                 .ok_or(DecodeError::InvalidData("the sample rate is zero"))?,
         );
         read_header(&mut reader)?;
-        if !reader.packet().starts_with(b"\x03vorbis") {
+        if !reader.packet().starts_with(comment_header::START) {
             return Err(DecodeError::InvalidData("the comments are missing"));
         }
         read_header(&mut reader)?;
@@ -302,6 +304,26 @@ impl<R: Read + Seek> Decoder<R> {
             self.find_position()?;
         }
         Ok(())
+    }
+
+    /// Reads the comments, which describe the audio, for example with its title and artist.
+    ///
+    /// The next call of [`decode`](Self::decode) continues at the same [`position`](Self::position).
+    ///
+    /// Fields without a valid name are left out. Bytes that are not valid UTF-8 are replaced by
+    /// U+FFFD.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DecodeError::InvalidData`] if the comments are incomplete, or `DecodeError::Io` if
+    /// the file cannot be read. The samples can still be decoded.
+    pub fn comment_header(&mut self) -> Result<CommentHeader, DecodeError> {
+        // The reader is then not at the next frame.
+        self.needs_seek = true;
+        self.reader.seek(PacketPosition::default())?;
+        read_header(&mut self.reader)?;
+        read_header(&mut self.reader)?;
+        CommentHeader::parse(self.reader.packet())
     }
 
     /// Prepares the decoder for the packet that contains the frame at `position`.

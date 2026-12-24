@@ -29,7 +29,7 @@ let file = tutti_vorbis::encode(&audio, Quality::default())?;
 # Ok::<(), tutti_vorbis::EncodeError>(())
 ```
 
-It needs all samples at the same time, and does not store comments such as a title.
+It needs all samples at the same time. `EncoderOptions` also stores comments, such as the title and artist, and `Decoder::comment_header` returns those of a file.
 
 Use `Decoder` to decode a file in blocks or from any position. `Decoder::with_reader` creates more decoders for the same file without reading it again, for example to decode its parts on several threads.
 

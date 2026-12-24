@@ -6,6 +6,7 @@ use tutti_units::SampleRate;
 
 use crate::block_plan::{Block, block_lens, plan_blocks};
 use crate::channel_layout::channel_map;
+use crate::encoder_options::EncodedFields;
 use crate::floor_builder::FloorBuilder;
 use crate::masking::Masking;
 use crate::packet_decoder::window;
@@ -96,6 +97,8 @@ pub enum EncodeError {
 /// needs all of them, and why it is suitable for short recordings, such as the notes of an
 /// instrument: the headers have a size of about one kilobyte or less.
 ///
+/// [`EncoderOptions`](crate::EncoderOptions) also stores comments, such as a title.
+///
 /// # Errors
 ///
 /// Returns an error if a Vorbis file cannot represent the channel map or sample rate of `audio`, or
@@ -115,6 +118,15 @@ pub enum EncodeError {
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub fn encode(audio: &AudioBuf<f32>, quality: Quality) -> Result<Vec<u8>, EncodeError> {
+    encode_with(audio, quality, &EncodedFields::default())
+}
+
+/// Encodes a buffer as a file with comment fields.
+pub(crate) fn encode_with(
+    audio: &AudioBuf<f32>,
+    quality: Quality,
+    fields: &EncodedFields,
+) -> Result<Vec<u8>, EncodeError> {
     let spec = audio.spec();
     let sample_rate = spec.rate.get() as u32;
     if f64::from(sample_rate) != spec.rate.get() || sample_rate == 0 {
@@ -148,6 +160,7 @@ pub fn encode(audio: &AudioBuf<f32>, quality: Quality) -> Result<Vec<u8>, Encode
         frames: frames as u64,
         block_lens,
         floors: &floors,
+        fields,
     };
     let file = stream.encode(&blocks, None);
     if channel_count != 2 {
