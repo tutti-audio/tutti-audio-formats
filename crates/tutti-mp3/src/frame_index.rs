@@ -6,9 +6,10 @@ use core::ops::Range;
 
 use crate::byte_reader::ByteReader;
 use crate::encoder_tag::EncoderTag;
-use crate::header::{HEADER_LEN, Header, HeaderError};
+use crate::header::{HEADER_LEN, Header};
 use crate::io::{self, Read, Seek};
-use crate::tags::{Id3Positions, find_first_id3v2, find_tags, skip_after_audio};
+use crate::subbands::read_subbands;
+use crate::tags::{Id3Positions, find_first_id3v2, find_tags, skip_after_audio, starts_with_tag};
 
 /// The maximum size of a frame whose header does not state it.
 const MAX_FREE_LEN: usize = 1 << 13;
@@ -70,7 +71,6 @@ pub(crate) enum IndexError {
 pub(crate) enum StartError {
     Io(io::Error),
     NoFrames,
-    OtherLayer,
 }
 
 impl From<io::Error> for StartError {
@@ -103,7 +103,7 @@ impl FrameIndex {
         reader.seek(first_frame)?;
         let start = match Header::parse(reader.fill(HEADER_LEN)?) {
             // The position is known, so no other data has to be skipped.
-            Ok(header) if header.frame_len().is_some() => (first_frame, header, 0),
+            Some(header) if header.frame_len().is_some() => (first_frame, header, 0),
             _ => find_start(reader, first_frame, self.file_end.start)?,
         };
         Self::with_start(reader, start, second_version, self.file_end.clone()).map(Some)
@@ -134,12 +134,12 @@ impl FrameIndex {
         while offset < audio_end {
             reader.seek(offset)?;
             let header = match Header::parse(reader.fill(HEADER_LEN)?) {
-                Ok(header) if header.is_compatible(&index.header) => header,
-                Ok(_) => {
+                Some(header) if header.is_compatible(&index.header) => header,
+                Some(_) => {
                     index.check_next_part(reader, offset, offset)?;
                     break;
                 }
-                Err(_) => {
+                None => {
                     index.find_next_part(reader, offset)?;
                     break;
                 }
@@ -233,7 +233,7 @@ impl FrameIndex {
             self.error = Some(IndexError::UnexpectedEnd);
             return Ok(());
         }
-        if let Ok(header) = Header::parse(bytes) {
+        if let Some(header) = Header::parse(bytes) {
             let len = header.frame_len().unwrap_or_default();
             if audio_end - offset < len as u64 {
                 self.error = Some(IndexError::UnexpectedEnd);
@@ -257,7 +257,7 @@ impl FrameIndex {
         self.next_part = match find_start(reader, start, audio_end) {
             Ok((start, ..)) => Some(NextPart::without_tags(start)),
             Err(StartError::Io(error)) => return Err(error),
-            Err(StartError::NoFrames | StartError::OtherLayer) => None,
+            Err(StartError::NoFrames) => None,
         };
         Ok(())
     }
@@ -293,27 +293,20 @@ fn find_start<R: Read + Seek>(
     tags_end: u64,
     end: u64,
 ) -> Result<(u64, Header, usize), StartError> {
-    let mut error = StartError::NoFrames;
     // The frame at the start, if no other one follows it.
     let mut single_frame = None;
     for offset in tags_end..end.min(tags_end + MAX_SEARCH_LEN) {
         reader.seek(offset)?;
-        let header = match Header::parse(reader.fill(HEADER_LEN)?) {
-            Ok(header) => header,
-            Err(HeaderError::OtherLayer) if offset == tags_end => {
-                error = StartError::OtherLayer;
-                continue;
-            }
-            Err(_) => continue,
+        let Some(header) = Header::parse(reader.fill(HEADER_LEN)?) else {
+            continue;
         };
         let rest_len = usize::try_from(end - offset).unwrap_or(usize::MAX);
         let bytes = reader.fill(2 * MAX_FREE_LEN + HEADER_LEN)?;
         let bytes = &bytes[..bytes.len().min(rest_len)];
+        let can_be_single = offset == tags_end && !is_text(bytes, &header);
         // Other data can contain the bytes of a header, but not of two at the right distance.
         let next_header = |offset: usize| {
-            Header::parse(bytes.get(offset..)?)
-                .ok()
-                .filter(|next| next.is_compatible(&header))
+            Header::parse(bytes.get(offset..)?).filter(|next| next.is_compatible(&header))
         };
         if let Some(len) = header.frame_len() {
             if len < header.data_start() || len > rest_len {
@@ -322,11 +315,11 @@ fn find_start<R: Read + Seek>(
             if len == rest_len || next_header(len).is_some() {
                 return Ok((offset, header, 0));
             }
-            if offset == tags_end {
+            if can_be_single {
                 // The first part can have only one frame.
                 if bytes
                     .get(len..)
-                    .is_some_and(|next| Header::parse(next).is_ok())
+                    .is_some_and(|next| Header::parse(next).is_some() || starts_with_tag(next))
                 {
                     return Ok((offset, header, 0));
                 }
@@ -352,7 +345,7 @@ fn find_start<R: Read + Seek>(
         if let Some(len) = len {
             return Ok((offset, header, len - header.padding()));
         }
-        if offset == tags_end {
+        if can_be_single {
             // There can be only one or two frames.
             let mut lens = header.data_start()..MAX_FREE_LEN;
             let rest_len = Some(rest_len).filter(|len| lens.contains(len));
@@ -360,5 +353,15 @@ fn find_start<R: Read + Seek>(
             single_frame = len.map(|len| (offset, header, len - header.padding()));
         }
     }
-    single_frame.ok_or(error)
+    single_frame.ok_or(StartError::NoFrames)
+}
+
+/// Returns whether `bytes` are probably a text in UTF-16, whose byte order mark is also the start of a
+/// header of Layer I. Such a frame has a checksum.
+fn is_text(bytes: &[u8], header: &Header) -> bool {
+    if !bytes.starts_with(b"\xFF\xFE") {
+        return false;
+    }
+    let mut parts = Default::default();
+    bytes.len() < header.data_start() || read_subbands(bytes, header, &mut parts).is_err()
 }

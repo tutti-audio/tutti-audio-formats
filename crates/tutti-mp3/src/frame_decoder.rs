@@ -5,11 +5,12 @@ use crate::bit_reader::BitReader;
 use crate::checksum::checksum;
 #[cfg(not(any(feature = "std", test)))]
 use crate::float::Float;
-use crate::header::{GRANULE_LEN, HEADER_LEN, Header};
+use crate::header::{GRANULE_LEN, HEADER_LEN, Header, Layer};
 use crate::huffman::HuffmanDecoder;
 use crate::scale_factors::ScaleFactors;
 use crate::side_info::{Granule, SideInfo};
 use crate::stereo::decode_stereo;
+use crate::subbands::{PART_LEN, part_count, read_subbands};
 use crate::synthesis::{SynthesisFilter, SynthesisHistory};
 use crate::transform::{SUBBAND_COUNT, SUBBAND_LEN, Transform};
 use alloc::boxed::Box;
@@ -79,7 +80,7 @@ impl FrameDecoder {
         &self.channels[channel].output
     }
 
-    /// Stores the data of a frame for the following ones without decoding it.
+    /// Stores the data of a frame of Layer III for the following ones without decoding it.
     pub(crate) fn skip(&mut self, frame: &[u8], header: &Header) {
         self.add_data(&frame[header.data_start()..]);
     }
@@ -100,11 +101,14 @@ impl FrameDecoder {
         for channel in &mut self.channels {
             channel.output.clear();
         }
+        if header.layer != Layer::Third {
+            return self.decode_subbands(frame, header);
+        }
         let (configuration, data) = frame.split_at(header.data_start());
         let side_info = &configuration[HEADER_LEN + header.checksum_len()..];
         if header.has_checksum {
             let stated = u16::from_be_bytes([configuration[4], configuration[5]]);
-            if checksum(&configuration[..HEADER_LEN], side_info) != stated {
+            if checksum(&configuration[..HEADER_LEN], side_info, side_info.len() * 8) != stated {
                 return Err("a frame has the wrong checksum");
             }
         }
@@ -125,6 +129,21 @@ impl FrameDecoder {
                 None => self.spectra.as_flattened_mut().fill(0.0),
             }
             self.synthesize(header, granules);
+        }
+        Ok(())
+    }
+
+    /// Decodes a frame of Layer I or II.
+    fn decode_subbands(&mut self, frame: &[u8], header: &Header) -> Result<(), &'static str> {
+        let mut parts = Default::default();
+        read_subbands(frame, header, &mut parts)?;
+        for part in &parts[..part_count(header)] {
+            for (subbands, channel) in part[..header.channel_count].iter().zip(&mut self.channels) {
+                let mut output = [[0.0; SUBBAND_COUNT]; PART_LEN];
+                self.synthesis
+                    .synthesize(subbands, &mut channel.history, &mut output);
+                channel.output.extend_from_slice(output.as_flattened());
+            }
         }
         Ok(())
     }
@@ -239,10 +258,10 @@ impl FrameDecoder {
                 &mut channel.overlap,
                 &mut subbands,
             );
-            let mut output = [0.0; GRANULE_LEN];
+            let mut output = [[0.0; SUBBAND_COUNT]; SUBBAND_LEN];
             self.synthesis
                 .synthesize(&subbands, &mut channel.history, &mut output);
-            channel.output.extend_from_slice(&output);
+            channel.output.extend_from_slice(output.as_flattened());
         }
     }
 }

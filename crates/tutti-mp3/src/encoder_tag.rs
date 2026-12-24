@@ -3,7 +3,7 @@
 //! It is not a part of the MPEG standard. The names of the tags are those of the encoders `Xing`,
 //! whose tag was extended by LAME, and `VBRI` by Fraunhofer.
 
-use crate::header::{HEADER_LEN, Header};
+use crate::header::{HEADER_LEN, Header, Layer};
 
 /// The number of samples that a decoder adds at the start.
 const DECODER_DELAY: u32 = 529;
@@ -22,6 +22,9 @@ pub(crate) struct EncoderTag {
 impl EncoderTag {
     /// Reads the tag in a frame, or returns `None` if the frame contains audio.
     pub(crate) fn parse(frame: &[u8], header: &Header) -> Option<Self> {
+        if header.layer != Layer::Third {
+            return None;
+        }
         // The position of this tag does not depend on the header.
         if let Some(tag) = frame.get(HEADER_LEN + 32..)
             && tag.starts_with(b"VBRI")
