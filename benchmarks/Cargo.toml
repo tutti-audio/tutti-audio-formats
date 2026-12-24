@@ -43,5 +43,8 @@ harness = false
 [workspace]
 
 [profile.bench]
+# With several units, the number of instructions of the same code depends on the directory that it is
+# built in: 4% for encoding a WAV file.
+codegen-units = 1
 # For the names of functions in the profiles.
 debug = 1
