@@ -40,6 +40,7 @@ pub(crate) enum ChannelLayout {
 
 impl ChannelLayout {
     /// Returns the layout that represents `channel_map`, or `None` if there is none.
+    #[cfg(feature = "std")]
     pub(crate) fn from_channel_map(channel_map: &ChannelMap) -> Option<Self> {
         let mask = match channel_map {
             ChannelMap::Discrete(_) => 0,
@@ -75,7 +76,7 @@ impl ChannelLayout {
                     .copied()
                     .unwrap_or(Speaker::Unknown(bit as u16))
             })
-            .chain(std::iter::repeat(Speaker::Unassigned))
+            .chain(core::iter::repeat(Speaker::Unassigned))
             .take(channel_count.count());
         SpeakerArrangement::from_format(speakers)
             .map_or(ChannelMap::Discrete(channel_count), ChannelMap::Speakers)
@@ -86,6 +87,7 @@ impl ChannelLayout {
 ///
 /// Returns `None` unless `speakers` is one or more speakers in ascending bit order, followed only
 /// by unassigned channels.
+#[cfg(feature = "std")]
 fn speaker_mask(speakers: &[Speaker]) -> Option<u32> {
     let assigned_count = speakers
         .iter()

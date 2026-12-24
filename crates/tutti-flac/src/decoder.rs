@@ -1,13 +1,13 @@
 //! Decoding of a file in blocks.
 
-use std::io::{self, Read, Seek};
-use std::ops::Range;
+use core::ops::Range;
 
 use tutti_buffers::{ChannelCount, InterleavedMut, Sample, SampleFormat, SignalSpec};
 use tutti_units::{Frame, Samples};
 
 use crate::byte_reader::ByteReader;
 use crate::frame_decoder::{FrameDecoder, FrameError, FrameHeader, FramePosition, MAX_HEADER_LEN};
+use crate::io::{self, Read, Seek};
 use crate::metadata::Metadata;
 
 /// The maximum size of a frame in bytes, which is several times the size of the largest
@@ -22,6 +22,7 @@ const LINEAR_SEARCH_LEN: u64 = 1 << 15;
 pub enum DecodeError {
     /// Reading the file failed.
     #[error("reading the file failed")]
+    #[cfg(feature = "std")]
     Io(#[from] io::Error),
     /// The file is not a FLAC file.
     #[error("not a FLAC file")]
@@ -58,11 +59,19 @@ pub enum DecodeError {
     },
 }
 
+#[cfg(not(feature = "std"))]
+impl From<io::Error> for DecodeError {
+    fn from(error: io::Error) -> Self {
+        match error {}
+    }
+}
+
 /// Decodes a FLAC file in blocks.
 ///
-/// The decoder reads from any seekable reader, such as a [`File`](std::fs::File) or a
-/// [`Cursor`](io::Cursor). Buffering is not necessary. The decoder starts at the first frame, and
-/// each call to [`decode`](Self::decode) continues after the previous one.
+/// The decoder reads from any seekable reader, such as a [`File`] or a
+/// [`SliceReader`](crate::SliceReader). Without the `std` feature, it only reads from a
+/// [`SliceReader`](crate::SliceReader). Buffering is not necessary. The decoder starts at the first
+/// frame, and each call to [`decode`](Self::decode) continues after the previous one.
 ///
 /// # Examples
 ///
@@ -82,6 +91,8 @@ pub enum DecodeError {
 /// assert_eq!(block, [2, 3]);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// [`File`]: https://doc.rust-lang.org/std/fs/struct.File.html
 #[derive(Debug)]
 pub struct Decoder<R> {
     reader: ByteReader<R>,
@@ -122,13 +133,15 @@ impl<R: Read + Seek> Decoder<R> {
     ///
     /// Returns [`DecodeError::NotFlac`] if the file has a different format, or another error if
     /// the metadata is invalid or cannot be read.
-    pub fn new(mut reader: R) -> Result<Self, DecodeError> {
-        let metadata = Metadata::read(&mut reader)?;
+    pub fn new(reader: R) -> Result<Self, DecodeError> {
         let mut reader = ByteReader::new(reader)?;
+        let metadata = Metadata::read(&mut reader)?;
         if metadata.data_start > reader.len() {
             return Err(DecodeError::InvalidData("the metadata is incomplete"));
         }
         reader.seek(metadata.data_start)?;
+        // A comment can be much larger than the frames.
+        reader.release_consumed();
         // If the first frame is damaged, others can still be decoded.
         let first_block_size = FrameHeader::parse(reader.fill(MAX_HEADER_LEN)?)
             .ok()
@@ -156,14 +169,14 @@ impl<R: Read + Seek> Decoder<R> {
     /// Each decoder has its own position, so that several threads can decode parts of a file at the
     /// same time. The samples are the same as when decoding the file with one decoder.
     ///
-    /// `reader` must have its own position. Clones of a [`File`](std::fs::File) share theirs, so open
+    /// `reader` must have its own position. Clones of a [`File`] share theirs, so open
     /// the file again instead. If `reader` contains a different file, the samples are unspecified or
     /// decoding returns an error.
     ///
     /// # Errors
     ///
     /// Returns [`DecodeError::DifferentFile`] if the size of the file is different, or
-    /// [`DecodeError::Io`] if the file cannot be read.
+    /// `DecodeError::Io` if the file cannot be read.
     ///
     /// # Examples
     ///
@@ -204,6 +217,8 @@ impl<R: Read + Seek> Decoder<R> {
     /// # assert_eq!(samples, [5; 10_000]);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
+    ///
+    /// [`File`]: https://doc.rust-lang.org/std/fs/struct.File.html
     pub fn with_reader<S: Read + Seek>(&self, reader: S) -> Result<Decoder<S>, DecodeError> {
         let mut reader = ByteReader::new(reader)?;
         if reader.len() != self.reader.len() {

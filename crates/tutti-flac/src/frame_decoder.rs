@@ -2,6 +2,7 @@
 
 use crate::bit_reader::{BitReader, EndOfBytes};
 use crate::checksum::{crc8, crc16};
+use alloc::vec::Vec;
 
 /// The maximum size of a frame header in bytes.
 pub(crate) const MAX_HEADER_LEN: usize = 16;

@@ -3,17 +3,17 @@
 //! The files in `tests/data` were created with `flac` 1.5.0 from the signals that
 //! [`integer_signal`] returns.
 
-use std::cell::Cell;
-use std::io::{self, Cursor, Read, Seek, SeekFrom};
+#[cfg(feature = "std")]
+use std::io::{Read, Seek};
 
 use tutti_buffers::{
-    AnyAudioBuf, AudioBuf, ChannelCount, ChannelMap, I24, Interleaved, InterleavedMut, Origin,
-    PlanesBuf, Sample, SampleFormat, SoundSystem, Speaker, SpeakerArrangement,
+    ChannelCount, ChannelMap, I24, InterleavedMut, Sample, SampleFormat, SoundSystem, Speaker,
+    SpeakerArrangement,
 };
-use tutti_flac::{DecodeError, Decoder, Encoder, FlacSample, decode, encode};
+use tutti_flac::{DecodeError, Decoder, SliceReader, decode};
 use tutti_units::Frame;
 
-use crate::{discrete, interleave, spec, test_audio};
+use crate::interleave;
 
 const I8_FLAC: &[u8] = include_bytes!("../data/i8.flac");
 const I12_FLAC: &[u8] = include_bytes!("../data/i12.flac");
@@ -36,8 +36,9 @@ fn integer_signal(bits: u32, channel_count: usize, frames: usize) -> Vec<i64> {
         .collect()
 }
 
-fn decode_block<S: Sample>(
-    decoder: &mut Decoder<impl Read + Seek>,
+pub(crate) fn decode_block<S: Sample>(
+    #[cfg(feature = "std")] decoder: &mut Decoder<impl Read + Seek>,
+    #[cfg(not(feature = "std"))] decoder: &mut Decoder<SliceReader<'_>>,
     frames: usize,
 ) -> Result<Vec<S>, DecodeError> {
     let channel_count = decoder.spec().channels.channels();
@@ -100,7 +101,12 @@ fn twelve_bit_samples() {
 #[test]
 fn channel_maps() {
     use Speaker::*;
-    let channel_map = |file| Decoder::new(Cursor::new(file)).unwrap().spec().channels;
+    let channel_map = |file| {
+        Decoder::new(SliceReader::new(file))
+            .unwrap()
+            .spec()
+            .channels
+    };
     let surround = [
         FrontLeft,
         FrontRight,
@@ -118,7 +124,10 @@ fn channel_maps() {
         let mut file = I16_FLAC.to_vec();
         let at = file.windows(5).position(|bytes| bytes == b"0x60F").unwrap();
         file[at..at + 5].copy_from_slice(mask);
-        Decoder::new(Cursor::new(file)).unwrap().spec().channels
+        Decoder::new(SliceReader::new(&file))
+            .unwrap()
+            .spec()
+            .channels
     };
     assert_eq!(
         with_mask(b"0x000"),
@@ -140,9 +149,9 @@ fn channel_maps() {
 }
 
 /// Decodes a file in blocks of different sizes, and from different positions in both directions.
-fn check_blocks_and_seeking<S: Sample>(file: &[u8]) {
+pub(crate) fn check_blocks_and_seeking<S: Sample>(file: &[u8]) {
     let whole = interleave(&decode(file).unwrap().into_audio_buf::<S>());
-    let mut decoder = Decoder::new(Cursor::new(file)).unwrap();
+    let mut decoder = Decoder::new(SliceReader::new(file)).unwrap();
     let channel_count = decoder.spec().channels.channels().count();
     let frames = whole.len() / channel_count;
 
@@ -188,17 +197,12 @@ fn blocks_and_seeking() {
     check_blocks_and_seeking::<i16>(I16_FLAC);
     check_blocks_and_seeking::<I24>(I24_FLAC);
     check_blocks_and_seeking::<i32>(I32_FLAC);
-    // This file is large enough for a binary search.
-    let audio = test_audio::<i16>(spec(ChannelMap::STEREO), 300_000);
-    let file = encode(&audio).unwrap();
-    assert!(file.len() > 200_000);
-    check_blocks_and_seeking::<i16>(&file);
 }
 
 #[test]
 fn incomplete_file() {
     let file = &I24_FLAC[..I24_FLAC.len() * 3 / 4];
-    let mut decoder = Decoder::new(Cursor::new(file)).unwrap();
+    let mut decoder = Decoder::new(SliceReader::new(file)).unwrap();
     let mut samples = vec![I24::SILENCE; 10_000 * 2];
     let block = InterleavedMut::new(&mut samples, ChannelCount::STEREO).unwrap();
     let error = decoder.decode(block).unwrap_err();
@@ -234,7 +238,7 @@ fn seek_in_incomplete_file() {
     file[table.expect("the file has a seek table") + 4 + 8..][..8].fill(0x7F);
     for len in [first_frame.unwrap() + 10, file.len() / 2, file.len()] {
         for file in [&I24_FLAC[..len], &file[..len]] {
-            let mut decoder = Decoder::new(Cursor::new(file)).unwrap();
+            let mut decoder = Decoder::new(SliceReader::new(file)).unwrap();
             decoder.seek(Frame::new(9000)).unwrap();
             let result = decode_block::<I24>(&mut decoder, 100);
             assert_eq!(result.is_ok(), len == I24_FLAC.len());
@@ -244,7 +248,7 @@ fn seek_in_incomplete_file() {
 
 #[test]
 fn block_shape_mismatch() {
-    let mut decoder = Decoder::new(Cursor::new(I24_FLAC)).unwrap();
+    let mut decoder = Decoder::new(SliceReader::new(I24_FLAC)).unwrap();
     assert!(matches!(
         decode_block::<i32>(&mut decoder, 1),
         Err(DecodeError::SampleFormatMismatch {
@@ -263,49 +267,6 @@ fn block_shape_mismatch() {
     assert_eq!(decoder.position(), Frame::ZERO);
 }
 
-#[test]
-fn decode_encoded_files() {
-    fn check<S: FlacSample>()
-    where
-        AnyAudioBuf: From<AudioBuf<S>>,
-    {
-        let speakers = SpeakerArrangement::new([Speaker::LowFrequency, Speaker::Unassigned]);
-        let mut channel_maps: Vec<ChannelMap> = (1..=8).map(discrete).collect();
-        channel_maps.extend([
-            ChannelMap::MONO,
-            ChannelMap::STEREO,
-            SoundSystem::Surround51.into(),
-            speakers.unwrap().into(),
-        ]);
-        for channel_map in channel_maps {
-            for frames in [0, 1, 5, 4096, 9000] {
-                let audio = test_audio::<S>(spec(channel_map), frames);
-                assert!(decode(&encode(&audio).unwrap()).unwrap() == audio.into());
-            }
-        }
-    }
-    check::<i8>();
-    check::<i16>();
-    check::<I24>();
-}
-
-/// The length is unknown if the header is not updated at the end.
-#[test]
-fn unknown_length() {
-    let audio = test_audio::<i16>(spec(ChannelMap::STEREO), 10_000);
-    let mut file = encode(&audio).unwrap();
-    let header = Encoder::<i16>::new(audio.spec()).unwrap().header();
-    file[..header.as_bytes().len()].copy_from_slice(header.as_bytes());
-    assert_eq!(Decoder::new(Cursor::new(&file)).unwrap().frames(), None);
-    assert!(decode(&file).unwrap() == audio.into());
-    check_blocks_and_seeking::<i16>(&file);
-    file.pop();
-    assert!(matches!(
-        decode(&file),
-        Err(DecodeError::InvalidData("the last frame is incomplete"))
-    ));
-}
-
 /// Frames before and after damaged data can be decoded.
 #[test]
 fn damaged_file() {
@@ -315,7 +276,7 @@ fn damaged_file() {
     file[middle..middle + 10].fill(0);
     assert!(decode(&file).is_err());
 
-    let mut decoder = Decoder::new(Cursor::new(&file)).unwrap();
+    let mut decoder = Decoder::new(SliceReader::new(&file)).unwrap();
     let mut samples = vec![I24::SILENCE; 10_000 * 2];
     let block = InterleavedMut::new(&mut samples, ChannelCount::STEREO).unwrap();
     decoder.decode(block).unwrap_err();
@@ -366,88 +327,15 @@ fn other_files() {
     }
 }
 
-/// A reader that fails once it reaches a position.
-struct FailingReader<'a> {
-    file: Cursor<Vec<u8>>,
-    limit: &'a Cell<u64>,
-}
-
-impl Read for FailingReader<'_> {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        if self.file.position() >= self.limit.get() {
-            return Err(io::Error::other("reading failed"));
-        }
-        let len = buf.len().min(1000);
-        self.file.read(&mut buf[..len])
-    }
-}
-
-impl Seek for FailingReader<'_> {
-    fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
-        self.file.seek(position)
-    }
-}
-
-/// After an error of the reader, decoding continues where it stopped.
-#[test]
-fn reader_error() {
-    let audio = test_audio::<i16>(spec(ChannelMap::STEREO), 100_000);
-    let expected = interleave(&audio);
-    let limit = Cell::new(60_000);
-    let mut decoder = Decoder::new(FailingReader {
-        file: Cursor::new(encode(&audio).unwrap()),
-        limit: &limit,
-    })
-    .unwrap();
-    let mut samples = vec![0; expected.len()];
-    let block = InterleavedMut::new(&mut samples, ChannelCount::STEREO).unwrap();
-    assert!(matches!(decoder.decode(block), Err(DecodeError::Io(_))));
-    let position = decoder.position().get() as usize * 2;
-    assert!(position > 0);
-    assert!(samples[..position] == expected[..position]);
-    limit.set(u64::MAX);
-    assert!(decode_block::<i16>(&mut decoder, 100_000).unwrap() == expected[position..]);
-}
-
-/// After an error while seeking, decoding seeks again.
-#[test]
-fn reader_error_while_seeking() {
-    let audio = test_audio::<i16>(spec(ChannelMap::STEREO), 100_000);
-    let expected = interleave(&audio);
-    let limit = Cell::new(u64::MAX);
-    let mut decoder = Decoder::new(FailingReader {
-        file: Cursor::new(encode(&audio).unwrap()),
-        limit: &limit,
-    })
-    .unwrap();
-    for (from, to) in [(50_000, 0), (0, 50_000), (99_000, 20_000), (20_000, 20_001)] {
-        for limit_while_seeking in [0, 30_000, 150_000] {
-            decoder.seek(Frame::new(from)).unwrap();
-            decode_block::<i16>(&mut decoder, 10).unwrap();
-            limit.set(limit_while_seeking);
-            // The position can also be in the buffer, or before the limit.
-            let _ = decoder.seek(Frame::new(to));
-            let _ = decode_block::<i16>(&mut decoder, 1000);
-            limit.set(u64::MAX);
-            let position = decoder.position().get() as usize * 2;
-            let block = decode_block::<i16>(&mut decoder, 100).unwrap();
-            assert!(
-                block == expected[position..position + 200],
-                "{from} to {to}"
-            );
-        }
-    }
-}
-
 /// Checks that the frames before the error are the same after seeking.
 fn check_seeking_before_error(file: &[u8], frames: usize) {
-    let mut whole = Decoder::new(Cursor::new(file)).unwrap();
+    let mut whole = Decoder::new(SliceReader::new(file)).unwrap();
     let samples = decode_block::<i8>(&mut whole, frames).unwrap();
     assert_eq!(samples.len(), frames);
     let error = decode_block::<i8>(&mut whole, 1).unwrap_err();
     assert!(matches!(error, DecodeError::InvalidData(_)));
 
-    let mut decoder = Decoder::new(Cursor::new(file)).unwrap();
+    let mut decoder = Decoder::new(SliceReader::new(file)).unwrap();
     for position in [0, 1, 904, 905, frames - 1] {
         decoder.seek(Frame::new(position as u64)).unwrap();
         let block = decode_block::<i8>(&mut decoder, 1).unwrap();
@@ -466,32 +354,4 @@ fn seek_with_wrong_block_size() {
     file[21] &= 0xF0;
     file[22..26].fill(0);
     check_seeking_before_error(&file, 4096);
-}
-
-#[test]
-fn seek_to_start_with_file_after_end() {
-    // One frame each that is too large to be found without the binary search.
-    let spec = spec(discrete(8));
-    let file = |seed: u32| {
-        let mut value = seed;
-        let samples: Vec<i16> = (0..4096 * 8)
-            .map(|_| {
-                value = value.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                (value >> 16) as i16
-            })
-            .collect();
-        let block = Interleaved::new(&samples, spec.channels.channels()).unwrap();
-        let planes = PlanesBuf::from_interleaved(block);
-        let audio = AudioBuf::from_parts(planes, spec, Origin::Stated).unwrap();
-        (samples, encode(&audio).unwrap())
-    };
-    let (samples, mut bytes) = file(1);
-    bytes.extend(file(2).1);
-
-    let mut decoder = Decoder::new(Cursor::new(&bytes)).unwrap();
-    for position in [0, 1, 4095] {
-        decoder.seek(Frame::new(position as u64)).unwrap();
-        let block = decode_block::<i16>(&mut decoder, 1).unwrap();
-        assert_eq!(block, samples[position * 8..][..8]);
-    }
 }

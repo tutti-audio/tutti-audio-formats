@@ -1,10 +1,8 @@
 //! Tests that frames are decoded according to RFC 9639.
 
-use std::io::Cursor;
-
 use md5::{Digest, Md5};
 use tutti_buffers::{InterleavedMut, Sample, SampleFormat};
-use tutti_flac::{DecodeError, Decoder, decode};
+use tutti_flac::{DecodeError, Decoder, SliceReader, decode};
 use tutti_units::Frame;
 
 use crate::interleave;
@@ -274,7 +272,7 @@ fn variable_block_size() {
         let expected: Vec<i8> = (0..start.cast_signed()).collect();
         assert_eq!(decode_as::<i8>(&file), expected);
 
-        let mut decoder = Decoder::new(Cursor::new(&file)).unwrap();
+        let mut decoder = Decoder::new(SliceReader::new(&file)).unwrap();
         for position in (0..usize::from(start)).rev() {
             decoder.seek(Frame::new(position as u64)).unwrap();
             let mut samples = vec![0i8; expected.len() - position];
@@ -459,7 +457,7 @@ fn seek_past_damaged_first_frame() {
     });
     frames[0][0] = 0;
     let file = file([16, 48], 1, 8, 96, &frames);
-    let mut decoder = Decoder::new(Cursor::new(&file)).unwrap();
+    let mut decoder = Decoder::new(SliceReader::new(&file)).unwrap();
     for (position, expected) in [(16, 16), (31, 16), (32, 32), (47, 32), (48, 48), (95, 48)] {
         let mut samples = [0i8; 1];
         decoder.seek(Frame::new(position)).unwrap();
@@ -482,7 +480,7 @@ fn seek_past_damaged_frame() {
         .collect();
     frames[1][12] ^= 1;
     let file = file([16; 2], 1, 8, 64, &frames);
-    let mut decoder = Decoder::new(Cursor::new(&file)).unwrap();
+    let mut decoder = Decoder::new(SliceReader::new(&file)).unwrap();
     let mut decode_at = |position| {
         let mut samples = [0i8; 1];
         decoder.seek(Frame::new(position)).unwrap();
@@ -528,7 +526,7 @@ fn seek_to_frame_with_embedded_frame() {
         .collect();
     let file = file([BLOCK_SIZE; 2], 1, 8, 100_000, &frames);
     let samples = decode_as::<i8>(&file);
-    let mut decoder = Decoder::new(Cursor::new(&file)).unwrap();
+    let mut decoder = Decoder::new(SliceReader::new(&file)).unwrap();
     for position in (0..100_000).step_by(997) {
         let mut block = [0i8; 4];
         decoder.seek(Frame::new(position)).unwrap();
@@ -545,7 +543,7 @@ fn invalid_metadata() {
         file[4] = 0;
         file.extend([0x80 | block_type, 0, 0, len]);
         file.extend([0; 34]);
-        Decoder::new(Cursor::new(file))
+        Decoder::new(SliceReader::new(&file))
             .map(|_| ())
             .map_err(|error| error.to_string())
     };

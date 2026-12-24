@@ -1,6 +1,8 @@
 //! Buffered reading of a file.
 
-use std::io::{self, Read, Seek, SeekFrom};
+use alloc::vec::Vec;
+
+use crate::io::{self, Read, Seek, SeekFrom};
 
 /// The minimum number of bytes to read at a time.
 const READ_LEN: usize = 1 << 15;
@@ -67,6 +69,16 @@ impl<R: Read + Seek> ByteReader<R> {
         self.consumed += len;
     }
 
+    /// Releases the memory of consumed bytes, if there are many.
+    pub(crate) fn release_consumed(&mut self) {
+        if self.consumed > READ_LEN {
+            self.buffer.drain(..self.consumed);
+            self.buffer.shrink_to_fit();
+            self.buffer_offset += self.consumed as u64;
+            self.consumed = 0;
+        }
+    }
+
     /// Moves to `offset`.
     pub(crate) fn seek(&mut self, offset: u64) -> io::Result<()> {
         let index = offset
@@ -81,5 +93,27 @@ impl<R: Read + Seek> ByteReader<R> {
         self.buffer.clear();
         self.consumed = 0;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::vec::Vec;
+
+    use super::*;
+    use crate::SliceReader;
+
+    #[test]
+    fn release_consumed() {
+        let file: Vec<u8> = (0..300_000u32).map(|index| (index % 251) as u8).collect();
+        let mut reader = ByteReader::new(SliceReader::new(&file)).unwrap();
+        reader.fill(200_000).unwrap();
+        reader.consume(199_990);
+        reader.release_consumed();
+        assert!(reader.buffer.capacity() < 200_000);
+        assert_eq!(reader.offset(), 199_990);
+        assert_eq!(reader.fill(100).unwrap()[..100], file[199_990..200_090]);
+        reader.seek(5).unwrap();
+        assert_eq!(reader.fill(100).unwrap()[..100], file[5..105]);
     }
 }
