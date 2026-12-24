@@ -275,12 +275,15 @@ impl<R: Read + Seek> Decoder<R> {
             let count = self.pending.len().min(samples.len() / channel_count);
             let (first, rest) = samples.split_at_mut(count * channel_count);
             let range = self.pending.start..self.pending.start + count;
-            for channel in 0..channel_count {
-                let output = &self.frame_decoder.output(channel)[range.clone()];
-                let samples = first.iter_mut().skip(channel).step_by(channel_count);
-                for (sample, value) in samples.zip(output) {
-                    *sample = *value;
+            let outputs = [0, 1].map(|channel| self.frame_decoder.output(channel));
+            if channel_count == 2 {
+                let [left, right] = outputs.map(|output| &output[range.clone()]);
+                let values = left.iter().zip(right);
+                for (samples, (left, right)) in first.as_chunks_mut().0.iter_mut().zip(values) {
+                    *samples = [*left, *right];
                 }
+            } else {
+                first.copy_from_slice(&outputs[0][range.clone()]);
             }
             self.pending.start = range.end;
             self.position += count as u64;

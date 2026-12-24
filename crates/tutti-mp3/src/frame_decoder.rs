@@ -144,8 +144,8 @@ impl FrameDecoder {
             let scale_factors = &mut scale_factors[channel];
             scale_factors.read(bits, header, granule, &bands, channel);
             let mut values = [0; GRANULE_LEN];
-            self.huffman.read(bits, end, granule, &mut values)?;
-            self.scale(channel, granule, &bands, scale_factors, &values);
+            let len = self.huffman.read(bits, end, granule, &mut values)?;
+            self.scale(channel, granule, &bands, scale_factors, &values, len);
             *start = end;
         }
         if let [_, granule] = granules {
@@ -169,10 +169,15 @@ impl FrameDecoder {
         bands: &Bands,
         scale_factors: &ScaleFactors,
         values: &[i16; GRANULE_LEN],
+        len: usize,
     ) {
         let spectrum = &mut self.spectra[channel];
+        spectrum[len..].fill(0.0);
         let step = if granule.has_large_steps { 4 } else { 2 };
         for (index, band) in bands.as_slice().iter().enumerate() {
+            if band.start >= len {
+                break;
+            }
             let mut scale_factor = scale_factors.values[index];
             // The exponent in quarters.
             let mut exponent = granule.gain as i32 - 210;
@@ -182,10 +187,11 @@ impl FrameDecoder {
                 None => {}
             }
             let factor = exp2_quarters(exponent - step * i32::from(scale_factor));
-            let range = band.start..band.end;
+            let range = band.start..band.end.min(len);
             for (output, &value) in spectrum[range.clone()].iter_mut().zip(&values[range]) {
                 let magnitude = self.magnitudes[usize::from(value.unsigned_abs())] * factor;
-                *output = if value < 0 { -magnitude } else { magnitude };
+                // This has no branch, because the processor cannot predict the signs.
+                *output = magnitude.copysign(f32::from(value));
             }
         }
     }
