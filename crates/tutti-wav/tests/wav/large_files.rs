@@ -1,9 +1,13 @@
 //! Tests for files with 64-bit sizes (RF64 and BW64).
 
-use tutti_units::Frame;
-use tutti_wav::{Header, HeaderError, Instrument, InstrumentError, decode};
+use tutti_buffers::{AudioBuf, ChannelMap, Interleaved};
+use tutti_units::{Frame, SampleRate, Samples};
+use tutti_wav::{
+    EncodeError, Encoder, Header, HeaderError, Instrument, InstrumentError, decode, encode,
+};
 
 use crate::parse_header::format_chunk;
+use crate::{read_u32, spec};
 
 /// The value of a 32-bit size that is stored in the `ds64` chunk instead.
 const IN_SIZE_CHUNK: u32 = u32::MAX;
@@ -229,4 +233,104 @@ fn instrument_after_the_samples() {
     let instrument = Instrument::parse(&file).unwrap().unwrap();
     assert_eq!(instrument.base_note, Some(60));
     assert_eq!(instrument.faults, []);
+}
+
+/// The maximum number of frames of a mono 16-bit file that is not RF64.
+///
+/// The RIFF size includes 72 bytes of header and up to one padding byte.
+const MONO_16_MAX_RIFF: u64 = (u32::MAX as u64 - 73) / 2;
+
+#[test]
+fn encoded_header_of_a_small_file() {
+    let mut encoder = Encoder::<i16>::new_rf64(spec(ChannelMap::MONO)).unwrap();
+    let mut file = encoder.header().as_bytes().to_vec();
+    encoder
+        .encode(Interleaved::mono(&[1, 2, 3]), &mut file)
+        .unwrap();
+    let header = encoder.finish(&mut file);
+    file[..80].copy_from_slice(header.as_bytes());
+
+    // The file is the one of a normal encoder, with a `JUNK` chunk of zeros.
+    let normal = encode(&AudioBuf::from_mono(SampleRate::HZ_48000, &[1i16, 2, 3])).unwrap();
+    assert_eq!(&file[..4], b"RIFF");
+    assert_eq!(read_u32(&file, 4) as usize, file.len() - 8);
+    assert_eq!(&file[8..16], b"WAVEJUNK");
+    assert_eq!(read_u32(&file, 16), 28);
+    assert_eq!(file[20..48], [0; 28]);
+    assert_eq!(file[48..], normal[12..]);
+}
+
+#[test]
+fn encoded_header_of_a_large_file() {
+    let frames = 1_500_000_000u64;
+    let encoder = Encoder::<f32>::resume_rf64(spec(ChannelMap::MONO), Frame::new(frames)).unwrap();
+    let header = encoder.finish(&mut Vec::new());
+    let bytes = header.as_bytes();
+    let read_u64 = |at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
+    assert_eq!(bytes.len(), 116);
+    assert_eq!(&bytes[..4], b"RF64");
+    assert_eq!(read_u32(bytes, 4), u32::MAX, "RIFF size");
+    assert_eq!(&bytes[8..16], b"WAVEds64");
+    assert_eq!(read_u32(bytes, 16), 28, "ds64 size");
+    assert_eq!(read_u64(20), 116 - 8 + frames * 4, "64-bit RIFF size");
+    assert_eq!(read_u64(28), frames * 4, "64-bit data size");
+    assert_eq!(read_u64(36), frames, "64-bit number of frames");
+    assert_eq!(read_u32(bytes, 44), 0, "table length");
+    assert_eq!(&bytes[48..52], b"fmt ");
+    assert_eq!(&bytes[96..100], b"fact");
+    assert_eq!(read_u32(bytes, 104), u32::MAX, "number of frames");
+    assert_eq!(&bytes[108..112], b"data");
+    assert_eq!(read_u32(bytes, 112), u32::MAX, "data size");
+
+    let parsed = Header::parse(bytes).unwrap();
+    assert_eq!(parsed.frames(), Frame::new(frames));
+    assert_eq!(parsed.stated_file_len(), 116 + frames * 4);
+}
+
+#[test]
+fn change_to_rf64_while_encoding() {
+    let last = Frame::new(MONO_16_MAX_RIFF);
+    let mut encoder = Encoder::<i16>::resume_rf64(spec(ChannelMap::MONO), last).unwrap();
+    let riff = encoder.header();
+    assert!(riff.as_bytes().starts_with(b"RIFF"));
+    assert_eq!(Header::parse(riff.as_bytes()).unwrap().frames(), last);
+
+    encoder
+        .encode(Interleaved::mono(&[1]), &mut Vec::new())
+        .unwrap();
+    let rf64 = encoder.header();
+    assert!(rf64.as_bytes().starts_with(b"RF64"));
+    assert_eq!(rf64.as_bytes().len(), riff.as_bytes().len());
+    let header = Header::parse(rf64.as_bytes()).unwrap();
+    assert_eq!(header.frames(), Frame::new(MONO_16_MAX_RIFF + 1));
+}
+
+/// The padding byte can be what does not fit, so the header changes before it is known.
+#[test]
+fn padding_of_a_large_file() {
+    // The RIFF size with the padding byte is 2^32.
+    let frames = Frame::new((1 << 32) - 72 - 1);
+    let encoder = Encoder::<u8>::resume_rf64(spec(ChannelMap::MONO), frames).unwrap();
+    assert!(encoder.header().as_bytes().starts_with(b"RF64"));
+    let mut buf = Vec::new();
+    let header = encoder.finish(&mut buf);
+    assert_eq!(buf, [0]);
+    let header = Header::parse(header.as_bytes()).unwrap();
+    assert_eq!(header.frames(), frames);
+    assert_eq!(header.stated_file_len(), (1 << 32) + 8);
+}
+
+#[test]
+fn max_frames() {
+    // The file has 80 bytes of header and up to one padding byte.
+    let max_frames = Frame::new((u64::MAX - 81) / 2);
+    let at = |frame| Encoder::<i16>::resume_rf64(spec(ChannelMap::MONO), frame);
+    let encoder = at(max_frames).unwrap();
+    assert_eq!(encoder.remaining_frames(), Samples::ZERO);
+    let header = Header::parse(encoder.header().as_bytes()).unwrap();
+    assert_eq!(header.frames(), max_frames);
+    let too_long = EncodeError::TooLong { max_frames };
+    let next = Frame::new(max_frames.get() + 1);
+    assert_eq!(at(next).unwrap_err(), too_long);
+    assert_eq!(at(Frame::new(u64::MAX)).unwrap_err(), too_long);
 }

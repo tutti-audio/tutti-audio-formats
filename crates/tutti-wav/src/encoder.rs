@@ -52,7 +52,10 @@ pub enum EncodeError {
         /// The channel count of the block.
         found: ChannelCount,
     },
-    /// The file would be larger than 4 GiB.
+    /// The file would be larger than its sizes can state.
+    ///
+    /// The maximum is 4 GiB, except for encoders from [`Encoder::new_rf64`] and
+    /// [`Encoder::resume_rf64`].
     #[error("the file cannot hold more than {} frames", max_frames.get())]
     TooLong {
         /// The maximum number of frames in the file.
@@ -62,6 +65,8 @@ pub enum EncodeError {
 
 /// The size of the `RIFF` chunk header and the `WAVE` identifier.
 const RIFF_HEADER_LEN: usize = 12;
+/// The size of a `ds64` chunk without a table, and of the `JUNK` chunk that reserves its place.
+const SIZE_CHUNK_LEN: usize = 36;
 /// The size of a `fmt ` chunk for plain PCM.
 const PLAIN_FORMAT_CHUNK_LEN: usize = 24;
 /// The size of a `fmt ` chunk with the extensible fields.
@@ -71,8 +76,11 @@ const FACT_CHUNK_LEN: usize = 12;
 /// The size of a chunk's identifier and size fields.
 const CHUNK_HEADER_LEN: usize = 8;
 /// The size of the largest header.
-const MAX_HEADER_LEN: usize =
-    RIFF_HEADER_LEN + EXTENSIBLE_FORMAT_CHUNK_LEN + FACT_CHUNK_LEN + CHUNK_HEADER_LEN;
+const MAX_HEADER_LEN: usize = RIFF_HEADER_LEN
+    + SIZE_CHUNK_LEN
+    + EXTENSIBLE_FORMAT_CHUNK_LEN
+    + FACT_CHUNK_LEN
+    + CHUNK_HEADER_LEN;
 
 /// The encoded header of a WAV file, which contains every byte before the first sample.
 ///
@@ -107,6 +115,10 @@ impl HeaderBytes {
         self.extend_from_slice(&value.to_le_bytes());
     }
 
+    fn push_u64(&mut self, value: u64) {
+        self.extend_from_slice(&value.to_le_bytes());
+    }
+
     /// Returns the header as a byte slice.
     #[must_use]
     pub fn as_bytes(&self) -> &[u8] {
@@ -132,7 +144,10 @@ impl AsRef<[u8]> for HeaderBytes {
 /// recording readable, overwrite the header periodically while encoding.
 ///
 /// Mono and stereo files of up to 16 bits use the plain PCM format. All other files use
-/// `WAVE_FORMAT_EXTENSIBLE`. The maximum file size is 4 GiB; RF64 files can only be decoded.
+/// `WAVE_FORMAT_EXTENSIBLE`.
+///
+/// The maximum file size is 4 GiB. If a file can become larger, such as a long recording, create the
+/// encoder with [`new_rf64`](Self::new_rf64).
 ///
 /// # Examples
 ///
@@ -170,6 +185,8 @@ pub struct Encoder<S: WavSample> {
     bytes_per_frame: u16,
     /// The layout to store in an extensible header, or `None` for a plain PCM header.
     channel_layout: Option<ChannelLayout>,
+    /// Whether the header has space for 64-bit sizes.
+    has_size_chunk: bool,
     frames: u64,
     sample: PhantomData<fn(S)>,
 }
@@ -205,8 +222,42 @@ impl<S: WavSample> Encoder<S> {
             bytes_per_second,
             bytes_per_frame,
             channel_layout: (!is_plain_pcm).then_some(channel_layout),
+            has_size_chunk: false,
             frames: 0,
             sample: PhantomData,
+        })
+    }
+
+    /// Creates an encoder for a new file that can become larger than 4 GiB.
+    ///
+    /// The header reserves 36 bytes for 64-bit sizes. The file is a normal WAV file until it does
+    /// not fit in 4 GiB. From then on, the header is the one of an RF64 file, which programs without
+    /// support for RF64 cannot read. The length of the header stays the same.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a WAV file cannot represent `spec` exactly.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::{ChannelMap, SignalSpec};
+    /// use tutti_units::{Frame, SampleRate};
+    /// use tutti_wav::Encoder;
+    ///
+    /// let spec = SignalSpec::new(ChannelMap::STEREO, SampleRate::HZ_48000);
+    /// let encoder = Encoder::<f32>::new_rf64(spec)?;
+    /// assert!(encoder.header().as_bytes().starts_with(b"RIFF"));
+    ///
+    /// let six_hours = Frame::new(6 * 60 * 60 * 48_000);
+    /// let encoder = Encoder::<f32>::resume_rf64(spec, six_hours)?;
+    /// assert!(encoder.header().as_bytes().starts_with(b"RF64"));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn new_rf64(spec: SignalSpec) -> Result<Self, SpecError> {
+        Ok(Self {
+            has_size_chunk: true,
+            ..Self::new(spec)?
         })
     }
 
@@ -216,8 +267,11 @@ impl<S: WavSample> Encoder<S> {
     /// returned encoder describes those frames, so this method can also repair a file whose header
     /// was never updated.
     ///
-    /// The file must have been written by an encoder with the same `spec` and sample format. Write
-    /// the next block directly after the existing frames, at `position * bytes_per_frame` bytes
+    /// The file must have been written by an encoder with the same `spec` and sample format. If
+    /// [`new_rf64`](Self::new_rf64) created that encoder, use [`resume_rf64`](Self::resume_rf64)
+    /// instead: its header is longer, and the file has `JUNK` or `ds64` at byte 12.
+    ///
+    /// Write the next block directly after the existing frames, at `position * bytes_per_frame` bytes
     /// after the header, not at the end of the file: a finished file can end with a padding byte.
     ///
     /// # Errors
@@ -226,6 +280,23 @@ impl<S: WavSample> Encoder<S> {
     /// [`EncodeError::TooLong`] if the file cannot hold `position` frames.
     pub fn resume(spec: SignalSpec, position: Frame) -> Result<Self, EncodeError> {
         let mut encoder = Self::new(spec)?;
+        encoder.add_frames(position.get())?;
+        Ok(encoder)
+    }
+
+    /// Creates an encoder that continues an existing file, which can become larger than 4 GiB, at
+    /// `position`.
+    ///
+    /// This is [`resume`](Self::resume) for a file written by an encoder that
+    /// [`new_rf64`](Self::new_rf64) or this method created. The header of other files has no space
+    /// for 64-bit sizes, so it would overwrite their first samples.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EncodeError::Spec`] if a WAV file cannot represent `spec` exactly, or
+    /// [`EncodeError::TooLong`] if the file cannot hold `position` frames.
+    pub fn resume_rf64(spec: SignalSpec, position: Frame) -> Result<Self, EncodeError> {
+        let mut encoder = Self::new_rf64(spec)?;
         encoder.add_frames(position.get())?;
         Ok(encoder)
     }
@@ -304,11 +375,19 @@ impl<S: WavSample> Encoder<S> {
         self.frames * u64::from(self.bytes_per_frame)
     }
 
-    /// Returns the maximum number of frames for which the RIFF size, including a padding byte,
-    /// fits in a `u32`.
     fn max_frames(&self) -> u64 {
-        let max_data_len = u64::from(u32::MAX) - self.riff_len(0, 1);
-        max_data_len / u64::from(self.bytes_per_frame)
+        if self.has_size_chunk {
+            // The size of the file is 8 bytes more than the RIFF size.
+            self.max_frames_for(u64::MAX - CHUNK_HEADER_LEN as u64)
+        } else {
+            self.max_frames_for(u64::from(u32::MAX))
+        }
+    }
+
+    /// Returns the maximum number of frames for which the RIFF size, including a padding byte, is
+    /// at most `max_riff_len`.
+    fn max_frames_for(&self, max_riff_len: u64) -> u64 {
+        (max_riff_len - self.riff_len(0, 1)) / u64::from(self.bytes_per_frame)
     }
 
     /// Returns the value of the RIFF size field, which excludes the first chunk header.
@@ -323,11 +402,20 @@ impl<S: WavSample> Encoder<S> {
             PLAIN_FORMAT_CHUNK_LEN
         };
         let fact_chunk_len = if S::IS_FLOAT { FACT_CHUNK_LEN } else { 0 };
-        RIFF_HEADER_LEN + format_chunk_len + fact_chunk_len + CHUNK_HEADER_LEN
+        let size_chunk_len = if self.has_size_chunk {
+            SIZE_CHUNK_LEN
+        } else {
+            0
+        };
+        RIFF_HEADER_LEN + size_chunk_len + format_chunk_len + fact_chunk_len + CHUNK_HEADER_LEN
     }
 
     fn header_with_padding(&self, padding_len: u64) -> HeaderBytes {
-        // `max_frames` guarantees that every size fits in a `u32`.
+        // This does not depend on the padding, so `header` and `finish` choose the same format.
+        let is_rf64 = self.frames > self.max_frames_for(u64::from(u32::MAX));
+        // `max_frames` guarantees that every size fits in a `u32` if the file is not RF64. If it is,
+        // `u32::MAX` means that the size is in the `ds64` chunk.
+        let size = |size: u64| if is_rf64 { u32::MAX } else { size as u32 };
         let data_len = self.data_len();
         let riff_len = self.riff_len(data_len, padding_len);
         let bits_per_sample = S::BITS as u16;
@@ -338,9 +426,18 @@ impl<S: WavSample> Encoder<S> {
         };
 
         let mut header = HeaderBytes::new();
-        header.extend_from_slice(b"RIFF");
-        header.push_u32(riff_len as u32);
+        header.extend_from_slice(if is_rf64 { b"RF64" } else { b"RIFF" });
+        header.push_u32(size(riff_len));
         header.extend_from_slice(b"WAVE");
+
+        if self.has_size_chunk {
+            header.extend_from_slice(if is_rf64 { b"ds64" } else { b"JUNK" });
+            header.push_u32((SIZE_CHUNK_LEN - CHUNK_HEADER_LEN) as u32);
+            for value in [riff_len, data_len, self.frames] {
+                header.push_u64(if is_rf64 { value } else { 0 });
+            }
+            header.push_u32(0); // The number of sizes of other chunks.
+        }
 
         header.extend_from_slice(b"fmt ");
         if self.channel_layout.is_some() {
@@ -372,11 +469,11 @@ impl<S: WavSample> Encoder<S> {
         if S::IS_FLOAT {
             header.extend_from_slice(b"fact");
             header.push_u32(4);
-            header.push_u32(self.frames as u32);
+            header.push_u32(size(self.frames));
         }
 
         header.extend_from_slice(b"data");
-        header.push_u32(data_len as u32);
+        header.push_u32(size(data_len));
         header
     }
 }
