@@ -27,7 +27,8 @@ pub enum SpecError {
     InvalidSampleRate(SampleRate),
     /// An AIFF file cannot represent the channel map.
     ///
-    /// Ambisonics and some speakers have no channel label. Use
+    /// Ambisonics other than first-order Furse-Malham B-format, and some speakers, have no channel
+    /// label. Use
     /// [`ChannelMap::Discrete`](tutti_buffers::ChannelMap::Discrete) to store the channels without
     /// speakers.
     #[error("an AIFF file cannot represent the channel map")]

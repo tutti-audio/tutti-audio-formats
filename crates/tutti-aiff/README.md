@@ -43,11 +43,11 @@ tutti-aiff = { version = "0.1", default-features = false }
 ## Supported files
 
 - **Sample formats:** `i8`, `i16`, `I24`, `i32`, `f32` and `f64`. Floats are stored in the AIFF-C variant of the format. Files of the `sowt` type, which have little-endian samples, can be decoded. Compressed formats are not supported.
-- **Channel maps:** speakers in any order, and `ChannelMap::Discrete`. Ambisonics return an error.
+- **Channel maps:** speakers in any order, `ChannelMap::Discrete`, and first-order Furse-Malham ambisonics. Other ambisonics return an error.
 - **Sample rates:** any positive number, including fractions.
 - **File size:** up to 2 GiB when encoding, because AIFF stores sizes as signed 32-bit integers.
 
-A channel map that is not the default for its channel count is stored in a `CHAN` chunk, which Apple added to the format. When decoding, layout tags for mid-side, matrix, binaural and some uncommon speaker layouts return an error.
+A channel map that is not the default for its channel count is stored in a `CHAN` chunk, which Apple added to the format. When decoding, a channel whose label is not for a speaker, such as those of a mid-side recording, is a `Speaker::Unknown` with its label in the Core Audio Format specification. A channel without a label is `Speaker::Unassigned`.
 
 ## Specifications
 
