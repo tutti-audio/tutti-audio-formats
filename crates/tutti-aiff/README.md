@@ -42,7 +42,8 @@ tutti-aiff = { version = "0.1", default-features = false }
 
 ## Supported files
 
-- **Sample formats:** `i8`, `i16`, `I24`, `i32`, `f32` and `f64`. Floats are stored in the AIFF-C variant of the format. Files of the `sowt` type, which have little-endian samples, can be decoded. Compressed formats are not supported.
+- **Sample formats:** `i8`, `i16`, `I24`, `i32`, `f32` and `f64`. Floats are stored in the AIFF-C variant of the format. Files of the `sowt` type, which have little-endian samples, can be decoded.
+- **Compressed formats:** A-law, µ-law and IMA ADPCM can be decoded as `i16`, but not encoded.
 - **Channel maps:** speakers in any order, `ChannelMap::Discrete`, and first-order Furse-Malham ambisonics. Other ambisonics return an error.
 - **Sample rates:** any positive number, including fractions.
 - **File size:** up to 2 GiB when encoding, because AIFF stores sizes as signed 32-bit integers.
@@ -54,6 +55,8 @@ A channel map that is not the default for its channel count is stored in a `CHAN
 - [Audio Interchange File Format, version 1.3](https://www.mmsp.ece.mcgill.ca/Documents/AudioFormats/AIFF/Docs/AIFF-1.3.pdf) (1989).
 - [Audio Interchange File Format AIFF-C](https://www.mmsp.ece.mcgill.ca/Documents/AudioFormats/AIFF/Docs/AIFF-C.9.26.91.pdf) (1991).
 - [Apple Core Audio Format Specification](https://developer.apple.com/library/archive/documentation/MusicAudio/Reference/CAFSpec/CAF_spec/CAF_spec.html): the contents of the `CHAN` chunk.
+- [Recommendation ITU-T G.711](https://www.itu.int/rec/T-REC-G.711) (1988): A-law and µ-law.
+- [Apple Technical Note TN1081](https://web.archive.org/web/20041011221853/http://developer.apple.com/technotes/tn/tn1081.html) (1996): the packets of IMA ADPCM.
 
 ## License
 

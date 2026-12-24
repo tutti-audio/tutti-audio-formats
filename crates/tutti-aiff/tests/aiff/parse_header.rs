@@ -31,7 +31,11 @@ pub(crate) fn common_chunk(channel_count: u16, frames: u32, bits_per_sample: u16
 }
 
 /// Creates the contents of an AIFF-C `COMM` chunk.
-fn compressed_common_chunk(frames: u32, bits_per_sample: u16, compression: &[u8; 4]) -> Vec<u8> {
+pub(crate) fn compressed_common_chunk(
+    frames: u32,
+    bits_per_sample: u16,
+    compression: &[u8; 4],
+) -> Vec<u8> {
     let mut contents = common_chunk(1, frames, bits_per_sample);
     contents.extend_from_slice(compression);
     contents.extend_from_slice(&[0, 0]); // An empty compression name.
@@ -108,8 +112,8 @@ fn compression_types() {
         assert_eq!(header.sample_format(), format);
     }
     assert_eq!(
-        Header::parse(&file(b"ulaw", 16, &[0; 2])),
-        Err(HeaderError::UnsupportedCompression(*b"ulaw"))
+        Header::parse(&file(b"MAC3", 16, &[0; 2])),
+        Err(HeaderError::UnsupportedCompression(*b"MAC3"))
     );
 }
 

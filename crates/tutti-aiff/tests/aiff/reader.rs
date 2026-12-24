@@ -8,6 +8,7 @@ use tutti_aiff::{AiffSample, DecodeError, HeaderError, ReadError, Reader, encode
 use tutti_buffers::{ChannelCount, ChannelMap, I24, InterleavedMut, Sample, SampleFormat};
 use tutti_units::{Frame, Samples};
 
+use crate::compression::{IMA_ADPCM, STEREO_PACKET_LEN};
 use crate::{discrete, spec, test_audio, test_samples};
 
 /// The size of the header of a mono or stereo file with integer samples.
@@ -308,4 +309,84 @@ fn format_after_the_samples() {
         let (samples, _) = decode_block::<i16>(&mut reader, 100_000);
         assert!(samples == test_samples::<i16>(ChannelCount::MONO, 100_000));
     }
+}
+
+/// The second packet of ADPCM cannot be read, or is damaged. The frames before it are returned.
+#[test]
+fn errors_in_compressed_files() {
+    let second_packet = IMA_ADPCM.len() - 24 * STEREO_PACKET_LEN;
+    let mut damaged = IMA_ADPCM.to_vec();
+    damaged[second_packet + 1] = 89;
+    let audio = tutti_aiff::decode(IMA_ADPCM)
+        .unwrap()
+        .into_audio_buf::<i16>();
+    let left = audio.as_planes().plane(0);
+    for file in [IMA_ADPCM, &damaged] {
+        let (read_len, fails_at) = (Cell::new(0), Cell::new(u64::MAX));
+        let mut reader = Reader::new(TestFile {
+            file: Cursor::new(file),
+            read_len: &read_len,
+            fails_at: &fails_at,
+        })
+        .unwrap();
+        let is_damaged = file == damaged;
+        if !is_damaged {
+            fails_at.set(second_packet as u64 + 40);
+        }
+        for start in [0, 5, 64, 70] {
+            // Leave the buffer of the reader.
+            reader.seek(Frame::new(1599)).unwrap();
+            reader.seek(Frame::new(start as u64)).unwrap();
+            let (block, result) = decode_block::<i16>(&mut reader, 100);
+            match result {
+                Err(ReadError::Decode(DecodeError::InvalidPacket { position })) if is_damaged => {
+                    assert_eq!(position, Frame::new(64));
+                }
+                Err(ReadError::Io(_)) if !is_damaged => {}
+                result => panic!("{result:?}"),
+            }
+            let end = start.max(64);
+            assert_eq!(reader.position(), Frame::new(end as u64));
+            let decoded: Vec<i16> = block.iter().copied().step_by(2).collect();
+            assert_eq!(decoded[..end - start], left[start..end]);
+            assert!(decoded[end - start..].iter().all(|&sample| sample == 0));
+        }
+        fails_at.set(u64::MAX);
+        reader.seek(Frame::new(130)).unwrap();
+        let (block, result) = decode_block::<i16>(&mut reader, 1);
+        result.unwrap();
+        assert_eq!(block[0], left[130]);
+    }
+}
+
+/// Blocks of any size return the same samples, also if the file ends within a packet.
+#[test]
+fn compressed_blocks() {
+    let audio = tutti_aiff::decode(IMA_ADPCM)
+        .unwrap()
+        .into_audio_buf::<i16>();
+    let left = audio.as_planes().plane(0);
+    for frames in [1, 63, 64, 65, 200, 2000] {
+        let mut reader = Reader::new(Cursor::new(IMA_ADPCM)).unwrap();
+        let mut decoded: Vec<i16> = Vec::new();
+        loop {
+            let (block, result) = decode_block::<i16>(&mut reader, frames);
+            let len = result.unwrap().get();
+            if len == 0 {
+                break;
+            }
+            decoded.extend(block[..2 * len].iter().step_by(2));
+        }
+        assert_eq!(decoded, left, "{frames}");
+    }
+    let mut reader = Reader::new(Cursor::new(&IMA_ADPCM[..IMA_ADPCM.len() - 1])).unwrap();
+    let (block, result) = decode_block::<i16>(&mut reader, 2000);
+    assert!(matches!(
+        result,
+        Err(ReadError::UnexpectedEnd { expected, found })
+            if expected == Frame::new(1600) && found == Frame::new(1536)
+    ));
+    let decoded: Vec<i16> = block.iter().copied().step_by(2).collect();
+    assert_eq!(decoded[..1536], left[..1536]);
+    assert!(decoded[1536..].iter().all(|&sample| sample == 0));
 }

@@ -18,7 +18,7 @@ pub enum ReadError {
     /// Reading the file failed.
     #[error("reading the file failed")]
     Io(#[from] io::Error),
-    /// The header is invalid, or the block does not match the file.
+    /// The header is invalid, the block does not match the file, or compressed samples are damaged.
     #[error(transparent)]
     Decode(#[from] DecodeError),
     /// The reader of [`Reader::with_reader`] contains a different file.
@@ -169,11 +169,11 @@ impl<R: Read + Seek> Reader<R> {
     ///
     /// # Errors
     ///
-    /// Returns [`ReadError::Decode`] if `block` does not have the sample format and channel count of
-    /// the file. Returns [`ReadError::UnexpectedEnd`] if the file is not complete and `block` needs
-    /// more frames than it has, or [`ReadError::Io`] if the file cannot be read. The
-    /// [`position`](Self::position) is then the first frame that was not decoded, and the frames
-    /// before it are in `block`.
+    /// Returns [`ReadError::Decode`] if `block` does not have the sample format and channel count
+    /// of the file, or if compressed samples are damaged. Returns [`ReadError::UnexpectedEnd`] if
+    /// the file is not complete and `block` needs more frames than it has, or [`ReadError::Io`] if
+    /// the file cannot be read. The [`position`](Self::position) is then the first frame that was
+    /// not decoded, and the frames before it are in `block`.
     #[expect(
         clippy::missing_panics_doc,
         reason = "each block contains complete frames, so `expect` cannot fail"
@@ -199,18 +199,40 @@ impl<R: Read + Seek> Reader<R> {
         let expected = remaining(self.header.frames());
         let available = remaining(self.available_frames());
 
-        let bytes_per_frame = self.header.bytes_per_frame() as usize;
-        let samples_per_read = (READ_LEN / bytes_per_frame).max(1) * channel_count.count();
+        let bytes_per_packet = self.header.bytes_per_packet() as usize;
+        let frames_per_packet = self.header.frames_per_packet().get();
+        let packets_per_read = (READ_LEN / bytes_per_packet).max(1);
+        let samples_per_read = packets_per_read * frames_per_packet * channel_count.count();
         let samples = &mut samples[..available * channel_count.count()];
         for samples in samples.chunks_mut(samples_per_read) {
-            let len = samples.len() / channel_count.count() * bytes_per_frame;
-            let result = self.read_bytes(len);
-            // The frames before an error are valid.
-            let frames = self.bytes.len() / bytes_per_frame;
-            let samples = &mut samples[..frames * channel_count.count()];
-            let block = InterleavedMut::new(samples, channel_count)
-                .expect("`samples` contains complete frames");
-            decoder.decode(&self.bytes[..frames * bytes_per_frame], block)?;
+            let samples_len = samples.len();
+            let start = self.position();
+            let len_of = |frames: usize| {
+                let bytes = decoder.byte_range(start..Frame::new(start.get() + frames as u64));
+                (bytes.end - bytes.start) as usize
+            };
+            let mut decode = |bytes: &[u8], frames| {
+                let samples = &mut samples[..frames * channel_count.count()];
+                let block = InterleavedMut::new(samples, channel_count)
+                    .expect("`samples` contains complete frames");
+                decoder.decode(start, &bytes[..len_of(frames)], block)
+            };
+            let mut frames = samples_len / channel_count.count();
+            let mut result = self.read_bytes(len_of(frames)).map_err(ReadError::from);
+            if result.is_err() {
+                // The frames before an error are valid.
+                let skipped = (start.get() % frames_per_packet as u64) as usize;
+                let found = self.bytes.len() / bytes_per_packet * frames_per_packet;
+                frames = frames.min(found.saturating_sub(skipped));
+            }
+            if let Err(error) = decode(&self.bytes, frames) {
+                let DecodeError::InvalidPacket { position } = error else {
+                    return Err(error.into());
+                };
+                result = Err(error.into());
+                frames = position.get().saturating_sub(start.get()) as usize;
+                decode(&self.bytes, frames)?;
+            }
             self.position += frames as u64;
             result?;
         }
@@ -242,10 +264,11 @@ impl<R: Read + Seek> Reader<R> {
         self.header.with_file_len(self.file_len).frames()
     }
 
-    /// Moves `reader` to the next frame, or to the end of the last one.
+    /// Moves `reader` to the packet of the next frame, or to the end of the last one.
     fn move_to_position(&mut self) -> io::Result<()> {
         let position = self.position.min(self.available_frames().get());
-        let offset = self.header.data_start() + position * self.header.bytes_per_frame();
+        let packet = position / self.header.frames_per_packet().get() as u64;
+        let offset = self.header.data_start() + packet * self.header.bytes_per_packet();
         let distance = self
             .offset
             .take()
