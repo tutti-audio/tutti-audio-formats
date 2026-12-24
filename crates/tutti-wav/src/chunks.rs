@@ -81,7 +81,7 @@ impl<'a> Iterator for Chunks<'a> {
         let stated_len = self.reader.stated_file_len();
         // Programs that write a file step by step can leave a size of zero.
         let is_len_stated = stated_len > HEADER_LEN;
-        let is_after_end = is_len_stated && contents_start >= stated_len;
+        let is_after_end = is_len_stated && contents_start > stated_len;
 
         let truncated = ChunkError::Truncated {
             needed: contents_start,
@@ -100,7 +100,7 @@ impl<'a> Iterator for Chunks<'a> {
     }
 }
 
-/// Returns whether an identifier has only printable characters, as the specification requires.
+/// Returns whether an identifier has only printable characters. The specification allows no others.
 fn is_text(id: [u8; 4]) -> bool {
     id.iter().all(|byte| matches!(byte, b' '..=b'~'))
 }

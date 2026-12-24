@@ -145,6 +145,19 @@ fn unprintable_identifier() {
     assert_eq!(ids, [*b"\0\x01\x02\xFF", *b"data"]);
 }
 
+/// The last chunk before the stated end can be empty.
+#[test]
+fn empty_chunk_at_the_stated_end() {
+    let file = file(&[(b"abcd", b"xy"), (b"\0\0\0\0", b"")]);
+    assert_eq!(list(&file).unwrap().len(), 2);
+    let first = Chunk {
+        id: *b"abcd",
+        contents: b"xy",
+    };
+    let error = ChunkError::Truncated { needed: 30 };
+    check_error(&file[..27], &[first], error);
+}
+
 /// Without a stated size, nothing is after the end, so an incomplete chunk is an error.
 #[test]
 fn no_stated_size() {
