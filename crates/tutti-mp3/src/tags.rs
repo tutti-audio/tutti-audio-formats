@@ -1,10 +1,14 @@
 //! Tags, which contain descriptions of the audio before or after the frames.
 
+use core::ops::Range;
+
 use crate::byte_reader::ByteReader;
+use crate::id3v1::ID3V1_LEN;
+use crate::id3v2::synchsafe;
 use crate::io::{self, Read, Seek};
 
-const ID3V2_HEADER_LEN: usize = 10;
-const ID3V1_LEN: usize = 128;
+/// The size of the header and of the footer of an ID3v2 tag.
+pub(crate) const ID3V2_HEADER_LEN: usize = 10;
 /// The size of a tag that extends the ID3v1 tag after it.
 const ID3V1_EXTENSION_LEN: usize = 227;
 /// The size of the header and of the footer of an APE tag.
@@ -19,23 +23,53 @@ const MAX_LYRICS_LEN: usize = 5120;
 /// Returns the position after the tags at `offset`.
 pub(crate) fn skip_tags<R: Read + Seek>(
     reader: &mut ByteReader<R>,
-    mut offset: u64,
+    offset: u64,
     end: u64,
 ) -> io::Result<u64> {
+    find_first_id3v2(reader, offset, end).map(|(tags_end, _)| tags_end)
+}
+
+/// Returns the position after the tags at `offset`, and the first ID3v2 tag of them.
+pub(crate) fn find_first_id3v2<R: Read + Seek>(
+    reader: &mut ByteReader<R>,
+    mut offset: u64,
+    end: u64,
+) -> io::Result<(u64, Option<Range<u64>>)> {
+    let mut first = None;
     loop {
         reader.seek(offset)?;
         let bytes = reader.fill(APE_HEADER_LEN)?;
-        let len = id3v2_len(bytes).or_else(|| ape_len(bytes));
+        let id3v2_len = id3v2_len(bytes);
+        let len = id3v2_len.or_else(|| ape_len(bytes));
         match len.and_then(|len| offset.checked_add(len)) {
             // An invalid tag can be empty.
-            Some(tag_end) if offset < tag_end && tag_end <= end => offset = tag_end,
-            _ => return Ok(offset),
+            Some(tag_end) if offset < tag_end && tag_end <= end => {
+                if id3v2_len.is_some() {
+                    first.get_or_insert(offset..tag_end);
+                }
+                offset = tag_end;
+            }
+            _ => return Ok((offset, first)),
         }
     }
 }
 
+/// The positions of the ID3 tags in a file.
+#[derive(Debug, Default)]
+pub(crate) struct Id3Positions {
+    /// The first tag before the audio, or the last one after it.
+    pub(crate) second_version: Option<Range<u64>>,
+    /// The start of the last tag of the first version.
+    pub(crate) first_version: Option<u64>,
+}
+
 /// Returns the position before the tags at the end of a file, which are found from their ends.
-pub(crate) fn find_tags<R: Read + Seek>(reader: &mut ByteReader<R>) -> io::Result<u64> {
+///
+/// Adds the ID3 tags to `id3`.
+pub(crate) fn find_tags<R: Read + Seek>(
+    reader: &mut ByteReader<R>,
+    id3: &mut Id3Positions,
+) -> io::Result<u64> {
     let mut end = reader.len();
     loop {
         let len = MAX_LYRICS_LEN.min(usize::try_from(end).unwrap_or(usize::MAX));
@@ -52,6 +86,11 @@ pub(crate) fn find_tags<R: Read + Seek>(reader: &mut ByteReader<R>) -> io::Resul
             reader.seek(start)?;
             if reader.fill(tag.name.len())?.starts_with(tag.name) {
                 tag_start = Some(start);
+                match tag.name {
+                    b"ID3" => _ = id3.second_version.get_or_insert(start..end),
+                    b"TAG" => _ = id3.first_version.get_or_insert(start),
+                    _ => {}
+                }
                 break;
             }
         }
@@ -142,20 +181,13 @@ fn id3v2_len(bytes: &[u8]) -> Option<u64> {
     let [b'I', b'D', b'3', 2..=4, _, flags, rest @ ..] = bytes else {
         return None;
     };
-    // Each byte contains seven bits.
-    let size = rest.first_chunk::<4>()?;
-    if size.iter().any(|&byte| byte >= 0x80) {
-        return None;
-    }
-    let size = size
-        .iter()
-        .fold(0, |size, &byte| size << 7 | u64::from(byte));
+    let size = synchsafe(*rest.first_chunk()?)?;
     let footer_len = if flags & 0x10 != 0 {
         ID3V2_HEADER_LEN
     } else {
         0
     };
-    Some(size + (ID3V2_HEADER_LEN + footer_len) as u64)
+    Some(u64::from(size) + (ID3V2_HEADER_LEN + footer_len) as u64)
 }
 
 /// Returns the size of the APE tag whose header or footer is at the start of `bytes`.

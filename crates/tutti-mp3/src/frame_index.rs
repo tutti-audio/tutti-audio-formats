@@ -8,7 +8,7 @@ use crate::byte_reader::ByteReader;
 use crate::encoder_tag::EncoderTag;
 use crate::header::{HEADER_LEN, Header, HeaderError};
 use crate::io::{self, Read, Seek};
-use crate::tags::{find_tags, skip_tags};
+use crate::tags::{Id3Positions, find_first_id3v2, find_tags, skip_tags};
 
 /// The maximum size of a frame whose header does not state it.
 const MAX_FREE_LEN: usize = 1 << 13;
@@ -23,6 +23,7 @@ pub(crate) struct FrameIndex {
     /// The header of the first frame.
     pub(crate) header: Header,
     pub(crate) encoder_tag: EncoderTag,
+    pub(crate) id3: Id3Positions,
     /// The positions of all frames with audio, and the end of the last one.
     offsets: Vec<u64>,
     /// The reason why the file ends after the last frame, if it is not complete.
@@ -54,13 +55,18 @@ impl From<io::Error> for StartError {
 impl FrameIndex {
     /// Finds all frames.
     pub(crate) fn new<R: Read + Seek>(reader: &mut ByteReader<R>) -> Result<Self, StartError> {
-        let end = find_tags(reader)?;
-        let tags_end = skip_tags(reader, 0, end)?;
+        let mut id3 = Id3Positions::default();
+        let end = find_tags(reader, &mut id3)?;
+        let (tags_end, first) = find_first_id3v2(reader, 0, end)?;
+        if first.is_some() {
+            id3.second_version = first;
+        }
         let (start, header, free_len) = find_start(reader, tags_end, end)?;
         let audio_end = end;
         let mut index = Self {
             header,
             encoder_tag: EncoderTag::default(),
+            id3,
             offsets: vec![start],
             error: None,
         };
