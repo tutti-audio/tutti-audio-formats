@@ -37,6 +37,8 @@ thiserror = { version = "2", default-features = false }
 flacenc = { version = "0.5.1", default-features = false }
 # The version that `flacenc` uses.
 md-5 = { version = "0.10.6", default-features = false }
+# The parsing and decoding of compressed files. Only the formats of `tutti-decode` are enabled.
+symphonia = { version = "0.6.1", default-features = false, features = ["all-meta", "flac", "mp3", "ogg", "opt-simd", "vorbis"] }
 # A FLAC decoder, for compatibility tests.
 claxon = "0.4.3"
 # Another WAV implementation, for compatibility tests.

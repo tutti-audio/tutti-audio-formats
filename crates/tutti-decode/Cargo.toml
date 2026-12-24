@@ -1,0 +1,28 @@
+[package]
+name = "tutti-decode"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Decoding of FLAC, MP3 and Ogg Vorbis files"
+readme = "README.md"
+license.workspace = true
+repository.workspace = true
+keywords = ["audio", "flac", "mp3", "vorbis", "decoder"]
+categories = ["multimedia::audio", "multimedia::encoding"]
+exclude = ["tests/"]
+
+[lints]
+workspace = true
+
+[dependencies]
+# The parsing of files and the decoding of their packets.
+symphonia.workspace = true
+# The sample formats, the channel map and the buffers a file is decoded into.
+tutti-buffers.workspace = true
+# `Frame`, `Samples` and `SampleRate`.
+tutti-units.workspace = true
+thiserror.workspace = true
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
