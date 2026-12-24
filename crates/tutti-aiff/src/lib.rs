@@ -11,10 +11,12 @@ mod encoder;
 mod extended;
 mod file;
 mod header;
+mod instrument;
 mod sample;
 
 pub use decoder::{DecodeError, Decoder};
 pub use encoder::{EncodeError, Encoder, HeaderBytes, SpecError};
 pub use file::{decode, encode};
 pub use header::{Header, HeaderError};
+pub use instrument::{Instrument, InstrumentError, InstrumentFault, Loop, LoopError, LoopKind};
 pub use sample::AiffSample;
