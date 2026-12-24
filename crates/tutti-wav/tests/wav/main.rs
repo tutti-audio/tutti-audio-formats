@@ -9,7 +9,11 @@ mod large_files;
 mod limits;
 mod markers;
 mod parse_header;
+#[cfg(feature = "std")]
+mod reader;
 mod round_trip;
+#[cfg(feature = "std")]
+mod writer;
 
 use tutti_buffers::{
     AudioBuf, ChannelCount, ChannelMap, Interleaved, Origin, PlanesBuf, Sample, SignalSpec,

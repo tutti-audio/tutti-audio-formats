@@ -4,6 +4,8 @@
 #![forbid(unsafe_code)]
 
 extern crate alloc;
+#[cfg(feature = "std")]
+extern crate std;
 
 mod broadcast;
 mod channel_layout;
@@ -14,7 +16,11 @@ mod file;
 mod header;
 mod instrument;
 mod markers;
+#[cfg(feature = "std")]
+mod reader;
 mod sample;
+#[cfg(feature = "std")]
+mod writer;
 
 pub use broadcast::{
     BroadcastError, BroadcastExtension, BroadcastFault, Date, Loudness, LoudnessKind, Time,
@@ -25,4 +31,8 @@ pub use file::{decode, encode};
 pub use header::{Header, HeaderError};
 pub use instrument::{Instrument, InstrumentError, InstrumentFault, Loop, LoopKind};
 pub use markers::{Marker, MarkerError, MarkerFault, Markers};
+#[cfg(feature = "std")]
+pub use reader::{ReadError, Reader};
 pub use sample::WavSample;
+#[cfg(feature = "std")]
+pub use writer::{WriteError, Writer};

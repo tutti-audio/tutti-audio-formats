@@ -3,7 +3,7 @@
 Encoding and decoding of [FLAC](https://xiph.org/flac/) files, as part of [Tutti](https://github.com/tutti-audio), a Rust audio stack.
 
 - **Lossless:** a decoder returns the exact samples that were encoded. A signal that a FLAC file cannot represent is an error, and samples are never converted.
-- **Any storage:** the encoder writes to byte buffers, and the decoder reads from any `Read + Seek`, or from memory without `std`.
+- **Any storage:** the encoder writes to byte buffers or to any `Write + Seek`, and the decoder reads from any `Read + Seek`, or from memory without `std`.
 - **Streaming:** samples can be encoded and decoded in blocks of any size, and the block size does not change the result.
 - **Exact seeking:** decoding from any position returns the same samples as decoding the whole file.
 
@@ -19,7 +19,7 @@ assert_eq!(tutti_flac::decode(&file)?, audio.into());
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-Use `Encoder` to encode a file in blocks or to choose a `CompressionLevel`, and `Decoder` to decode a file in blocks or from any position. `Decoder::with_reader` creates more decoders for the same file, for example to decode its parts on several threads.
+Use `Writer` to write a file in blocks or to choose a `CompressionLevel`, `Encoder` to do so without I/O, and `Decoder` to decode a file in blocks or from any position. `Decoder::with_reader` creates more decoders for the same file, for example to decode its parts on several threads.
 
 ## Without `std`
 

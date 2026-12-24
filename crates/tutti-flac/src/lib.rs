@@ -29,6 +29,8 @@ mod metadata;
 #[cfg(feature = "std")]
 mod sample;
 mod slice_reader;
+#[cfg(feature = "std")]
+mod writer;
 
 pub use decoder::{DecodeError, Decoder};
 #[cfg(feature = "std")]
@@ -43,3 +45,5 @@ pub use header::HeaderBytes;
 #[cfg(feature = "std")]
 pub use sample::FlacSample;
 pub use slice_reader::SliceReader;
+#[cfg(feature = "std")]
+pub use writer::{WriteError, Writer};

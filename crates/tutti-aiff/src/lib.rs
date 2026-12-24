@@ -4,6 +4,8 @@
 #![forbid(unsafe_code)]
 
 extern crate alloc;
+#[cfg(feature = "std")]
+extern crate std;
 
 mod channel_layout;
 mod chunk;
@@ -14,7 +16,11 @@ mod file;
 mod header;
 mod instrument;
 mod markers;
+#[cfg(feature = "std")]
+mod reader;
 mod sample;
+#[cfg(feature = "std")]
+mod writer;
 
 pub use decoder::{DecodeError, Decoder};
 pub use encoder::{EncodeError, Encoder, HeaderBytes, SpecError};
@@ -22,4 +28,8 @@ pub use file::{decode, encode};
 pub use header::{Header, HeaderError};
 pub use instrument::{Instrument, InstrumentError, InstrumentFault, Loop, LoopError, LoopKind};
 pub use markers::{Marker, MarkerError, MarkerFault, Markers};
+#[cfg(feature = "std")]
+pub use reader::{ReadError, Reader};
 pub use sample::AiffSample;
+#[cfg(feature = "std")]
+pub use writer::{WriteError, Writer};

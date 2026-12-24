@@ -134,7 +134,7 @@ impl AsRef<[u8]> for HeaderBytes {
 
 /// Encodes blocks of samples as the bytes of a WAV file.
 ///
-/// The encoder performs no I/O. A file consists of the [`header`](Self::header), followed by the
+/// The encoder performs no I/O, and `Writer` writes to a file directly. A file consists of the [`header`](Self::header), followed by the
 /// bytes from each call to [`encode`](Self::encode), followed by the bytes from
 /// [`finish`](Self::finish). Splitting the samples into different blocks does not change the
 /// bytes.
@@ -371,7 +371,7 @@ impl<S: WavSample> Encoder<S> {
     }
 
     /// Returns the size of the encoded samples in bytes, without padding.
-    fn data_len(&self) -> u64 {
+    pub(crate) fn data_len(&self) -> u64 {
         self.frames * u64::from(self.bytes_per_frame)
     }
 
