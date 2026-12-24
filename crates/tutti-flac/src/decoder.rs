@@ -6,11 +6,11 @@ use core::ops::Range;
 use tutti_buffers::{ChannelCount, InterleavedMut, Sample, SampleFormat, SignalSpec};
 use tutti_units::{Frame, Samples};
 
-use crate::ApplicationBlock;
 use crate::byte_reader::ByteReader;
 use crate::frame_decoder::{FrameDecoder, FrameError, FrameHeader, FramePosition, MAX_HEADER_LEN};
 use crate::io::{self, Read, Seek};
 use crate::metadata::{self, Metadata};
+use crate::{ApplicationBlock, Picture, VorbisComment};
 
 /// The maximum size of a frame in bytes, which is several times the size of the largest
 /// uncompressed frame.
@@ -393,16 +393,54 @@ impl<R: Read + Seek> Decoder<R> {
     /// store their size in another chunk. The chunks of an AIFF file have the identifier `aiff`. Their samples are in the `SSND` chunk,
     /// and the size is big-endian.
     pub fn application_blocks(&mut self) -> Result<Vec<ApplicationBlock>, DecodeError> {
+        self.read_metadata(metadata::read_application_blocks)
+    }
+
+    /// Reads the Vorbis comment, which describes the audio, for example with its title and artist.
+    ///
+    /// Returns `None` if the file has no comment. The next call of [`decode`](Self::decode) continues
+    /// at the same [`position`](Self::position).
+    ///
+    /// Fields without a valid name are left out. So is the field `WAVEFORMATEXTENSIBLE_CHANNEL_MASK`,
+    /// which only determines the channel map of the [`spec`](Self::spec). This is also the case if its
+    /// mask is invalid, or has more speakers than the file has channels. Bytes that are not valid UTF-8 are replaced by U+FFFD.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DecodeError::InvalidData`] if the comment is incomplete, or `DecodeError::Io` if the
+    /// file cannot be read. The samples can still be decoded.
+    pub fn vorbis_comment(&mut self) -> Result<Option<VorbisComment>, DecodeError> {
+        self.read_metadata(metadata::read_vorbis_comment)
+    }
+
+    /// Reads the pictures, such as the cover of the album, in the order of the file.
+    ///
+    /// The next call of [`decode`](Self::decode) continues at the same [`position`](Self::position).
+    /// Bytes in texts that are not valid UTF-8 are replaced by U+FFFD.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DecodeError::InvalidData`] if a picture is incomplete, or `DecodeError::Io` if the
+    /// file cannot be read. The samples can still be decoded.
+    pub fn pictures(&mut self) -> Result<Vec<Picture>, DecodeError> {
+        self.read_metadata(metadata::read_pictures)
+    }
+
+    /// Calls `read`, and moves the reader back to the next frame.
+    fn read_metadata<T>(
+        &mut self,
+        read: impl FnOnce(&mut ByteReader<R>) -> Result<T, DecodeError>,
+    ) -> Result<T, DecodeError> {
         let offset = self.reader.offset();
-        let blocks = metadata::read_application_blocks(&mut self.reader).and_then(|blocks| {
+        let metadata = read(&mut self.reader).and_then(|metadata| {
             self.reader.seek(offset)?;
-            Ok(blocks)
+            Ok(metadata)
         });
         // A block can be much larger than the frames.
         self.reader.release_consumed();
         // After an error, the reader is not at the next frame.
-        self.needs_seek |= blocks.is_err();
-        blocks
+        self.needs_seek |= metadata.is_err();
+        metadata
     }
 
     /// Moves the reader to the frame that contains `position`, or to one before it.

@@ -6,6 +6,7 @@ use tutti_buffers::{ChannelCount, Interleaved, SignalSpec};
 use tutti_units::{Frame, SampleRate, Samples};
 
 use crate::channel_layout::ChannelLayout;
+use crate::encoder_options::EncodedMetadata;
 use crate::frame_encoder::{BLOCK_SIZE, CompressionLevel, FrameEncoder};
 use crate::header::{self, Format, HeaderBytes, Totals};
 use crate::sample::FlacSample;
@@ -73,6 +74,8 @@ pub enum EncodeError {
 /// end. Write the initial header first, then overwrite it with the one that `finish` returns. A
 /// file or stream that keeps the initial header can still be decoded, but its length is unknown.
 ///
+/// [`EncoderOptions`](crate::EncoderOptions) creates an encoder that stores metadata.
+///
 /// # Examples
 ///
 /// ```
@@ -105,6 +108,7 @@ pub enum EncodeError {
 pub struct Encoder<S: FlacSample> {
     channel_count: ChannelCount,
     format: Format,
+    metadata: EncodedMetadata,
     frame_encoder: FrameEncoder,
     /// The interleaved samples that are not yet encoded, which are less than a full block.
     pending: Vec<S>,
@@ -133,6 +137,14 @@ impl<S: FlacSample> Encoder<S> {
         spec: SignalSpec,
         level: CompressionLevel,
     ) -> Result<Self, SpecError> {
+        Self::with_metadata(spec, level, EncodedMetadata::default())
+    }
+
+    pub(crate) fn with_metadata(
+        spec: SignalSpec,
+        level: CompressionLevel,
+        metadata: EncodedMetadata,
+    ) -> Result<Self, SpecError> {
         let channel_count = spec.channels.channels();
         match channel_count.count() {
             0 => return Err(SpecError::NoChannels),
@@ -155,6 +167,7 @@ impl<S: FlacSample> Encoder<S> {
         Ok(Self {
             channel_count,
             format,
+            metadata,
             frame_encoder: FrameEncoder::new(format, level),
             pending: Vec::new(),
             integers: Vec::new(),
@@ -219,13 +232,13 @@ impl<S: FlacSample> Encoder<S> {
             self.encode_pending(buf);
         }
         self.totals.checksum = self.checksum.finalize().into();
-        header::encode(self.format, self.totals)
+        header::encode(self.format, self.totals, &self.metadata)
     }
 
     /// Returns the initial header, which does not specify the length of the file.
     #[must_use]
     pub fn header(&self) -> HeaderBytes {
-        header::encode(self.format, Totals::default())
+        header::encode(self.format, Totals::default(), &self.metadata)
     }
 
     /// Returns the position of the next frame, which is the number of frames passed to

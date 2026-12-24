@@ -8,7 +8,8 @@ use tutti_units::SampleRate;
 use crate::byte_reader::ByteReader;
 use crate::channel_layout::ChannelLayout;
 use crate::io::{self, Read, Seek};
-use crate::{ApplicationBlock, DecodeError};
+use crate::vorbis_comment::find_speaker_mask;
+use crate::{ApplicationBlock, DecodeError, Picture, VorbisComment};
 
 /// The bytes that every FLAC file starts with.
 pub(crate) const SIGNATURE: &[u8; 4] = b"fLaC";
@@ -18,6 +19,8 @@ pub(crate) const STREAM_INFO: u8 = 0;
 const APPLICATION: u8 = 2;
 /// The metadata block type of a Vorbis comment.
 pub(crate) const VORBIS_COMMENT: u8 = 4;
+/// The metadata block type of a picture.
+pub(crate) const PICTURE: u8 = 6;
 /// The size of the stream information in bytes.
 pub(crate) const STREAM_INFO_LEN: u8 = 34;
 /// The name of the Vorbis comment field that stores the speaker mask.
@@ -144,34 +147,74 @@ impl BlockHeader {
     }
 }
 
-/// Reads the application blocks of a file whose metadata is valid.
-pub(crate) fn read_application_blocks(
+/// Reads the blocks of one type in a file whose metadata is valid.
+///
+/// Stops after the first one for which `parse` returns `false`.
+fn read_blocks(
     reader: &mut ByteReader<impl Read + Seek>,
-) -> Result<Vec<ApplicationBlock>, DecodeError> {
+    block_type: u8,
+    mut parse: impl FnMut(&[u8]) -> Result<bool, DecodeError>,
+) -> Result<(), DecodeError> {
     reader.seek(0)?;
     let mut position = skip_id3_tag(reader)? + SIGNATURE.len() as u64;
-    let mut blocks = Vec::new();
     loop {
         reader.seek(position)?;
         let header = BlockHeader::read(reader)?;
         position += BlockHeader::LEN + header.len;
-        if header.block_type == APPLICATION {
+        if header.block_type == block_type {
             let len = header.len as usize;
-            let contents = reader.fill(len)?.get(..len).ok_or(INCOMPLETE)?;
-            let (id, data) = contents
-                .split_first_chunk()
-                .ok_or(DecodeError::InvalidData(
-                    "an application block has no identifier",
-                ))?;
-            blocks.push(ApplicationBlock {
-                id: *id,
-                data: data.to_vec(),
-            });
+            if !parse(reader.fill(len)?.get(..len).ok_or(INCOMPLETE)?)? {
+                return Ok(());
+            }
         }
         if header.is_last {
-            return Ok(blocks);
+            return Ok(());
         }
     }
+}
+
+/// Reads the application blocks of a file whose metadata is valid.
+pub(crate) fn read_application_blocks(
+    reader: &mut ByteReader<impl Read + Seek>,
+) -> Result<Vec<ApplicationBlock>, DecodeError> {
+    let mut blocks = Vec::new();
+    read_blocks(reader, APPLICATION, |contents| {
+        let (id, data) = contents
+            .split_first_chunk()
+            .ok_or(DecodeError::InvalidData(
+                "an application block has no identifier",
+            ))?;
+        blocks.push(ApplicationBlock {
+            id: *id,
+            data: data.to_vec(),
+        });
+        Ok(true)
+    })?;
+    Ok(blocks)
+}
+
+/// Reads the Vorbis comment of a file whose metadata is valid.
+pub(crate) fn read_vorbis_comment(
+    reader: &mut ByteReader<impl Read + Seek>,
+) -> Result<Option<VorbisComment>, DecodeError> {
+    let mut comment = None;
+    read_blocks(reader, VORBIS_COMMENT, |contents| {
+        comment = Some(VorbisComment::parse(contents)?);
+        Ok(false)
+    })?;
+    Ok(comment)
+}
+
+/// Reads the pictures of a file whose metadata is valid.
+pub(crate) fn read_pictures(
+    reader: &mut ByteReader<impl Read + Seek>,
+) -> Result<Vec<Picture>, DecodeError> {
+    let mut pictures = Vec::new();
+    read_blocks(reader, PICTURE, |contents| {
+        pictures.push(Picture::parse(contents)?);
+        Ok(true)
+    })?;
+    Ok(pictures)
 }
 
 /// The type that no metadata block can have.
@@ -204,36 +247,4 @@ fn read_array<const N: usize>(
         reader.consume(N);
     }
     Ok(bytes)
-}
-
-/// Returns the speaker mask in a Vorbis comment, if there is a valid one.
-fn find_speaker_mask(mut comment: &[u8]) -> Option<u32> {
-    read_string(&mut comment)?; // The name of the encoder.
-    let field_count = read_u32(&mut comment)?;
-    for _ in 0..field_count {
-        let field = read_string(&mut comment)?;
-        let Some(separator) = field.iter().position(|&byte| byte == b'=') else {
-            continue;
-        };
-        let (name, value) = (&field[..separator], &field[separator + 1..]);
-        if name.eq_ignore_ascii_case(SPEAKER_MASK_FIELD.as_bytes()) {
-            let digits = str::from_utf8(value).ok()?;
-            let digits = digits
-                .strip_prefix("0x")
-                .or_else(|| digits.strip_prefix("0X"))?;
-            return u32::from_str_radix(digits, 16).ok();
-        }
-    }
-    None
-}
-
-fn read_string<'a>(bytes: &mut &'a [u8]) -> Option<&'a [u8]> {
-    let len = read_u32(bytes)?;
-    bytes.split_off(..usize::try_from(len).ok()?)
-}
-
-fn read_u32(bytes: &mut &[u8]) -> Option<u32> {
-    let (value, rest) = bytes.split_first_chunk()?;
-    *bytes = rest;
-    Some(u32::from_le_bytes(*value))
 }

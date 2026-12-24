@@ -21,6 +21,8 @@ assert_eq!(tutti_flac::decode(&file)?, audio.into());
 
 Use `Writer` to write a file in blocks or to choose a `CompressionLevel`, `Encoder` to do so without I/O, and `Decoder` to decode a file in blocks or from any position. `Decoder::with_reader` creates more decoders for the same file, for example to decode its parts on several threads. `Decoder::application_blocks` returns the data that other programs stored in the file, such as the chunks of the original WAV file.
 
+`Decoder::vorbis_comment` returns the title, artist and other texts that describe the audio, and `Decoder::pictures` the cover and other pictures. `EncoderOptions` stores them in a new file.
+
 ## Without `std`
 
 The feature `std` is enabled by default. Without it, the crate needs only `alloc`, and decodes files in memory. Encoding needs `std`:
@@ -45,7 +47,7 @@ The same code also works with `std`, for example if another crate enables the fe
 - **Channel maps:** up to 8 channels, with speakers in the order of the WAV channel mask, or `ChannelMap::Discrete`. Ambisonics return an error.
 - **Sample rates:** whole numbers up to 1048575 Hz.
 
-A channel map that is not the default for its channel count is stored in the `WAVEFORMATEXTENSIBLE_CHANNEL_MASK` field of a Vorbis comment.
+A channel map that is not the default for its channel count is stored in the `WAVEFORMATEXTENSIBLE_CHANNEL_MASK` field of the Vorbis comment.
 
 **Not supported:** FLAC in an Ogg container, and files whose sample rate, channel count or bit depth changes. Seek tables are ignored, because every frame states its position.
 
