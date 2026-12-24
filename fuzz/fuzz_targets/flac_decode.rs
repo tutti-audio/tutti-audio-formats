@@ -18,6 +18,31 @@ fn check(file: &[u8]) {
         check_decoder::<Decoder<_>>(file);
     }
     compare_with_claxon(file);
+    check_application_blocks(file);
+}
+
+/// Checks that reading the application blocks does not change the next samples, and that the blocks
+/// are parts of the file.
+fn check_application_blocks(file: &[u8]) {
+    let Ok(mut decoder) = Decoder::new(Cursor::new(file)) else {
+        return;
+    };
+    let mut expected = decoder.with_reader(Cursor::new(file)).unwrap();
+    for frames in [10, 5000] {
+        if let Ok(blocks) = decoder.application_blocks() {
+            let len = blocks
+                .iter()
+                .map(|block| 8 + block.data.len())
+                .sum::<usize>();
+            assert!(len <= file.len());
+        }
+        assert_eq!(decoder.position(), expected.position());
+        let samples = decode_integers(&mut decoder, frames);
+        assert!(samples == decode_integers(&mut expected, frames));
+        if samples.is_none() {
+            return;
+        }
+    }
 }
 
 /// Checks that the samples are the same as those of another decoder, up to the first error of one.

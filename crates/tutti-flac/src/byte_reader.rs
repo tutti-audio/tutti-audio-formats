@@ -7,6 +7,9 @@ use crate::io::{self, Read, Seek, SeekFrom};
 /// The minimum number of bytes to read at a time.
 const READ_LEN: usize = 1 << 15;
 
+/// The maximum number of unused bytes of the buffer to keep, which is more than reading frames needs.
+const MAX_UNUSED_LEN: usize = 4 * READ_LEN;
+
 /// A reader whose buffer can hold any number of consecutive bytes.
 #[derive(Debug)]
 pub(crate) struct ByteReader<R> {
@@ -69,9 +72,10 @@ impl<R: Read + Seek> ByteReader<R> {
         self.consumed += len;
     }
 
-    /// Releases the memory of consumed bytes, if there are many.
+    /// Releases the memory that is not needed for the bytes after the position, if there is much.
     pub(crate) fn release_consumed(&mut self) {
-        if self.consumed > READ_LEN {
+        let unused = self.buffer.capacity() - self.buffer.len();
+        if self.consumed > READ_LEN || unused > MAX_UNUSED_LEN {
             self.buffer.drain(..self.consumed);
             self.buffer.shrink_to_fit();
             self.buffer_offset += self.consumed as u64;
@@ -115,5 +119,12 @@ mod tests {
         assert_eq!(reader.fill(100).unwrap()[..100], file[199_990..200_090]);
         reader.seek(5).unwrap();
         assert_eq!(reader.fill(100).unwrap()[..100], file[5..105]);
+
+        // Seeking removes the bytes from the buffer, but keeps its memory.
+        reader.fill(200_000).unwrap();
+        reader.seek(299_000).unwrap();
+        reader.release_consumed();
+        assert!(reader.buffer.capacity() < 200_000);
+        assert_eq!(reader.fill(100).unwrap()[..100], file[299_000..299_100]);
     }
 }

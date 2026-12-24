@@ -19,7 +19,7 @@ assert_eq!(tutti_flac::decode(&file)?, audio.into());
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-Use `Writer` to write a file in blocks or to choose a `CompressionLevel`, `Encoder` to do so without I/O, and `Decoder` to decode a file in blocks or from any position. `Decoder::with_reader` creates more decoders for the same file, for example to decode its parts on several threads.
+Use `Writer` to write a file in blocks or to choose a `CompressionLevel`, `Encoder` to do so without I/O, and `Decoder` to decode a file in blocks or from any position. `Decoder::with_reader` creates more decoders for the same file, for example to decode its parts on several threads. `Decoder::application_blocks` returns the data that other programs stored in the file, such as the chunks of the original WAV file.
 
 ## Without `std`
 

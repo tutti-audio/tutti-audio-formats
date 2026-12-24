@@ -1,17 +1,21 @@
 //! Parsing of the metadata before the first frame of a FLAC file (RFC 9639, section 8).
 
+use alloc::vec::Vec;
+
 use tutti_buffers::{ChannelCount, SignalSpec};
 use tutti_units::SampleRate;
 
-use crate::DecodeError;
 use crate::byte_reader::ByteReader;
 use crate::channel_layout::ChannelLayout;
 use crate::io::{self, Read, Seek};
+use crate::{ApplicationBlock, DecodeError};
 
 /// The bytes that every FLAC file starts with.
 pub(crate) const SIGNATURE: &[u8; 4] = b"fLaC";
 /// The metadata block type of the stream information.
 pub(crate) const STREAM_INFO: u8 = 0;
+/// The metadata block type of an application block.
+const APPLICATION: u8 = 2;
 /// The metadata block type of a Vorbis comment.
 pub(crate) const VORBIS_COMMENT: u8 = 4;
 /// The size of the stream information in bytes.
@@ -48,10 +52,13 @@ impl Metadata {
         let mut stream_info = None;
         let mut speaker_mask = None;
         loop {
-            let [first, len @ ..] = read_array::<4>(reader)?.ok_or(INCOMPLETE)?;
-            let len = len.iter().fold(0, |len, &byte| len << 8 | u64::from(byte));
-            position += 4 + len;
-            match first & 0x7F {
+            let BlockHeader {
+                is_last,
+                block_type,
+                len,
+            } = BlockHeader::read(reader)?;
+            position += BlockHeader::LEN + len;
+            match block_type {
                 STREAM_INFO if stream_info.is_none() && len == u64::from(STREAM_INFO_LEN) => {
                     stream_info = Some(read_array(reader)?.ok_or(INCOMPLETE)?);
                 }
@@ -71,7 +78,7 @@ impl Metadata {
                 _ => {}
             }
             reader.seek(position)?;
-            if first & 0x80 != 0 {
+            if is_last {
                 break;
             }
         }
@@ -111,6 +118,59 @@ impl Metadata {
             frames: (frames != 0).then_some(frames),
             data_start,
         })
+    }
+}
+
+/// The header of a metadata block.
+struct BlockHeader {
+    /// Whether no other block follows.
+    is_last: bool,
+    block_type: u8,
+    /// The size of the contents in bytes.
+    len: u64,
+}
+
+impl BlockHeader {
+    /// The size of the header in bytes.
+    const LEN: u64 = 4;
+
+    fn read(reader: &mut ByteReader<impl Read + Seek>) -> Result<Self, DecodeError> {
+        let [first, len @ ..] = read_array::<4>(reader)?.ok_or(INCOMPLETE)?;
+        Ok(Self {
+            is_last: first & 0x80 != 0,
+            block_type: first & 0x7F,
+            len: len.iter().fold(0, |len, &byte| len << 8 | u64::from(byte)),
+        })
+    }
+}
+
+/// Reads the application blocks of a file whose metadata is valid.
+pub(crate) fn read_application_blocks(
+    reader: &mut ByteReader<impl Read + Seek>,
+) -> Result<Vec<ApplicationBlock>, DecodeError> {
+    reader.seek(0)?;
+    let mut position = skip_id3_tag(reader)? + SIGNATURE.len() as u64;
+    let mut blocks = Vec::new();
+    loop {
+        reader.seek(position)?;
+        let header = BlockHeader::read(reader)?;
+        position += BlockHeader::LEN + header.len;
+        if header.block_type == APPLICATION {
+            let len = header.len as usize;
+            let contents = reader.fill(len)?.get(..len).ok_or(INCOMPLETE)?;
+            let (id, data) = contents
+                .split_first_chunk()
+                .ok_or(DecodeError::InvalidData(
+                    "an application block has no identifier",
+                ))?;
+            blocks.push(ApplicationBlock {
+                id: *id,
+                data: data.to_vec(),
+            });
+        }
+        if header.is_last {
+            return Ok(blocks);
+        }
     }
 }
 

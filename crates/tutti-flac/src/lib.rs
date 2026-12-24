@@ -10,6 +10,7 @@ extern crate std;
 #[cfg(feature = "std")]
 use std::io;
 
+mod application_block;
 mod bit_reader;
 mod byte_reader;
 mod channel_layout;
@@ -32,6 +33,7 @@ mod slice_reader;
 #[cfg(feature = "std")]
 mod writer;
 
+pub use application_block::ApplicationBlock;
 pub use decoder::{DecodeError, Decoder};
 #[cfg(feature = "std")]
 pub use encoder::{EncodeError, Encoder, SpecError};
