@@ -10,6 +10,7 @@ Samples are stored and loaded exactly, without conversion or dither. The crate p
 - `encode` and `decode` convert a whole file.
 - `Encoder` encodes a file block by block.
 - `Header` parses the start of a file, and `Decoder` decodes any range of its frames.
+- `Instrument` parses the base note and the loops for a sampler, from the `smpl` chunk. It cannot be encoded.
 
 ## Example
 
@@ -38,7 +39,7 @@ WAV does not define the speakers of a plain PCM file with more than two channels
 ## Specifications
 
 - [Multimedia Programming Interface and Data Specifications 1.0](https://www.mmsp.ece.mcgill.ca/Documents/AudioFormats/WAVE/Docs/riffmci.pdf) (1991): the RIFF structure and PCM format. Wave lists (`wavl`) are not supported.
-- [New Multimedia Data Types and Data Techniques](https://www.mmsp.ece.mcgill.ca/Documents/AudioFormats/WAVE/Docs/RIFFNEW.pdf) (1994): the `fact` chunk.
+- [New Multimedia Data Types and Data Techniques](https://www.mmsp.ece.mcgill.ca/Documents/AudioFormats/WAVE/Docs/RIFFNEW.pdf) (1994): the `fact` and `smpl` chunks.
 - [Multiple Channel Audio Data and WAVE Files](https://learn.microsoft.com/en-us/previous-versions/windows/hardware/design/dn653308(v=vs.85)): `WAVE_FORMAT_EXTENSIBLE` and the channel mask.
 - File Format for B-Format, by Martin Leese (2005): ambisonics.
 
