@@ -1,0 +1,40 @@
+# tutti-vorbis
+
+Decoding of [Ogg Vorbis](https://xiph.org/vorbis/) files, as part of [Tutti](https://github.com/tutti-audio), a Rust audio stack.
+
+- **Any storage:** the decoder reads from any `Read + Seek`.
+- **Streaming:** samples can be decoded in blocks of any size, and the block size does not change the result.
+- **Exact seeking:** decoding from any position returns the same samples as decoding the whole file.
+- **Errors instead of wrong samples:** the checksum and the order of all pages, and the positions that they state, are checked when a file is opened. A file that is damaged or incomplete returns an error after the frames before the damage.
+
+## Example
+
+```rust,no_run
+let file = std::fs::read("music.ogg")?;
+let audio = tutti_vorbis::decode(&file)?;
+println!("{} at {:?}", audio.frames(), audio.spec());
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+Use `Decoder` to decode a file in blocks or from any position.
+
+## Supported files
+
+- **Samples:** `f32`, which can be outside the range from -1 to 1. They are not clipped.
+- **Channel maps:** the speakers that the specification defines for 1 to 8 channels. Files with more channels have the map `ChannelMap::Discrete`.
+- **Features:** all features of Vorbis I, including both floor types and all three residue types.
+
+**Not supported:** encoding, and files with several streams, which follow each other or alternate. They return an error.
+
+Opening a file reads all of it, because a page can only be checked with the ones before it. The decoder is part of this crate and is written in Rust without `unsafe` code.
+
+## Specification
+
+- [Vorbis I specification](https://xiph.org/vorbis/doc/Vorbis_I_spec.html) (2020).
+- [RFC 3533: The Ogg Encapsulation Format Version 0](https://www.rfc-editor.org/rfc/rfc3533) (2003).
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT) at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in this crate by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.
