@@ -17,6 +17,7 @@ pub trait FileDecoder<R>: Sized {
     type Error: std::error::Error + 'static;
 
     fn open(reader: R) -> Result<Self, Self::Error>;
+    fn with_reader(&self, reader: R) -> Result<Self, Self::Error>;
     fn spec(&self) -> SignalSpec;
     fn frames(&self) -> Option<Frame>;
     fn position(&self) -> Frame;
@@ -58,6 +59,9 @@ macro_rules! impl_file_decoder {
 
             fn open(reader: R) -> Result<Self, Self::Error> {
                 Self::new(reader)
+            }
+            fn with_reader(&self, reader: R) -> Result<Self, Self::Error> {
+                self.with_reader(reader)
             }
             fn spec(&self) -> SignalSpec {
                 self.spec()
@@ -178,7 +182,8 @@ fn is_reader_failure(error: &(dyn std::error::Error + 'static)) -> bool {
 /// - The size of the blocks and failures of the reader do not change the samples or the error.
 /// - The number of frames is the one that the decoder states.
 /// - An error is returned again when decoding again.
-/// - After seeking, the samples are the same as when decoding from the start.
+/// - After seeking, also with another decoder for the same file, the samples are the same as when
+///   decoding from the start.
 pub fn check_decoder<'a, D: FileDecoder<UnreliableReader<'a>>>(file: &'a [u8]) {
     check_blocks_and_seeking::<D>(file, true);
 }
@@ -193,13 +198,12 @@ fn check_blocks_and_seeking<'a, D: FileDecoder<UnreliableReader<'a>>>(
     has_seeking: bool,
 ) {
     let failures = Rc::new(Cell::new(0));
-    let open = |seed: u8| {
-        D::open(UnreliableReader {
-            file: Cursor::new(file),
-            random: Random::new(&[file, &[seed]].concat()),
-            failures: Rc::clone(&failures),
-        })
+    let reader = |seed: u8| UnreliableReader {
+        file: Cursor::new(file),
+        random: Random::new(&[file, &[seed]].concat()),
+        failures: Rc::clone(&failures),
     };
+    let open = |seed: u8| D::open(reader(seed));
     let Ok(mut decoder) = open(0) else {
         return;
     };
@@ -247,7 +251,20 @@ fn check_blocks_and_seeking<'a, D: FileDecoder<UnreliableReader<'a>>>(
     if !has_seeking {
         return;
     }
-    for _ in 0..24 {
+    for seed in 0..24 {
+        if seed % 4 == 3 {
+            // A second decoder for the same file is as good as the first one.
+            failures.set(0);
+            let second = decoder.with_reader(reader(seed));
+            decoder = second.expect("the reader contains the same file");
+            // It starts at the first frame, also without seeking.
+            let len = 100.min(frames);
+            let (start, _) = decoder.decode(len);
+            assert!(
+                start == whole.bytes[..len * bytes_per_frame],
+                "different samples from another decoder"
+            );
+        }
         let position = match random.below(4) {
             0 => random.below(frames as u64) as usize,
             1 => frames - 1 - random.below(3000.min(frames as u64)) as usize,
