@@ -286,8 +286,15 @@ fn check_blocks_and_seeking<'a, D: FileDecoder<UnreliableReader<'a>>>(
     if whole.has_end {
         match (&whole.error, stated) {
             (None, Some(stated)) => assert_eq!(stated, frames),
-            (Some(_), Some(stated)) if whole.has_next_part && !D::COUNTS_NEXT_PARTS => {
-                assert_eq!(stated, frames);
+            (Some(_), Some(stated)) if whole.has_next_part => {
+                // The next part can also have its own number.
+                assert!(frames == stated || D::COUNTS_NEXT_PARTS && frames < stated);
+            }
+            // The pages of an Ogg file can have an error after the last sample.
+            (Some(error), Some(stated))
+                if error.contains("several streams") || error.contains("Ogg") =>
+            {
+                assert!(frames <= stated);
             }
             (Some(_), Some(stated)) => assert!(frames < stated),
             // The number is unknown, or the file is not complete.

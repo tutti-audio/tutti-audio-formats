@@ -49,6 +49,56 @@ pub fn repair_ogg(file: &[u8]) -> Vec<u8> {
     file
 }
 
+/// Returns an Ogg file with the contents of a FLAC file (RFC 9639, section 10.1).
+///
+/// The contents determine the sizes of the pages. Returns `None` if the file has no stream
+/// information.
+#[must_use]
+pub fn to_ogg(file: &[u8]) -> Option<Vec<u8>> {
+    let (first, mut rest) = file.split_at_checked(42)?;
+    if !first.starts_with(b"fLaC") {
+        return None;
+    }
+    let first = [b"\x7FFLAC\x01\0\0\0", first].concat();
+    let mut ogg = Vec::new();
+    let mut add_page = |flags: u8, sequence: u32, segments: &[u8], data: &[u8]| {
+        let start = ogg.len();
+        ogg.extend(b"OggS\0");
+        ogg.push(flags);
+        ogg.extend([0; 12]);
+        ogg.extend(sequence.to_le_bytes());
+        ogg.extend([0; 4]);
+        ogg.push(segments.len() as u8);
+        ogg.extend(segments);
+        ogg.extend(data);
+        // The contents can have the bytes of a page, so this cannot be done by `repair_ogg`.
+        let checksum = checksum(&ogg[start..], 32, 0x04C1_1DB7);
+        ogg[start + 22..start + 26].copy_from_slice(&checksum.to_le_bytes());
+    };
+    add_page(2, 0, &[first.len() as u8], &first);
+    let mut sequence = 1;
+    loop {
+        let max_segments = 1 + rest.first().map_or(0, |&byte| usize::from(byte % 255));
+        let (page, next) = rest.split_at(rest.len().min(max_segments * 255));
+        // The packets are not those of the frames, which a decoder does not depend on.
+        let mut segments = vec![255; page.len() / 255];
+        let mut flags = u8::from(sequence > 1);
+        if next.is_empty() {
+            flags |= 4;
+            // The last segment does not fit after 255 others.
+            if segments.len() < 255 {
+                segments.push((page.len() % 255) as u8);
+            }
+        }
+        add_page(flags, sequence, &segments, page);
+        if next.is_empty() {
+            return Some(ogg);
+        }
+        rest = next;
+        sequence += 1;
+    }
+}
+
 /// Returns the size of the FLAC frame header at the start of `bytes` without its checksum.
 fn flac_header_len(bytes: &[u8]) -> Option<usize> {
     let &[0xFF, 0xF8 | 0xF9, codes, _, number, ..] = bytes else {

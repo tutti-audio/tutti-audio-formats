@@ -49,15 +49,17 @@ The same code also works with `std`, for example if another crate enables the fe
 
 A channel map that is not the default for its channel count is stored in the `WAVEFORMATEXTENSIBLE_CHANNEL_MASK` field of the Vorbis comment.
 
-- **Several parts:** files whose sample rate, channel count or bit depth changes. `Decoder::next_part` moves to the next part.
+- **Containers:** none, or Ogg for decoding. Opening an Ogg file reads the whole first stream, because a page can only be checked with the ones before it.
+- **Several parts:** files whose sample rate, channel count or bit depth changes, and Ogg files that were appended to each other. `Decoder::next_part` moves to the next part.
 
-**Not supported:** FLAC in an Ogg container. Seek tables are ignored, because every frame states its position.
+**Not supported:** encoding Ogg files, and Ogg files with several streams at the same time, such as audio with video. Seek tables are ignored, because every frame states its position.
 
 The samples are compressed by [`flacenc`](https://crates.io/crates/flacenc), which is written in Rust and requires `std`. In builds with overflow checks, such as debug builds, it can panic for rare signals. Builds without these checks, such as release builds with the default settings, encode them correctly. The decoder is part of this crate.
 
 ## Specification
 
-- [RFC 9639: Free Lossless Audio Codec](https://www.rfc-editor.org/rfc/rfc9639) (2024).
+- [RFC 9639: Free Lossless Audio Codec](https://www.rfc-editor.org/rfc/rfc9639) (2024). Section 10.1 describes FLAC in Ogg.
+- [RFC 3533: The Ogg Encapsulation Format](https://www.rfc-editor.org/rfc/rfc3533) (2003).
 
 ## License
 

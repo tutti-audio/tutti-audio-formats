@@ -29,6 +29,7 @@ mod header;
 #[cfg(not(feature = "std"))]
 mod io;
 mod metadata;
+mod ogg;
 mod picture;
 #[cfg(feature = "std")]
 mod sample;
