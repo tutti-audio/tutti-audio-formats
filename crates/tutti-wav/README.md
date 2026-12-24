@@ -12,6 +12,7 @@ Samples are stored and loaded exactly, without conversion or dither. The crate p
 - `Header` parses the start of a file, and `Decoder` decodes any range of its frames.
 - `Instrument` parses the base note and the loops for a sampler, from the `smpl` chunk. It cannot be encoded.
 - `Markers` parses named positions and regions, from the `cue `, `LIST` and `r64m` chunks. They cannot be encoded.
+- `BroadcastExtension` parses the origin of a recording and its position on a timeline, from the `bext` chunk. It cannot be encoded.
 
 ## Example
 
@@ -43,6 +44,7 @@ WAV does not define the speakers of a plain PCM file with more than two channels
 - [New Multimedia Data Types and Data Techniques](https://www.mmsp.ece.mcgill.ca/Documents/AudioFormats/WAVE/Docs/RIFFNEW.pdf) (1994): the `fact` and `smpl` chunks.
 - [Multiple Channel Audio Data and WAVE Files](https://learn.microsoft.com/en-us/previous-versions/windows/hardware/design/dn653308(v=vs.85)): `WAVE_FORMAT_EXTENSIBLE` and the channel mask.
 - [MBWF / RF64: An Extended File Format for Audio](https://tech.ebu.ch/docs/tech/tech3306v1_1.pdf) (EBU Tech 3306, 2009): files over 4 GiB.
+- [Specification of the Broadcast Wave Format](https://tech.ebu.ch/docs/tech/tech3285.pdf) (EBU Tech 3285 version 2, 2011): the `bext` chunk.
 - [Recommendation ITU-R BS.2088](https://www.itu.int/rec/R-REC-BS.2088): the BW64 variant. Only its `ds64` chunk is read, by the rules of RF64.
 - File Format for B-Format, by Martin Leese (2005): ambisonics.
 
