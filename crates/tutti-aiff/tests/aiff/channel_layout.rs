@@ -8,6 +8,13 @@ use tutti_buffers::{
 use crate::parse_header::{aiff_file, common_chunk};
 use crate::{discrete, spec, test_audio};
 
+/// First-order Furse-Malham B-format.
+fn b_format() -> ChannelMap {
+    AmbisonicFormat::fuma(AmbisonicOrder::new(1).unwrap())
+        .unwrap()
+        .into()
+}
+
 fn speakers(list: &[Speaker]) -> ChannelMap {
     SpeakerArrangement::new(list.iter().copied())
         .unwrap()
@@ -34,6 +41,7 @@ fn channel_map_round_trip() {
         discrete(6),
         discrete(4),
         discrete(100),
+        b_format(),
     ] {
         let file = encode(&test_audio::<i16>(spec(channel_map), 2)).unwrap();
         assert_eq!(Header::parse(&file).unwrap().spec(), spec(channel_map));
@@ -45,6 +53,9 @@ fn unsupported_channel_maps() {
     use Speaker::*;
     for channel_map in [
         AmbisonicFormat::ambix(AmbisonicOrder::new(1).unwrap()).into(),
+        AmbisonicFormat::fuma(AmbisonicOrder::new(2).unwrap())
+            .unwrap()
+            .into(),
         speakers(&[FrontLeft, TopSideLeft]),
         speakers(&[FrontLeft, Unknown(3)]),
         // This would be decoded as discrete channels.
@@ -139,9 +150,25 @@ fn speaker_from_abbreviation(abbreviation: &str) -> Speaker {
         "L" => FrontLeft,
         "R" => FrontRight,
         "C" => FrontCenter,
-        "LFE" => LowFrequency,
+        "LFE" | "Lfe" | "LFE1" => LowFrequency,
+        "LFE2" => LowFrequency2,
         "Ls" | "Rls" => BackLeft,
         "Rs" | "Rrs" => BackRight,
+        "Lsd" => SideLeft,
+        "Rsd" => SideRight,
+        "Vhl" => TopFrontLeft,
+        "Vhc" => TopFrontCenter,
+        "Vhr" => TopFrontRight,
+        "Lw" => FrontLeftWide,
+        "Rw" => FrontRightWide,
+        // The labels `LeftTotal`, `RightTotal`, `HearingImpaired`, `Narration` and
+        // `CenterSurroundDirect`.
+        "Lt" => Unknown(38),
+        "Rt" => Unknown(39),
+        "HI" => Unknown(40),
+        "VI" => Unknown(41),
+        "Csd" => Unknown(44),
+        "Haptic" => Unassigned,
         "Lc" => FrontLeftOfCenter,
         "Rc" => FrontRightOfCenter,
         "Cs" => BackCenter,
@@ -152,9 +179,12 @@ fn speaker_from_abbreviation(abbreviation: &str) -> Speaker {
 /// The comments of the layout tags in the Core Audio Format specification.
 #[test]
 fn every_layout_tag() {
+    const TMH: &str = "L R C Vhc Lsd Rsd Ls Rs Vhl Vhr Lw Rw Csd Cs LFE1 LFE2";
     for (tag, description) in [
         (100, "C"),
         (101, "L R"),
+        (102, "L R"),
+        (103, "Lt Rt"),
         (108, "L R Ls Rs"),
         (113, "L R C"),
         (114, "C L R"),
@@ -170,12 +200,34 @@ fn every_layout_tag() {
         (124, "C L R Ls Rs LFE"),
         (125, "L R C LFE Ls Rs Cs"),
         (126, "L R C LFE Ls Rs Lc Rc"),
+        (127, "C Lc Rc L R Ls Rs LFE"),
+        (129, "L R Ls Rs C LFE Lc Rc"),
+        (130, "L R C LFE Ls Rs Lt Rt"),
         (131, "L R Cs"),
         (132, "L R Ls Rs"),
+        (133, "L R LFE"),
+        (134, "L R LFE Cs"),
+        (135, "L R LFE Ls Rs"),
+        (136, "L R C LFE"),
+        (137, "L R C LFE Cs"),
+        (138, "L R Ls Rs LFE"),
+        (139, "L R Ls Rs C Cs"),
+        (140, "L R Ls Rs C Rls Rrs"),
+        (141, "C L R Ls Rs Cs"),
+        (142, "C L R Ls Rs Cs Lfe"),
+        (143, "C L R Ls Rs Rls Rrs"),
+        (144, "C L R Ls Rs Rls Rrs Cs"),
+        (145, TMH),
+        (146, &format!("{TMH} Lc Rc HI VI Haptic")),
     ] {
+        let has_rear_speakers = description.contains("Rls");
         let expected: Vec<Speaker> = description
             .split(' ')
-            .map(speaker_from_abbreviation)
+            .map(|abbreviation| match abbreviation {
+                "Ls" if has_rear_speakers => Speaker::SideLeft,
+                "Rs" if has_rear_speakers => Speaker::SideRight,
+                _ => speaker_from_abbreviation(abbreviation),
+            })
             .collect();
         let channel_count = expected.len() as u16;
         let layout = [tag << 16 | u32::from(channel_count), 0, 0];
@@ -184,7 +236,68 @@ fn every_layout_tag() {
             Ok(speakers(&expected)),
             "tag {tag}"
         );
+        // The channel count in the tag must be that of the layout.
+        for channel_count in [channel_count - 1, channel_count + 1] {
+            if channel_count > 0 {
+                let layout = [tag << 16 | u32::from(channel_count), 0, 0];
+                let error = parse_layout(channel_count, &layout).unwrap_err();
+                assert_eq!(error, HeaderError::InvalidChannelLayout, "tag {tag}");
+            }
+        }
     }
+}
+
+/// The layouts whose channels are described in words.
+#[test]
+fn symmetric_and_recording_layouts() {
+    use Speaker::*;
+    let square = [FrontLeft, FrontRight, BackLeft, BackRight];
+    let top = [TopFrontLeft, TopFrontRight, TopBackLeft, TopBackRight];
+    let pentagon = [&square[..], &[FrontCenter]].concat();
+    let hexagon = [&pentagon[..], &[BackCenter]].concat();
+    for (tag, expected) in [
+        // The labels of `MidSide` and `XY`, and those for headphones.
+        (104, vec![Unknown(204), Unknown(205)]),
+        (105, vec![Unknown(206), Unknown(207)]),
+        (106, vec![Unknown(301), Unknown(302)]),
+        (109, pentagon),
+        (110, hexagon.clone()),
+        (111, [&hexagon[..], &[SideLeft, SideRight]].concat()),
+        (112, [square, top].concat()),
+    ] {
+        let channel_count = expected.len() as u16;
+        let layout = [tag << 16 | u32::from(channel_count), 0, 0];
+        let found = parse_layout(channel_count, &layout);
+        assert_eq!(found, Ok(speakers(&expected)), "tag {tag}");
+    }
+}
+
+/// B-format has a layout tag, and labels for its channels in the order `W`, `X`, `Y` and `Z`.
+#[test]
+fn ambisonics() {
+    assert_eq!(parse_layout(4, &[107 << 16 | 4, 0, 0]), Ok(b_format()));
+    let parse_labels = |labels: &[u32]| {
+        let mut layout = vec![0, 0, labels.len() as u32];
+        for &label in labels {
+            layout.extend([label, 0, 0, 0, 0]);
+        }
+        parse_layout(labels.len() as u16, &layout)
+    };
+    assert_eq!(parse_labels(&[200, 201, 202, 203]), Ok(b_format()));
+    // Channels in another order are not B-format.
+    let labels = [200, 202, 203, 201];
+    let expected = labels.map(|label| Speaker::Unknown(label as u16));
+    assert_eq!(parse_labels(&labels), Ok(speakers(&expected)));
+    let first = [200, 201, 202].map(|label| Speaker::Unknown(label as u16));
+    assert_eq!(parse_labels(&[200, 201, 202]), Ok(speakers(&first)));
+
+    let mut file = encode(&test_audio::<i16>(spec(b_format()), 2)).unwrap();
+    let chunk = b"CHAN\0\0\0\x0C\0\x6B\0\x04\0\0\0\0\0\0\0\0";
+    let start = file.windows(20).position(|bytes| bytes == chunk).unwrap();
+    // Another channel count than that of the file.
+    file[start + 11] = 3;
+    let error = HeaderError::InvalidChannelLayout;
+    assert_eq!(Header::parse(&file).err(), Some(error));
 }
 
 /// The labels and their names in the Core Audio Format specification.
@@ -229,8 +342,8 @@ fn invalid_layouts() {
     // The descriptions are missing.
     assert_eq!(parse_layout(2, &[0, 0, 2]), invalid);
     assert_eq!(parse_layout(2, &[0, 0, 3]), invalid);
-    // `MidSide`.
-    let tag = 104 << 16 | 2;
+    // The specification defines no layout with this number.
+    let tag = 99 << 16 | 2;
     assert_eq!(
         parse_layout(2, &[tag, 0, 0]),
         Err(HeaderError::UnsupportedChannelLayout(tag))
