@@ -54,7 +54,7 @@ fn specification_examples() {
 
 /// Writes numbers with any number of bits.
 #[derive(Clone, Default)]
-struct BitWriter(Vec<bool>);
+pub(crate) struct BitWriter(Vec<bool>);
 
 impl BitWriter {
     fn write(&mut self, value: i64, bits: u32) -> &mut Self {
@@ -85,7 +85,7 @@ impl BitWriter {
     }
 }
 
-fn crc(bytes: &[u8], bits: u32, polynomial: u32) -> u32 {
+pub(crate) fn crc(bytes: &[u8], bits: u32, polynomial: u32) -> u32 {
     let crc = bytes.iter().fold(0u32, |crc, &byte| {
         (0..8).fold(crc ^ u32::from(byte) << (bits - 8), |crc, _| {
             crc << 1
@@ -101,18 +101,18 @@ fn crc(bytes: &[u8], bits: u32, polynomial: u32) -> u32 {
 
 /// The properties of a frame that a test creates.
 #[derive(Clone, Copy)]
-struct FrameFields {
+pub(crate) struct FrameFields {
     /// Whether the frame is marked as one of different sizes.
-    is_variable: bool,
+    pub(crate) is_variable: bool,
     /// The frame number or the sample number, which must be less than 128.
-    number: u8,
-    block_size: u16,
+    pub(crate) number: u8,
+    pub(crate) block_size: u16,
     /// The value of the channels bits (table 16).
-    channels: u8,
+    pub(crate) channels: u8,
 }
 
 /// Returns a frame with the bit depth of the file.
-fn frame(fields: FrameFields, write_subframes: impl FnOnce(&mut BitWriter)) -> Vec<u8> {
+pub(crate) fn frame(fields: FrameFields, write_subframes: impl FnOnce(&mut BitWriter)) -> Vec<u8> {
     let mut frame = vec![0xFF, 0xF8 | u8::from(fields.is_variable), 0x70];
     frame.extend([fields.channels << 4, fields.number]);
     frame.extend((fields.block_size - 1).to_be_bytes());
@@ -125,8 +125,19 @@ fn frame(fields: FrameFields, write_subframes: impl FnOnce(&mut BitWriter)) -> V
     frame
 }
 
+/// Changes the codes of the sample rate (table 15) and the bit depth (table 17) in a frame.
+pub(crate) fn with_codes(mut frame: Vec<u8>, sample_rate: u8, bits_per_sample: u8) -> Vec<u8> {
+    frame[2] = 0x70 | sample_rate;
+    frame[3] = frame[3] & 0xF0 | bits_per_sample << 1;
+    frame[7] = crc(&frame[..7], 8, 0x07) as u8;
+    let len = frame.len() - 2;
+    let checksum = crc(&frame[..len], 16, 0x8005) as u16;
+    frame[len..].copy_from_slice(&checksum.to_be_bytes());
+    frame
+}
+
 /// Returns a file at 48 kHz with the given range of block sizes.
-fn file(
+pub(crate) fn file(
     block_sizes: [u16; 2],
     channel_count: u8,
     bits_per_sample: u8,
@@ -146,7 +157,7 @@ fn file(
     file
 }
 
-fn write_verbatim(bits: &mut BitWriter, samples: &[i64], bits_per_sample: u32) {
+pub(crate) fn write_verbatim(bits: &mut BitWriter, samples: &[i64], bits_per_sample: u32) {
     bits.write(0b0000_0010, 8);
     for &sample in samples {
         bits.write(sample, bits_per_sample);
@@ -324,8 +335,12 @@ fn contradictory_files() {
         channels: 1,
         ..second
     };
-    let error = error_of([first, stereo], 32).unwrap();
-    assert_eq!(error, "the format changes within the file");
+    let missing = FrameFields {
+        number: 2,
+        ..stereo
+    };
+    let error = error_of([first, missing], 48).unwrap();
+    assert_eq!(error, "a frame has the wrong position");
 }
 
 /// The samples after the fixed block size would be those of the next frame. Decoding from the start and
@@ -359,24 +374,6 @@ fn larger_than_fixed_block_size() {
         ));
         decoder.seek(Frame::new(16)).unwrap();
     }
-}
-
-#[test]
-fn sample_rate_change() {
-    let mut frame = frame(MONO_BLOCK, |bits| write_verbatim(bits, &[1; 16], 8));
-    assert!(decode(&file([16; 2], 1, 8, 16, &[frame.clone()])).is_ok());
-    // The code for 44.1 kHz, although the file has 48 kHz.
-    frame[2] = 0x79;
-    frame[7] = crc(&frame[..7], 8, 0x07) as u8;
-    let len = frame.len() - 2;
-    let checksum = crc(&frame[..len], 16, 0x8005) as u16;
-    frame[len..].copy_from_slice(&checksum.to_be_bytes());
-    assert!(matches!(
-        decode(&file([16; 2], 1, 8, 16, &[frame])),
-        Err(DecodeError::InvalidData(
-            "the format changes within the file"
-        ))
-    ));
 }
 
 /// A difference that is too large results in a sample that does not fit in the bit depth.

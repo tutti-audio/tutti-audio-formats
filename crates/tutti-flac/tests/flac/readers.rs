@@ -8,6 +8,7 @@ use tutti_flac::{DecodeError, Decoder, encode};
 use tutti_units::Frame;
 
 use crate::decode_blocks::decode_block;
+use crate::parts::{FIRST, OTHERS, Part, fixed_file};
 use crate::several_decoders::test_file;
 use crate::{interleave, spec, test_audio};
 
@@ -52,6 +53,38 @@ fn reader_error() {
     assert!(samples[..position] == expected[..position]);
     limit.set(u64::MAX);
     assert!(decode_block::<i16>(&mut decoder, 100_000).unwrap() == expected[position..]);
+}
+
+/// After an error while finding the next part, the decoder is at the same position.
+#[test]
+fn reader_error_in_next_part() {
+    let parts = [FIRST, OTHERS[0]].map(|part| Part {
+        block_sizes: &[2000; 40],
+        ..part
+    });
+    let limit = Cell::new(u64::MAX);
+    let mut decoder = Decoder::new(FailingReader {
+        file: Cursor::new(fixed_file(&parts)),
+        limit: &limit,
+    })
+    .unwrap();
+    decoder.seek(Frame::new(3000)).unwrap();
+    let mut block = decode_block::<i8>(&mut decoder, 10).unwrap();
+    for error_position in [0, 40_000, 70_000] {
+        limit.set(error_position);
+        assert!(matches!(decoder.next_part(), Err(DecodeError::Io(_))));
+        limit.set(u64::MAX);
+        assert_eq!(decoder.spec().channels, ChannelMap::MONO);
+        block.extend(decode_block::<i8>(&mut decoder, 10).unwrap());
+    }
+    let expected: Vec<i8> = parts[0].expected()[3000..3040]
+        .iter()
+        .map(|sample| (sample >> 24) as i8)
+        .collect();
+    assert_eq!(block, expected);
+    assert!(decoder.next_part().unwrap());
+    assert_eq!(decoder.position(), Frame::ZERO);
+    assert_eq!(decoder.spec().channels, ChannelMap::STEREO);
 }
 
 /// After an error while seeking, decoding seeks again.

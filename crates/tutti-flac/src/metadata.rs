@@ -7,6 +7,7 @@ use tutti_units::SampleRate;
 
 use crate::byte_reader::ByteReader;
 use crate::channel_layout::ChannelLayout;
+use crate::frame_decoder::FrameHeader;
 use crate::io::{self, Read, Seek};
 use crate::vorbis_comment::find_speaker_mask;
 use crate::{ApplicationBlock, DecodeError, Picture, VorbisComment};
@@ -26,13 +27,29 @@ pub(crate) const STREAM_INFO_LEN: u8 = 34;
 /// The name of the Vorbis comment field that stores the speaker mask.
 pub(crate) const SPEAKER_MASK_FIELD: &str = "WAVEFORMATEXTENSIBLE_CHANNEL_MASK";
 
+/// The properties of the samples, which can change between two frames.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct StreamFormat {
+    pub(crate) channel_count: ChannelCount,
+    channel_layout: ChannelLayout,
+    sample_rate: SampleRate,
+    /// The number of bits per sample, from 4 to 32.
+    pub(crate) bits_per_sample: u32,
+}
+
+impl StreamFormat {
+    /// Returns the channel map and the sample rate.
+    pub(crate) fn spec(&self) -> SignalSpec {
+        let channels = self.channel_layout.to_channel_map(self.channel_count);
+        SignalSpec::new(channels, self.sample_rate)
+    }
+}
+
 /// The properties of a file.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Metadata {
-    pub(crate) spec: SignalSpec,
-    pub(crate) sample_rate: u32,
-    /// The number of bits per sample, from 4 to 32.
-    pub(crate) bits_per_sample: u32,
+    /// The format of the frames whose headers do not state another one.
+    pub(crate) format: StreamFormat,
     /// The minimum number of samples per channel in every frame except for the last.
     pub(crate) min_block_size: u64,
     /// The maximum number of samples per channel in a frame.
@@ -108,19 +125,40 @@ impl Metadata {
         if bits_per_sample < 4 {
             return Err(DecodeError::InvalidData("a sample has fewer than 4 bits"));
         }
-        let rate = SampleRate::new(sample_rate.into())
+        let sample_rate = SampleRate::new(sample_rate.into())
             .ok_or(DecodeError::InvalidData("the sample rate is zero"))?;
         let channel_layout =
             speaker_mask.map_or(ChannelLayout::Default, ChannelLayout::SpeakerMask);
         Ok(Self {
-            spec: SignalSpec::new(channel_layout.to_channel_map(channel_count), rate),
-            sample_rate,
-            bits_per_sample,
+            format: StreamFormat {
+                channel_count,
+                channel_layout,
+                sample_rate,
+                bits_per_sample,
+            },
             min_block_size: min_block_size.into(),
             max_block_size: max_block_size.into(),
             frames: (frames != 0).then_some(frames),
             data_start,
         })
+    }
+
+    /// Returns the format of a frame, or `None` if its sample rate is zero.
+    pub(crate) fn format_of(&self, header: &FrameHeader) -> Option<StreamFormat> {
+        let mut format = self.format;
+        let channel_count = header.channel_coding.channel_count();
+        if channel_count != format.channel_count.count() {
+            format.channel_count = ChannelCount::from(channel_count as u16);
+            // The speaker mask in the metadata is for the other channels.
+            format.channel_layout = ChannelLayout::Default;
+        }
+        if let Some(sample_rate) = header.sample_rate {
+            format.sample_rate = SampleRate::new(sample_rate.into())?;
+        }
+        if let Some(bits_per_sample) = header.bits_per_sample {
+            format.bits_per_sample = bits_per_sample;
+        }
+        Some(format)
     }
 }
 

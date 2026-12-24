@@ -16,6 +16,7 @@ mod encoding;
 #[cfg(feature = "std")]
 mod limits;
 mod metadata;
+mod parts;
 #[cfg(feature = "std")]
 mod readers;
 #[cfg(feature = "std")]

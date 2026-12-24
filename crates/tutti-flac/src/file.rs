@@ -74,8 +74,9 @@ pub(crate) fn encode_with<S: FlacSample>(
 ///
 /// # Errors
 ///
-/// Returns an error if `file` is not a FLAC file, or is invalid or incomplete. To decode the valid
-/// part of a file, or to limit the memory for the samples, use [`Decoder`]. The samples can be
+/// Returns an error if `file` is not a FLAC file, or is invalid or incomplete. Returns
+/// [`DecodeError::PartEnd`] if it has several parts, which can have different formats. To decode the
+/// valid part of a file or all of its parts, or to limit the memory for the samples, use [`Decoder`]. The samples can be
 /// thousands of times larger than the file.
 ///
 /// # Examples

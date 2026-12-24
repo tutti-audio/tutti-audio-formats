@@ -24,6 +24,8 @@ pub trait FileDecoder<R>: Sized {
     fn seek(&mut self, position: Frame) -> Result<(), Self::Error>;
     /// Moves the decoder to the next part of the file, and returns `false` if there is none.
     fn next_part(&mut self) -> Result<bool, Self::Error>;
+    /// Whether the number of frames includes those of the next parts.
+    const COUNTS_NEXT_PARTS: bool;
     /// Returns whether the error means that another part follows.
     fn is_part_end(error: &Self::Error) -> bool;
     /// Decodes up to `frames` frames, and returns the bytes of the samples before the end or the
@@ -58,20 +60,28 @@ macro_rules! decode_samples {
 
 /// Implements the methods for the parts of a file, if the decoder has them.
 macro_rules! impl_parts {
-    ($name:ident, true) => {
-        fn next_part(&mut self) -> Result<bool, Self::Error> {
-            self.next_part()
-        }
-        fn is_part_end(error: &Self::Error) -> bool {
-            matches!(error, $name::DecodeError::PartEnd)
-        }
+    (@counts_next_parts true) => {
+        false
+    };
+    (@counts_next_parts counts_all) => {
+        true
     };
     ($name:ident, false) => {
+        const COUNTS_NEXT_PARTS: bool = false;
         fn next_part(&mut self) -> Result<bool, Self::Error> {
             Ok(false)
         }
         fn is_part_end(_: &Self::Error) -> bool {
             false
+        }
+    };
+    ($name:ident, $has_parts:tt) => {
+const COUNTS_NEXT_PARTS: bool = impl_parts!(@counts_next_parts $has_parts);
+        fn next_part(&mut self) -> Result<bool, Self::Error> {
+            self.next_part()
+        }
+        fn is_part_end(error: &Self::Error) -> bool {
+            matches!(error, $name::DecodeError::PartEnd)
         }
     };
 }
@@ -116,7 +126,7 @@ impl_file_decoder!(tutti_vorbis, true, |decoder, frames| decode_samples!(
 ));
 impl_file_decoder!(
     tutti_flac,
-    false,
+    counts_all,
     |decoder, frames| match decoder.sample_format() {
         SampleFormat::I8 => decode_samples!(decoder, i8, frames),
         SampleFormat::I16 => decode_samples!(decoder, i16, frames),
@@ -276,7 +286,9 @@ fn check_blocks_and_seeking<'a, D: FileDecoder<UnreliableReader<'a>>>(
     if whole.has_end {
         match (&whole.error, stated) {
             (None, Some(stated)) => assert_eq!(stated, frames),
-            (Some(_), Some(stated)) if whole.has_next_part => assert_eq!(stated, frames),
+            (Some(_), Some(stated)) if whole.has_next_part && !D::COUNTS_NEXT_PARTS => {
+                assert_eq!(stated, frames);
+            }
             (Some(_), Some(stated)) => assert!(frames < stated),
             // The number is unknown, or the file is not complete.
             (_, None) => {}
