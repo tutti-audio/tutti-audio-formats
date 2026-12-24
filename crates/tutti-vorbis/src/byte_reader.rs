@@ -10,6 +10,8 @@ const READ_LEN: usize = 1 << 15;
 pub(crate) struct ByteReader<R> {
     /// The reader, which is positioned at the end of `buffer`.
     reader: R,
+    /// The size of the file.
+    len: u64,
     buffer: Vec<u8>,
     /// The position of `buffer` in the file.
     buffer_offset: u64,
@@ -20,13 +22,20 @@ pub(crate) struct ByteReader<R> {
 impl<R: Read + Seek> ByteReader<R> {
     /// Creates a reader at the start of the file.
     pub(crate) fn new(mut reader: R) -> io::Result<Self> {
+        let len = reader.seek(SeekFrom::End(0))?;
         reader.rewind()?;
         Ok(Self {
             reader,
+            len,
             buffer: Vec::new(),
             buffer_offset: 0,
             consumed: 0,
         })
+    }
+
+    /// Returns the size of the file.
+    pub(crate) fn len(&self) -> u64 {
+        self.len
     }
 
     /// Returns the position in the file.
