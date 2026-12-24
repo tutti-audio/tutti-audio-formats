@@ -8,6 +8,7 @@
 //! ```
 
 use std::hint::black_box;
+use std::io::Cursor;
 
 use gungraun::{library_benchmark, library_benchmark_group, main};
 use tutti_audio_formats_benchmarks::{Decoder, MUSIC_FLAC, MUSIC_MP3, MUSIC_OGG, music};
@@ -39,12 +40,23 @@ fn decoder(file: &'static [u8]) -> Decoder<'static> {
     Decoder::new(file).unwrap()
 }
 
+// `Decoder` tries one format after the other, so that it would also count the others.
 #[library_benchmark]
-#[bench::flac(flac())]
-#[bench::mp3(mp3())]
-#[bench::vorbis(vorbis())]
-fn open(file: &'static [u8]) -> Decoder<'static> {
-    Decoder::new(black_box(file)).unwrap()
+#[bench::file(flac())]
+fn open_flac(file: &'static [u8]) -> tutti_flac::Decoder<Cursor<&'static [u8]>> {
+    tutti_flac::Decoder::new(Cursor::new(black_box(file))).unwrap()
+}
+
+#[library_benchmark]
+#[bench::file(mp3())]
+fn open_mp3(file: &'static [u8]) -> tutti_mp3::Decoder<Cursor<&'static [u8]>> {
+    tutti_mp3::Decoder::new(Cursor::new(black_box(file))).unwrap()
+}
+
+#[library_benchmark]
+#[bench::file(vorbis())]
+fn open_vorbis(file: &'static [u8]) -> tutti_vorbis::Decoder<Cursor<&'static [u8]>> {
+    tutti_vorbis::Decoder::new(Cursor::new(black_box(file))).unwrap()
 }
 
 #[library_benchmark]
@@ -99,7 +111,9 @@ fn decode_aiff(file: Vec<u8>) -> AnyAudioBuf {
 library_benchmark_group!(
     name = benchmarks,
     benchmarks = [
-        open,
+        open_flac,
+        open_mp3,
+        open_vorbis,
         decode,
         seek,
         encode_flac,
