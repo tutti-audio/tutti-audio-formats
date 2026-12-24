@@ -12,6 +12,7 @@ mod parse_header;
 #[cfg(feature = "std")]
 mod reader;
 mod round_trip;
+mod text_chunks;
 #[cfg(feature = "std")]
 mod writer;
 

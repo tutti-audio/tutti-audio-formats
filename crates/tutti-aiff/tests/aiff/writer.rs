@@ -4,7 +4,8 @@ use std::cell::Cell;
 use std::io::{self, BufWriter, Cursor, Seek, SeekFrom, Write};
 
 use tutti_aiff::{
-    AiffSample, EncodeError, Instrument, SpecError, WriteError, Writer, decode, encode,
+    AiffSample, EncodeError, Instrument, Marker, Markers, SpecError, TextChunks, WriteError,
+    Writer, decode, encode,
 };
 use tutti_buffers::{ChannelCount, ChannelMap, I24, Interleaved};
 use tutti_units::Frame;
@@ -212,6 +213,34 @@ impl Write for NoSecondHeader {
 impl Seek for NoSecondHeader {
     fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
         self.0.seek(position)
+    }
+}
+
+type MemoryWriter = Writer<Cursor<Vec<u8>>, i16>;
+
+/// Setting one kind of metadata keeps the others.
+#[test]
+fn all_metadata() {
+    let instrument = Instrument::new(60);
+    let markers = [Marker::new(Frame::new(1), "Start")];
+    let mut texts = TextChunks::new();
+    texts.name = Some(b"Morning".to_vec());
+    let kinds: [&dyn Fn(&mut MemoryWriter); 3] = [
+        &|writer| writer.set_instrument(&instrument).unwrap(),
+        &|writer| writer.set_markers(&markers).unwrap(),
+        &|writer| writer.set_text_chunks(&texts).unwrap(),
+    ];
+    for last in 0..3 {
+        let mut writer =
+            Writer::<_, i16>::new(Cursor::new(Vec::new()), spec(ChannelMap::MONO)).unwrap();
+        writer.encode(Interleaved::mono(&[1, 2, 3])).unwrap();
+        for index in 1..=3 {
+            kinds[(last + index) % 3](&mut writer);
+        }
+        let file = writer.finish().unwrap().into_inner();
+        assert_eq!(Instrument::parse(&file), Ok(Some(instrument.clone())));
+        assert_eq!(Markers::parse(&file).unwrap().unwrap().markers, markers);
+        assert_eq!(TextChunks::parse(&file), Ok(Some(texts.clone())));
     }
 }
 

@@ -6,7 +6,9 @@ use std::io::{self, Seek, SeekFrom, Write};
 use tutti_buffers::{Interleaved, SignalSpec};
 use tutti_units::{Frame, Samples};
 
-use crate::{AiffSample, EncodeError, Encoder, Instrument, Marker, MetadataError, SpecError};
+use crate::{
+    AiffSample, EncodeError, Encoder, Instrument, Marker, MetadataError, SpecError, TextChunks,
+};
 
 /// An error returned when an AIFF file cannot be written.
 #[derive(Debug, thiserror::Error)]
@@ -82,8 +84,8 @@ impl<W: Write + Seek, S: AiffSample> Writer<W, S> {
     /// stay at the end of the file, so shorten the file to prevent this.
     ///
     /// The file must have been written by this crate, with the same `spec` and sample format, as
-    /// described in [`Encoder::resume`]. This is not checked. Set the instrument and markers again,
-    /// because they are not kept.
+    /// described in [`Encoder::resume`]. This is not checked. Set the instrument, markers and
+    /// texts again, because they are not kept.
     ///
     /// # Errors
     ///
@@ -146,6 +148,19 @@ impl<W: Write + Seek, S: AiffSample> Writer<W, S> {
     /// space for them. The writer is then unchanged.
     pub fn set_markers(&mut self, markers: &[Marker]) -> Result<(), MetadataError> {
         self.encoder.set_markers(markers)
+    }
+
+    /// Sets the texts to store in the file, such as its name, instead of any previous ones.
+    ///
+    /// They are written by [`finish`](Self::finish), as described in
+    /// [`Encoder::set_text_chunks`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a text ends with a null character, or if the file has not enough space for
+    /// `texts`. The writer is then unchanged.
+    pub fn set_text_chunks(&mut self, texts: &TextChunks) -> Result<(), MetadataError> {
+        self.encoder.set_text_chunks(texts)
     }
 
     /// Updates the header to describe the frames encoded so far, and flushes the file.

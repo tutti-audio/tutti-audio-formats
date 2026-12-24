@@ -3,7 +3,7 @@
 use tutti_aiff::{Chunk, ChunkError, chunks};
 
 /// Returns a file of `chunks`, whose header states its size.
-fn file(chunks: &[(&[u8; 4], &[u8])]) -> Vec<u8> {
+pub(crate) fn file(chunks: &[(&[u8; 4], &[u8])]) -> Vec<u8> {
     let mut file = b"FORM\0\0\0\0AIFF".to_vec();
     for (id, contents) in chunks {
         push_chunk(&mut file, id, contents.len() as u32, contents);
