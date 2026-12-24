@@ -1,0 +1,6 @@
+# Bytes that the fuzzer rarely finds on its own.
+"fLaC"
+"ID3"
+"\xFF\xF8"
+"\xFF\xF9"
+"WAVEFORMATEXTENSIBLE_CHANNEL_MASK=0x"

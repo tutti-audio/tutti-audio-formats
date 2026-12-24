@@ -40,3 +40,4 @@ cargo deny check
 - A test pins a figure of the format's specification, one of the four guarantees, or what an independent implementation reads and writes; never a digest of this repository's own output. A test must be able to fail.
 - Never weaken a test to make it pass: fix the bug, or report the failure and its cause.
 - No test-only seams: a test uses the public API.
+- A change of a decoder or an encoder is fuzzed with `fuzz/run.sh <target>`. `fuzz/README.md` says when a run is believable.

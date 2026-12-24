@@ -1,0 +1,7 @@
+# Bytes that the fuzzer rarely finds on its own.
+"OggS"
+"\x01vorbis"
+"\x03vorbis"
+"\x05vorbis"
+"BCV"
+"\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF"
