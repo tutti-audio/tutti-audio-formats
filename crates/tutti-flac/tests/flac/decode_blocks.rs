@@ -7,8 +7,8 @@ use std::cell::Cell;
 use std::io::{self, Cursor, Read, Seek, SeekFrom};
 
 use tutti_buffers::{
-    AnyAudioBuf, AudioBuf, ChannelCount, ChannelMap, I24, InterleavedMut, Sample, SampleFormat,
-    SoundSystem, Speaker, SpeakerArrangement,
+    AnyAudioBuf, AudioBuf, ChannelCount, ChannelMap, I24, Interleaved, InterleavedMut, Origin,
+    PlanesBuf, Sample, SampleFormat, SoundSystem, Speaker, SpeakerArrangement,
 };
 use tutti_flac::{DecodeError, Decoder, Encoder, FlacSample, decode, encode};
 use tutti_units::Frame;
@@ -436,5 +436,62 @@ fn reader_error_while_seeking() {
                 "{from} to {to}"
             );
         }
+    }
+}
+
+/// Checks that the frames before the error are the same after seeking.
+fn check_seeking_before_error(file: &[u8], frames: usize) {
+    let mut whole = Decoder::new(Cursor::new(file)).unwrap();
+    let samples = decode_block::<i8>(&mut whole, frames).unwrap();
+    assert_eq!(samples.len(), frames);
+    let error = decode_block::<i8>(&mut whole, 1).unwrap_err();
+    assert!(matches!(error, DecodeError::InvalidData(_)));
+
+    let mut decoder = Decoder::new(Cursor::new(file)).unwrap();
+    for position in [0, 1, 904, 905, frames - 1] {
+        decoder.seek(Frame::new(position as u64)).unwrap();
+        let block = decode_block::<i8>(&mut decoder, 1).unwrap();
+        assert_eq!(block, samples[position..=position], "frame {position}");
+    }
+}
+
+#[test]
+fn seek_with_wrong_block_size() {
+    // Different minimum and maximum block sizes: the position of the second frame is then 1.
+    let mut file = I8_FLAC.to_vec();
+    file[10..12].copy_from_slice(&0x1033_u16.to_be_bytes());
+    check_seeking_before_error(&file, 4096);
+
+    // The same without the number of frames.
+    file[21] &= 0xF0;
+    file[22..26].fill(0);
+    check_seeking_before_error(&file, 4096);
+}
+
+#[test]
+fn seek_to_start_with_file_after_end() {
+    // One frame each that is too large to be found without the binary search.
+    let spec = spec(discrete(8));
+    let file = |seed: u32| {
+        let mut value = seed;
+        let samples: Vec<i16> = (0..4096 * 8)
+            .map(|_| {
+                value = value.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (value >> 16) as i16
+            })
+            .collect();
+        let block = Interleaved::new(&samples, spec.channels.channels()).unwrap();
+        let planes = PlanesBuf::from_interleaved(block);
+        let audio = AudioBuf::from_parts(planes, spec, Origin::Stated).unwrap();
+        (samples, encode(&audio).unwrap())
+    };
+    let (samples, mut bytes) = file(1);
+    bytes.extend(file(2).1);
+
+    let mut decoder = Decoder::new(Cursor::new(&bytes)).unwrap();
+    for position in [0, 1, 4095] {
+        decoder.seek(Frame::new(position as u64)).unwrap();
+        let block = decode_block::<i16>(&mut decoder, 1).unwrap();
+        assert_eq!(block, samples[position * 8..][..8]);
     }
 }

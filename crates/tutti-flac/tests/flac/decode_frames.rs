@@ -444,6 +444,30 @@ fn damaged_samples() {
     ));
 }
 
+/// Seeking finds the frames after a damaged first one, whose size is then unknown.
+#[test]
+fn seek_past_damaged_first_frame() {
+    let mut frames = [(0, 16), (16, 16), (32, 16), (48, 48)].map(|(number, block_size)| {
+        let fields = FrameFields {
+            is_variable: true,
+            number,
+            block_size,
+            ..MONO_BLOCK
+        };
+        let samples = vec![number.into(); block_size.into()];
+        frame(fields, |bits| write_verbatim(bits, &samples, 8))
+    });
+    frames[0][0] = 0;
+    let file = file([16, 48], 1, 8, 96, &frames);
+    let mut decoder = Decoder::new(Cursor::new(&file)).unwrap();
+    for (position, expected) in [(16, 16), (31, 16), (32, 32), (47, 32), (48, 48), (95, 48)] {
+        let mut samples = [0i8; 1];
+        decoder.seek(Frame::new(position)).unwrap();
+        decoder.decode(InterleavedMut::mono(&mut samples)).unwrap();
+        assert_eq!(samples, [expected], "frame {position}");
+    }
+}
+
 /// Seeking finds the frames after a damaged one, also in a file too small for a binary search.
 #[test]
 fn seek_past_damaged_frame() {

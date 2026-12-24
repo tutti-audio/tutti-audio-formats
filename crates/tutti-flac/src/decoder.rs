@@ -86,6 +86,8 @@ pub struct Decoder<R> {
     /// The number of samples per channel in every frame except for the last, if the block size is
     /// fixed.
     fixed_block_size: u64,
+    /// No frame except for the first one starts before this position.
+    min_second_start: u64,
     frame_decoder: FrameDecoder,
     /// The samples of the last decoded frame that are not yet returned.
     pending: Range<usize>,
@@ -125,12 +127,16 @@ impl<R: Read + Seek> Decoder<R> {
         }
         reader.seek(metadata.data_start)?;
         // If the first frame is damaged, others can still be decoded.
-        let fixed_block_size = FrameHeader::parse(reader.fill(MAX_HEADER_LEN)?)
-            .map_or(metadata.max_block_size, |header| header.block_size as u64);
+        let first_block_size = FrameHeader::parse(reader.fill(MAX_HEADER_LEN)?)
+            .ok()
+            .map(|header| header.block_size as u64);
+        let fixed_block_size = first_block_size.unwrap_or(metadata.max_block_size);
+        let min_second_start = first_block_size.unwrap_or(metadata.min_block_size.max(1));
         Ok(Self {
             reader,
             metadata,
             fixed_block_size,
+            min_second_start,
             frame_decoder: FrameDecoder::default(),
             pending: 0..0,
             next_start: 0,
@@ -232,7 +238,9 @@ impl<R: Read + Seek> Decoder<R> {
     /// The following frames are the same as when decoding from the start. Seeking past the end is
     /// allowed, and there are no frames to decode after it.
     ///
-    /// The position is found with a binary search in the file. Its seek table is not used.
+    /// The position is found with a binary search in the file. Its seek table is not used. If another
+    /// FLAC file was appended to the file, which the format does not allow, the search can find a
+    /// position in that one.
     ///
     /// # Errors
     ///
@@ -252,18 +260,18 @@ impl<R: Read + Seek> Decoder<R> {
     /// Moves the reader to the frame that contains `position`, or to one before it.
     fn find_position(&mut self) -> Result<(), DecodeError> {
         // The last known frame that does not start after the position. The first frame may be
-        // damaged, which is an error when decoding it.
+        // damaged, which is an error when decoding it. Its size in bytes is not known yet.
         let mut before = FrameLocation {
             offset: self.metadata.data_start,
             len: 0,
             start: 0,
-            end: 0,
+            end: self.min_second_start,
         };
         // Every frame from here on starts after the position.
         let mut end = self.reader.len();
         while end.saturating_sub(before.offset) > LINEAR_SEARCH_LEN {
             let middle = before.offset + (end - before.offset) / 2;
-            match self.find_frame(middle..end, before.start)? {
+            match self.find_frame(middle..end, before.end)? {
                 Some(frame) if frame.start <= self.position => before = frame,
                 _ => end = middle,
             }
@@ -389,9 +397,12 @@ impl<R: Read + Seek> Decoder<R> {
         }
         let bytes = self.reader.fill(frame.len + MAX_HEADER_LEN)?;
         let following = &bytes[frame.len..];
-        Ok(following.is_empty()
-            || FrameHeader::parse(following)
-                .is_ok_and(|header| self.start_of(&header) == frame.end))
+        if following.is_empty() {
+            // The last frame has the wrong position, or frames are missing after it. In that case,
+            // it can be decoded after the one before.
+            return Ok(self.metadata.frames.is_none());
+        }
+        Ok(FrameHeader::parse(following).is_ok_and(|header| self.start_of(&header) == frame.end))
     }
 
     /// Returns the position of the first sample of a frame.
