@@ -27,7 +27,7 @@ cargo deny check
 - An encoder does no I/O and names no path: it appends bytes and hands back the header.
 - What a format cannot state is an error, never a file that says something else.
 - What a format crate needs of a sample or a channel map is added to `tutti-buffers`.
-- `#![forbid(unsafe_code)]`, and `no_std` unless a dependency rules it out.
+- `#![forbid(unsafe_code)]`, and `no_std` unless a dependency rules it out. What needs `std` is behind the feature `std`, which is enabled by default. Code for builds without it also compiles with it.
 
 ## Naming and documentation
 

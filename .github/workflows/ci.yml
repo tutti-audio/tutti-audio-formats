@@ -19,7 +19,12 @@ jobs:
       - run: cargo clippy --workspace --all-targets --all-features --locked
       - run: cargo clippy --workspace --all-targets --no-default-features --locked
       - run: cargo test --workspace --all-features --locked
+      # The examples need `std`.
+      - run: cargo test --workspace --no-default-features --lib --tests --locked
       - run: cargo doc --workspace --no-deps --all-features --locked
+        env:
+          RUSTDOCFLAGS: -D warnings
+      - run: cargo doc --workspace --no-deps --no-default-features --locked
         env:
           RUSTDOCFLAGS: -D warnings
       - run: cargo check --workspace --target wasm32-unknown-unknown --locked
