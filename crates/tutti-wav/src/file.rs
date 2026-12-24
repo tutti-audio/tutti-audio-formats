@@ -22,6 +22,7 @@ const FRAMES_PER_BLOCK: usize = 1024;
 ///
 /// Returns [`EncodeError::Spec`] if a WAV file cannot represent the channel map or sample rate of
 /// `audio`, or [`EncodeError::TooLong`] if the file would be larger than 4 GiB.
+/// [`Encoder::new_rf64`] can encode larger files.
 ///
 /// # Examples
 ///
