@@ -180,7 +180,8 @@ metadata_check!(check_wav_metadata, tutti_wav, u8, [
 ]);
 metadata_check!(check_aiff_metadata, tutti_aiff, i8, [
     Instrument, set_instrument, |instrument| &instrument;
-    Markers, set_markers, |markers| &markers.markers
+    Markers, set_markers, |markers| &markers.markers;
+    TextChunks, set_text_chunks, |texts| &texts
 ]);
 
 /// Checks the metadata and the samples of a file.

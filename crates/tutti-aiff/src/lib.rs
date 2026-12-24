@@ -21,6 +21,7 @@ mod metadata;
 #[cfg(feature = "std")]
 mod reader;
 mod sample;
+mod text_chunks;
 #[cfg(feature = "std")]
 mod writer;
 
@@ -35,5 +36,6 @@ pub use metadata::MetadataError;
 #[cfg(feature = "std")]
 pub use reader::{ReadError, Reader};
 pub use sample::AiffSample;
+pub use text_chunks::{TextChunkFault, TextChunks};
 #[cfg(feature = "std")]
 pub use writer::{WriteError, Writer};

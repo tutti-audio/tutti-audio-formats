@@ -12,9 +12,10 @@ Samples are stored and loaded exactly, without conversion or dither. The crate w
 - `Encoder`, `Header` and `Decoder` do the same with bytes, without I/O: `Encoder` encodes blocks, `Header` parses the start of a file, and `Decoder` decodes any range of its frames.
 - `Instrument` parses the base note, the loops and other settings for a sampler, from the `INST` and `MARK` chunks.
 - `Markers` parses named positions, from the `MARK` and `COMT` chunks.
+- `TextChunks` parses the name, author, copyright and annotations, from the chunks for them.
 - `chunks` returns all chunks with their contents, also those that this crate does not parse.
 
-`Encoder` and `Writer` can also store an instrument and markers, after the samples.
+`Encoder` and `Writer` can also store an instrument, markers and texts, after the samples.
 
 ## Example
 

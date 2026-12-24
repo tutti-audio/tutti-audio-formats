@@ -9,7 +9,7 @@ use tutti_units::{Frame, SampleRate, Samples};
 use crate::header::{AIFF_C_VERSION, COMPRESSION_FLOAT_32, COMPRESSION_FLOAT_64};
 use crate::metadata::{self, MetadataError};
 use crate::sample::{AiffSample, bytes_per_sample};
-use crate::{Instrument, Marker};
+use crate::{Instrument, Marker, TextChunks};
 use crate::{channel_layout, extended};
 
 /// An error returned when an AIFF file cannot represent a [`SignalSpec`].
@@ -143,6 +143,8 @@ pub struct Encoder<S: AiffSample> {
     markers: Vec<Marker>,
     /// The chunks of the instrument and markers, which are written after the samples.
     metadata: Vec<u8>,
+    /// The text chunks, which are written after the others.
+    texts: Vec<u8>,
     sample: PhantomData<fn(S)>,
 }
 
@@ -176,6 +178,7 @@ impl<S: AiffSample> Encoder<S> {
             instrument: None,
             markers: Vec::new(),
             metadata: Vec::new(),
+            texts: Vec::new(),
             sample: PhantomData,
         };
         encoder.max_frames = encoder.max_frames_with(0).unwrap_or(0);
@@ -201,7 +204,7 @@ impl<S: AiffSample> Encoder<S> {
     /// The file must have been written by an encoder with the same `spec` and sample format. Write
     /// the next block directly after the existing frames, at `position * bytes_per_frame` bytes
     /// after the header, not at the end of the file: a finished file can end with a padding byte, and
-    /// with an instrument and markers. The encoder does not keep those, so set them again.
+    /// with chunks such as markers. The encoder does not keep those, so set them again.
     ///
     /// # Errors
     ///
@@ -275,7 +278,7 @@ impl<S: AiffSample> Encoder<S> {
     /// ```
     pub fn set_instrument(&mut self, instrument: &Instrument) -> Result<(), MetadataError> {
         let chunks = metadata::encode(Some(instrument), &self.markers)?;
-        self.set_metadata(chunks)?;
+        self.set_metadata(chunks, self.texts.clone())?;
         self.instrument = Some(instrument.clone());
         Ok(())
     }
@@ -290,31 +293,46 @@ impl<S: AiffSample> Encoder<S> {
     /// space for them. The encoder is then unchanged.
     pub fn set_markers(&mut self, markers: &[Marker]) -> Result<(), MetadataError> {
         let chunks = metadata::encode(self.instrument.as_ref(), markers)?;
-        self.set_metadata(chunks)?;
+        self.set_metadata(chunks, self.texts.clone())?;
         self.markers = markers.to_vec();
         Ok(())
     }
 
-    fn set_metadata(&mut self, chunks: Vec<u8>) -> Result<(), MetadataError> {
+    /// Sets the texts to store in the file, such as its name, instead of any previous ones.
+    ///
+    /// Their [`faults`](TextChunks::faults) are not stored. Texts should be ASCII, but this is not
+    /// checked: the bytes are stored as they are.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a text ends with a null character, or if the file has not enough space for
+    /// `texts`. The encoder is then unchanged.
+    pub fn set_text_chunks(&mut self, texts: &TextChunks) -> Result<(), MetadataError> {
+        self.set_metadata(self.metadata.clone(), texts.encode()?)
+    }
+
+    fn set_metadata(&mut self, metadata: Vec<u8>, texts: Vec<u8>) -> Result<(), MetadataError> {
         self.max_frames = self
-            .max_frames_with(chunks.len())
+            .max_frames_with(metadata.len() + texts.len())
             .filter(|max_frames| self.frames <= *max_frames)
             .ok_or(MetadataError::TooLong)?;
-        self.metadata = chunks;
+        self.metadata = metadata;
+        self.texts = texts;
         Ok(())
     }
 
     /// Finishes the file, appending any final bytes to `buf` and returning the final header.
     ///
     /// The final bytes are a padding byte if the samples occupy an odd number of bytes, followed by
-    /// the markers and the instrument. Without any of them, there are none.
+    /// the markers, instrument and texts. Without any of them, there are none.
     pub fn finish(self, buf: &mut Vec<u8>) -> HeaderBytes {
         let padding_len = self.data_len() % 2;
         if padding_len == 1 {
             buf.push(0);
         }
         buf.extend_from_slice(&self.metadata);
-        self.header_with_end(padding_len + self.metadata.len() as u64)
+        buf.extend_from_slice(&self.texts);
+        self.header_with_end(padding_len + (self.metadata.len() + self.texts.len()) as u64)
     }
 
     /// Returns the header for the frames encoded so far.
@@ -331,7 +349,7 @@ impl<S: AiffSample> Encoder<S> {
 
     /// Returns the number of frames that can still be added to the file.
     ///
-    /// The instrument and markers reduce it.
+    /// The instrument, markers and texts reduce it.
     #[must_use]
     pub fn remaining_frames(&self) -> Samples {
         Samples::saturating_from(self.max_frames - self.frames)

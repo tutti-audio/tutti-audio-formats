@@ -9,7 +9,7 @@ use crate::{Instrument, Loop, LoopKind, Marker};
 /// The maximum number of markers, whose identifiers are positive 16-bit integers.
 const MAX_MARKERS: usize = 0x7FFF;
 
-/// An error returned when an AIFF file cannot represent an instrument or markers.
+/// An error returned when an AIFF file cannot represent an instrument, markers or texts.
 #[derive(Clone, Copy, Debug, PartialEq, thiserror::Error)]
 #[non_exhaustive]
 pub enum MetadataError {
@@ -47,6 +47,12 @@ pub enum MetadataError {
         /// The size of the text, in bytes.
         found: usize,
     },
+    /// A text of [`TextChunks`](crate::TextChunks) ends with a null character.
+    ///
+    /// Such characters are not a part of the text when the file is read, because some programs use
+    /// them as padding.
+    #[error("a text ends with a null character")]
+    NullAtEnd,
     /// The file would be larger than 2 GiB.
     #[error("the file has not enough space")]
     TooLong,
@@ -111,8 +117,12 @@ pub(crate) fn encode(
     Ok(chunks)
 }
 
-/// Appends a chunk whose contents have an even size.
-fn push_chunk(chunks: &mut Vec<u8>, id: &[u8; 4], contents: &[&[u8]]) -> Result<(), MetadataError> {
+/// Appends a chunk, with a padding byte if its size is odd.
+pub(crate) fn push_chunk(
+    chunks: &mut Vec<u8>,
+    id: &[u8; 4],
+    contents: &[&[u8]],
+) -> Result<(), MetadataError> {
     let len = contents.iter().map(|part| part.len()).sum::<usize>();
     let len = i32::try_from(len).map_err(|_| MetadataError::TooLong)?;
     chunks.extend_from_slice(id);
@@ -120,6 +130,7 @@ fn push_chunk(chunks: &mut Vec<u8>, id: &[u8; 4], contents: &[&[u8]]) -> Result<
     for part in contents {
         chunks.extend_from_slice(part);
     }
+    chunks.resize(chunks.len().next_multiple_of(2), 0);
     Ok(())
 }
 
