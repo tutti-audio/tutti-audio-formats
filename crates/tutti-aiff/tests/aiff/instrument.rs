@@ -1,6 +1,8 @@
 //! Tests for the instrument in the `INST` and `MARK` chunks.
 
-use tutti_aiff::{Instrument, InstrumentError, InstrumentFault, LoopError, LoopKind, decode};
+use tutti_aiff::{
+    Header, Instrument, InstrumentError, InstrumentFault, LoopError, LoopKind, decode,
+};
 use tutti_units::{Cents, Db, Frame};
 
 use crate::parse_header::{aiff_file, common_chunk};
@@ -56,6 +58,25 @@ fn example_of_the_specification() {
     assert_eq!(sustain_loop.kind, LoopKind::Forward);
     assert_eq!(sustain_loop.frames, Frame::new(44_100)..Frame::new(88_200));
     assert_eq!(instrument.release_loop, None);
+    assert_eq!(instrument.faults, []);
+}
+
+/// `instrument.aiff` was written by libaudiofile 0.3.6.
+#[test]
+fn file_of_another_program() {
+    let file = include_bytes!("../data/instrument.aiff");
+    let instrument = Instrument::parse(file).unwrap().unwrap();
+    assert_eq!(instrument.base_note, Some(61));
+    assert_eq!(instrument.detune, Cents::new(-7.0));
+    assert_eq!(instrument.note_range, 40..=80);
+    assert_eq!(instrument.velocity_range, 5..=120);
+    assert_eq!(instrument.gain, Db::new(-6.0));
+    let sustain_loop = instrument.sustain_loop.unwrap();
+    assert_eq!(sustain_loop.kind, LoopKind::Forward);
+    assert_eq!(sustain_loop.frames, Frame::new(2)..Frame::new(9));
+    let release_loop = instrument.release_loop.unwrap();
+    assert_eq!(release_loop.kind, LoopKind::Alternating);
+    assert_eq!(release_loop.frames, Frame::new(3)..Frame::new(5));
     assert_eq!(instrument.faults, []);
 }
 
@@ -159,25 +180,85 @@ fn short_chunk() {
     assert_eq!(audio.as_planes().plane(0), [1, 2]);
 }
 
-/// Some programs store the size of the whole file, instead of the size after this field.
+/// The stored size does not change which chunks are read, but a wrong one is a fault.
 #[test]
-fn size_of_the_whole_file() {
-    let mut file = file_with(&[(b"INST", &instrument_chunk([0; 6]))]);
-    let file_len = file.len() as u32;
-    file[4..8].copy_from_slice(&file_len.to_be_bytes());
-    assert!(Instrument::parse(&file).unwrap().is_some());
+fn size_of_the_file() {
+    let markers = marker_chunk(&[(1, 0, ""), (2, 2, "")]);
+    let mut instrument = instrument_chunk([1, 1, 2, 0, 0, 0]);
+    instrument[0] = 128;
+    let mut file = file_with(&[(b"INST", &instrument), (b"MARK", &markers)]);
+    let found = file.len() as u64;
+    let exact = found as u32 - 8;
+    let without_markers = exact - 8 - markers.len() as u32;
+    let without_instrument = without_markers - 8 - instrument.len() as u32;
+    for stored in [
+        exact,
+        0,
+        4,
+        without_instrument,
+        without_markers,
+        exact + 8,
+        u32::MAX,
+    ] {
+        file[4..8].copy_from_slice(&stored.to_be_bytes());
+        let stated = u64::from(stored) + 8;
+        let header = Header::parse(&file).unwrap();
+        assert_eq!(header.stated_file_len(), stated);
+        assert_eq!(header.frames(), Frame::new(2));
 
-    let end = file.len() - 28;
-    file.truncate(end);
-    file[4..8].copy_from_slice(&(end as u32).to_be_bytes());
-    assert_eq!(Instrument::parse(&file), Ok(None));
-    file[4..8].copy_from_slice(&(end as u32 + 1).to_be_bytes());
-    assert_eq!(
+        let mut faults = vec![InstrumentFault::InvalidBaseNote(128)];
+        if stored != exact {
+            faults.insert(0, InstrumentFault::FileLenMismatch { stated, found });
+        }
+        let instrument = Instrument::parse(&file).unwrap().unwrap();
+        assert!(instrument.sustain_loop.is_some());
+        assert_eq!(instrument.faults, faults, "stored size {stored}");
+    }
+}
+
+/// Bytes after the stated end are not an error, even if they look like an incomplete chunk.
+#[test]
+fn bytes_after_the_stated_end() {
+    let file = file_with(&[]);
+    for bytes in [&b"TAG"[..], b"TAG with a title"] {
+        let file = [&file, bytes].concat();
+        assert_eq!(Instrument::parse(&file), Ok(None));
+    }
+    // Before the stated end, it is an incomplete chunk.
+    let mut file = [&file, &b"TAG with a title"[..]].concat();
+    let stored = file.len() as u32 - 8;
+    file[4..8].copy_from_slice(&stored.to_be_bytes());
+    assert!(matches!(
         Instrument::parse(&file),
-        Err(InstrumentError::Truncated {
-            needed: end as u64 + 8
-        })
-    );
+        Err(InstrumentError::Truncated { .. })
+    ));
+}
+
+/// The stated size can include a few bytes that are too few for a chunk, or a missing padding byte.
+#[test]
+fn end_of_the_file() {
+    let instrument = instrument_chunk([1, 1, 2, 0, 0, 0]);
+    let file = file_with(&[(b"INST", &instrument)]);
+    for extra in 1..8 {
+        let mut file = file.clone();
+        file.resize(file.len() + extra, 0);
+        let stored = file.len() as u32 - 8;
+        file[4..8].copy_from_slice(&stored.to_be_bytes());
+        let instrument = Instrument::parse(&file).unwrap().unwrap();
+        let fault = InstrumentFault::InvalidSustainLoop(LoopError::MissingMarker(1));
+        assert_eq!(instrument.faults, [fault], "{extra} bytes");
+    }
+    let mut file = file_with(&[(b"INST", &instrument), (b"NAME", b"odd")]);
+    assert_eq!(file.pop(), Some(0));
+    assert!(Instrument::parse(&file).unwrap().is_some());
+}
+
+/// A file without frames needs no `SSND` chunk, and what follows it does not matter.
+#[test]
+fn bytes_after_an_empty_file() {
+    let mut file = aiff_file(b"AIFF", &[(b"COMM", &common_chunk(1, 0, 16))]);
+    file.extend_from_slice(b"CHAN\0\0\0\x20\0");
+    assert_eq!(decode(&file).unwrap().frames().get(), 0);
 }
 
 #[test]
@@ -246,7 +327,23 @@ fn incomplete_files() {
             Err(InstrumentError::NotAiff)
         );
     }
-    for len in 12..file.len() {
+    // Between chunks, only the stated size shows that the file is incomplete.
+    let chunk_starts = [12, 38, 58, 86];
+    for len in &chunk_starts[..3] {
+        assert_eq!(Instrument::parse(&file[..*len]), Ok(None));
+    }
+    let without_markers = Instrument::parse(&file[..86]).unwrap().unwrap();
+    assert_eq!(
+        without_markers.faults,
+        [
+            InstrumentFault::FileLenMismatch {
+                stated: file.len() as u64,
+                found: 86
+            },
+            InstrumentFault::InvalidSustainLoop(LoopError::MissingMarker(1)),
+        ]
+    );
+    for len in (12..file.len()).filter(|len| !chunk_starts.contains(len)) {
         let Err(InstrumentError::Truncated { needed }) = Instrument::parse(&file[..len]) else {
             panic!("{len} bytes are not enough");
         };

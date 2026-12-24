@@ -5,7 +5,8 @@ use core::ops::{Range, RangeInclusive};
 
 use tutti_units::{Cents, Db, Frame};
 
-use crate::header::{read_u16, read_u32};
+use crate::chunk::Chunk;
+use crate::header::{read_u16, read_u32, stated_file_len};
 
 /// The size of an `INST` chunk, in bytes.
 const INSTRUMENT_LEN: u32 = 20;
@@ -30,10 +31,20 @@ pub enum InstrumentError {
     InstrumentChunkTooShort(u32),
 }
 
-/// An invalid field of an instrument, which does not affect the other fields.
+/// A problem of an instrument that does not prevent using its valid fields.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum InstrumentFault {
+    /// The file does not have the size that its header states.
+    ///
+    /// The instrument was found, but the file may be incomplete or not updated correctly.
+    #[error("the file has {found} bytes, but its header states {stated}")]
+    FileLenMismatch {
+        /// The size that the header states, in bytes.
+        stated: u64,
+        /// The size of the file, in bytes.
+        found: u64,
+    },
     /// The base note is not a MIDI note, which is between 0 and 127.
     #[error("the base note {0} is not between 0 and 127")]
     InvalidBaseNote(u8),
@@ -115,6 +126,8 @@ pub struct Instrument {
     /// The loop to play after a note is released.
     pub release_loop: Option<Loop>,
     /// The invalid fields, in the order of the file.
+    ///
+    /// A wrong size of the file is also a fault.
     pub faults: Vec<InstrumentFault>,
 }
 
@@ -144,8 +157,14 @@ impl Instrument {
     /// Parses the instrument in an AIFF file.
     ///
     /// `file` is the whole file, because the instrument can follow the samples. Returns `None` if
-    /// the file has no `INST` chunk. Only the first `INST` and `MARK` chunks are used, and anything after
-    /// the end of the `FORM` chunk is ignored.
+    /// the file has no `INST` chunk. Only the first `INST` and `MARK` chunks are used.
+    ///
+    /// The chunks are read up to the end of `file`, even if the header states another size: some
+    /// programs append the instrument without updating it. A different size is a
+    /// [fault](InstrumentFault::FileLenMismatch). If there is no instrument, compare the size with
+    /// [`Header::stated_file_len`](crate::Header::stated_file_len).
+    ///
+    /// Incomplete chunks after the stated end are ignored, except those of the instrument.
     ///
     /// A loop is `None` if it is invalid, if its play mode is "no looping", or if it does not end
     /// after its start, which also means "no looping" in AIFF. Only an invalid loop is a fault.
@@ -158,40 +177,50 @@ impl Instrument {
         if !file.starts_with(b"FORM") || !matches!(file.get(8..12), Some(b"AIFF" | b"AIFC")) {
             return Err(InstrumentError::NotAiff);
         }
-        let form_end = 8 + u64::from(read_u32(file, 4));
+        let stated_len = stated_file_len(file);
+        let file_len = file.len() as u64;
         let mut instrument = None;
         let mut markers = None;
-        let mut chunk_start = 12;
-        while chunk_start < form_end
+        let mut offset = Chunk::FIRST;
+        while offset < file_len
             && (instrument.is_none() || markers.is_none() && instrument.is_some_and(has_loops))
         {
-            let body_start = chunk_start + 8;
-            // Some programs store the size of the whole file, which is 8 bytes too large. Such a
-            // file is complete, because only an empty chunk would fit in the missing bytes.
-            if form_end <= body_start && (file.len() as u64) < body_start {
-                break;
-            }
-            let chunk_header = read_slice(file, chunk_start, 8)?;
-            let chunk_len = read_u32(chunk_header, 4);
-            match &chunk_header[..4] {
-                b"INST" if instrument.is_none() => {
-                    if chunk_len < INSTRUMENT_LEN {
-                        return Err(InstrumentError::InstrumentChunkTooShort(chunk_len));
+            let chunk = Chunk::parse(file, offset);
+            match &chunk {
+                Some(chunk) if &chunk.id == b"INST" && instrument.is_none() => {
+                    if chunk.len < INSTRUMENT_LEN {
+                        return Err(InstrumentError::InstrumentChunkTooShort(chunk.len));
                     }
-                    instrument = Some(read_slice(file, body_start, u64::from(INSTRUMENT_LEN))?);
+                    let fields = read_slice(file, chunk.start, u64::from(INSTRUMENT_LEN))?;
+                    instrument = Some(fields);
                 }
-                b"MARK" if markers.is_none() => {
-                    markers = Some(read_slice(file, body_start, u64::from(chunk_len))?);
+                Some(chunk) if &chunk.id == b"MARK" && markers.is_none() => {
+                    markers = Some(read_slice(file, chunk.start, u64::from(chunk.len))?);
                 }
-                _ => {}
+                _ => {
+                    let needed = chunk.as_ref().map_or(offset + 8, Chunk::end);
+                    if needed > file_len {
+                        // The contents would be after the stated end, so these are other bytes, such as an ID3
+                        // tag.
+                        if offset + 8 >= stated_len {
+                            break;
+                        }
+                        return Err(InstrumentError::Truncated { needed });
+                    }
+                }
             }
-            // Chunks are padded to an even length.
-            chunk_start = body_start + u64::from(chunk_len).next_multiple_of(2);
+            offset = chunk.map_or(file_len, |chunk| chunk.next());
         }
         let Some(fields) = instrument else {
             return Ok(None);
         };
         let mut faults = Vec::new();
+        if stated_len != file_len {
+            faults.push(InstrumentFault::FileLenMismatch {
+                stated: stated_len,
+                found: file_len,
+            });
+        }
         let base_note = (fields[0] <= 127).then_some(fields[0]);
         if base_note.is_none() {
             faults.push(InstrumentFault::InvalidBaseNote(fields[0]));

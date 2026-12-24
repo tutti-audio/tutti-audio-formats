@@ -6,6 +6,7 @@
 extern crate alloc;
 
 mod channel_layout;
+mod chunk;
 mod decoder;
 mod encoder;
 mod extended;
