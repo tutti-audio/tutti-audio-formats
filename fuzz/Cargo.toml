@@ -16,8 +16,8 @@ tutti-mp3 = { path = "../crates/tutti-mp3" }
 tutti-vorbis = { path = "../crates/tutti-vorbis" }
 tutti-wav = { path = "../crates/tutti-wav" }
 # The revisions that the crates use.
-tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "6b6103b60c386cda41a25a20eab3824edba67e45", default-features = false }
-tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "6dbc46f1d487a0f70e2555514f097f1fdb8f4acd", default-features = false }
+tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "e3444dea79eb4f3964fd3b64b7ca33a6bdfb7774", default-features = false }
+tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "e06bea403988b546cde1eea78549bc8bce67276e", default-features = false }
 
 [profile.release]
 debug-assertions = true

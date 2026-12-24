@@ -34,8 +34,6 @@ let decoder = Decoder::new(SliceReader::new(file))?;
 # Ok::<(), tutti_vorbis::DecodeError>(())
 ```
 
-The target needs 64-bit atomic operations, which a dependency uses. Many small microcontrollers, such as the Cortex-M4, do not have them.
-
 The same code also works with `std`, for example if another crate enables the feature. The samples can differ by a rounding error, because the mathematical functions are the ones of `libm`.
 
 ## Supported files
