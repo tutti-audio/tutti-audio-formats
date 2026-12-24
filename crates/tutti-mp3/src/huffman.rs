@@ -1,6 +1,6 @@
 //! Reading of the values in a spectrum.
 
-use crate::bit_reader::BitReader;
+use crate::bit_reader::{BitReader, WORD_BITS};
 use crate::header::GRANULE_LEN;
 use crate::huffman_codes::{
     CODES_1, CODES_2, CODES_3, CODES_5, CODES_6, CODES_7, CODES_8, CODES_9, CODES_10, CODES_11,
@@ -12,6 +12,9 @@ use crate::side_info::Granule;
 const TABLE_BITS: u32 = 9;
 /// The largest value that has a code. Larger ones are stored with additional bits.
 const MAX_CODE_VALUE: u16 = 15;
+
+/// The maximum number of bits in the code of a pair, including the signs.
+const MAX_PAIR_BITS: u32 = 19 + 2;
 
 /// The number of additional bits of the tables from 16, all of which use one of two codes.
 const EXTRA_BITS: [u32; 16] = [1, 2, 3, 4, 6, 8, 10, 13, 4, 5, 6, 7, 8, 9, 11, 13];
@@ -58,10 +61,10 @@ impl CodeTable {
 
     /// Takes a code from the start of `next`, and returns its value and the number of used bits.
     #[inline(always)]
-    fn take(&self, next: &mut u32) -> (u8, u32) {
-        let (mut len, mut value) = self.short_codes[(*next >> (32 - TABLE_BITS)) as usize];
+    fn take(&self, next: &mut u64) -> (u8, u32) {
+        let (mut len, mut value) = self.short_codes[(*next >> (u64::BITS - TABLE_BITS)) as usize];
         if len == 0 {
-            (len, value) = self.search(*next);
+            (len, value) = self.search((*next >> 32) as u32);
         }
         *next <<= len;
         (value, len.into())
@@ -118,9 +121,14 @@ impl HuffmanDecoder {
                 _ => (14, EXTRA_BITS[usize::from(number) - 16]),
             };
             let table = &self.pair_tables[usize::from(table)];
+            // Reading several codes from one word is faster than reading the bytes for each.
+            let mut next = bits.peek_word();
+            let mut valid_bits = WORD_BITS;
             for pair in region.as_chunks_mut::<2>().0 {
-                // A code has up to 19 bits, so that it fits together with the signs.
-                let mut next = bits.peek();
+                if valid_bits < MAX_PAIR_BITS {
+                    next = bits.peek_word();
+                    valid_bits = WORD_BITS;
+                }
                 let (codes, code_len) = table.take(&mut next);
                 let codes = [codes >> 4, codes & 15].map(u16::from);
                 if extra_bits > 0 && codes.contains(&MAX_CODE_VALUE) {
@@ -129,16 +137,19 @@ impl HuffmanDecoder {
                         if value == MAX_CODE_VALUE {
                             value += bits.read(extra_bits) as u16;
                         }
-                        let (value, sign_len) = take_sign(&mut bits.peek(), value);
+                        let (value, sign_len) = take_sign(&mut bits.peek_word(), value);
                         *output = value;
                         bits.skip(sign_len);
                     }
+                    valid_bits = 0;
                     continue;
                 }
                 let (first, first_len) = take_sign(&mut next, codes[0]);
                 let (second, second_len) = take_sign(&mut next, codes[1]);
                 *pair = [first, second];
-                bits.skip(code_len + first_len + second_len);
+                let len = code_len + first_len + second_len;
+                bits.skip(len);
+                valid_bits -= len;
             }
         }
         if bits.position() > end {
@@ -147,7 +158,7 @@ impl HuffmanDecoder {
 
         let table = &self.quad_tables[usize::from(granule.has_second_quad_table)];
         while start + 4 <= GRANULE_LEN && bits.position() < end {
-            let mut next = bits.peek();
+            let mut next = bits.peek_word();
             let (code, mut len) = table.take(&mut next);
             let mut quad = [0; 4];
             for (index, output) in quad.iter_mut().enumerate() {
@@ -173,9 +184,9 @@ impl HuffmanDecoder {
 ///
 /// This has no branches, because the processor cannot predict the signs.
 #[inline(always)]
-fn take_sign(next: &mut u32, value: u16) -> (i16, u32) {
+fn take_sign(next: &mut u64, value: u16) -> (i16, u32) {
     let len = u32::from(value != 0);
-    let mask = -((*next >> 31 & len) as i16);
+    let mask = -(((*next >> 63) as u32 & len) as i16);
     *next <<= len;
     ((value as i16 ^ mask) - mask, len)
 }

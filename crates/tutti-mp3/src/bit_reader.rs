@@ -1,5 +1,8 @@
 //! Reading of numbers with any number of bits.
 
+/// The minimum number of valid bits that [`BitReader::peek_word`] returns.
+pub(crate) const WORD_BITS: u32 = 57;
+
 /// Reads bits, starting at the most significant bit of each byte.
 ///
 /// Bits after the end are zero.
@@ -34,6 +37,12 @@ impl<'a> BitReader<'a> {
 
     /// Returns the next 32 bits.
     pub(crate) fn peek(&self) -> u32 {
+        (self.peek_word() >> 32) as u32
+    }
+
+    /// Returns at least the next [`WORD_BITS`] bits, starting at the most significant bit.
+    #[inline]
+    pub(crate) fn peek_word(&self) -> u64 {
         let rest = self.bytes.get(self.position / 8..).unwrap_or_default();
         let word = match rest.first_chunk() {
             Some(bytes) => u64::from_be_bytes(*bytes),
@@ -43,7 +52,7 @@ impl<'a> BitReader<'a> {
                 u64::from_be_bytes(bytes)
             }
         };
-        (word << (self.position % 8) >> 32) as u32
+        word << (self.position % 8)
     }
 
     /// Moves past the next `bits` bits.
