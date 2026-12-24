@@ -5,8 +5,9 @@ use core::ops::{Range, RangeInclusive};
 
 use tutti_units::{Cents, Db, Frame};
 
-use crate::chunk::Chunk;
-use crate::header::{read_u16, read_u32, stated_file_len};
+use crate::chunk::{Chunk, Truncated, find_chunk, is_aiff, read_slice};
+use crate::header::{read_u16, stated_file_len};
+use crate::markers::{EntryError, MarkerEntries};
 
 /// The size of an `INST` chunk, in bytes.
 const INSTRUMENT_LEN: u32 = 20;
@@ -29,6 +30,12 @@ pub enum InstrumentError {
     /// The `INST` chunk is shorter than 20 bytes.
     #[error("an `INST` chunk of {0} bytes is too short")]
     InstrumentChunkTooShort(u32),
+}
+
+impl From<Truncated> for InstrumentError {
+    fn from(Truncated { needed }: Truncated) -> Self {
+        Self::Truncated { needed }
+    }
 }
 
 /// A problem of an instrument that does not prevent using its valid fields.
@@ -174,47 +181,36 @@ impl Instrument {
     /// Returns an error if `file` is not an AIFF file, if it ends before the instrument and its
     /// markers are found, or if the `INST` chunk is too short. An invalid field is not an error, but one of the [`faults`](Self::faults).
     pub fn parse(file: &[u8]) -> Result<Option<Self>, InstrumentError> {
-        if !file.starts_with(b"FORM") || !matches!(file.get(8..12), Some(b"AIFF" | b"AIFC")) {
+        if !is_aiff(file) {
             return Err(InstrumentError::NotAiff);
         }
-        let stated_len = stated_file_len(file);
-        let file_len = file.len() as u64;
         let mut instrument = None;
         let mut markers = None;
         let mut offset = Chunk::FIRST;
-        while offset < file_len
-            && (instrument.is_none() || markers.is_none() && instrument.is_some_and(has_loops))
-        {
-            let chunk = Chunk::parse(file, offset);
-            match &chunk {
-                Some(chunk) if &chunk.id == b"INST" && instrument.is_none() => {
-                    if chunk.len < INSTRUMENT_LEN {
-                        return Err(InstrumentError::InstrumentChunkTooShort(chunk.len));
-                    }
-                    let fields = read_slice(file, chunk.start, u64::from(INSTRUMENT_LEN))?;
-                    instrument = Some(fields);
-                }
-                Some(chunk) if &chunk.id == b"MARK" && markers.is_none() => {
-                    markers = Some(read_slice(file, chunk.start, u64::from(chunk.len))?);
-                }
-                _ => {
-                    let needed = chunk.as_ref().map_or(offset + 8, Chunk::end);
-                    if needed > file_len {
-                        // The contents would be after the stated end, so these are other bytes, such as an ID3
-                        // tag.
-                        if offset + 8 >= stated_len {
-                            break;
-                        }
-                        return Err(InstrumentError::Truncated { needed });
-                    }
-                }
+        while instrument.is_none() || markers.is_none() && instrument.is_some_and(has_loops) {
+            let chunk = find_chunk(file, offset, |chunk| match &chunk.id {
+                b"INST" => instrument.is_none(),
+                b"MARK" => markers.is_none(),
+                _ => false,
+            })?;
+            let Some(chunk) = chunk else {
+                break;
+            };
+            if &chunk.id == b"MARK" {
+                markers = Some(read_slice(file, chunk.start, chunk.len)?);
+            } else if chunk.len < INSTRUMENT_LEN {
+                return Err(InstrumentError::InstrumentChunkTooShort(chunk.len));
+            } else {
+                instrument = Some(read_slice(file, chunk.start, INSTRUMENT_LEN)?);
             }
-            offset = chunk.map_or(file_len, |chunk| chunk.next());
+            offset = chunk.next();
         }
         let Some(fields) = instrument else {
             return Ok(None);
         };
         let mut faults = Vec::new();
+        let stated_len = stated_file_len(file);
+        let file_len = file.len() as u64;
         if stated_len != file_len {
             faults.push(InstrumentFault::FileLenMismatch {
                 stated: stated_len,
@@ -271,28 +267,11 @@ impl Loop {
 
 /// Returns the position of the marker with the identifier `id`.
 fn marker_position(markers: Option<&[u8]>, id: u16) -> Result<Frame, LoopError> {
-    let chunk = markers.ok_or(LoopError::MissingMarker(id))?;
-    let too_short = LoopError::MarkerChunkTooShort(id);
-    let (marker_count, mut rest) = chunk.split_first_chunk().ok_or(too_short)?;
-    for _ in 0..u16::from_be_bytes(*marker_count) {
-        // A marker has an identifier, a position, and a name that starts with its length.
-        let fields: &[u8; 7] = rest.first_chunk().ok_or(too_short)?;
-        if read_u16(fields, 0) == id {
-            return Ok(Frame::new(u64::from(read_u32(fields, 2))));
+    for entry in MarkerEntries::new(markers.ok_or(LoopError::MissingMarker(id))?) {
+        let entry = entry.map_err(|EntryError| LoopError::MarkerChunkTooShort(id))?;
+        if entry.id == id {
+            return Ok(entry.position);
         }
-        // The name is padded, so that the marker has an even length.
-        let marker_len = (fields.len() + usize::from(fields[6])).next_multiple_of(2);
-        rest = rest.get(marker_len..).unwrap_or_default();
     }
     Err(LoopError::MissingMarker(id))
-}
-
-/// Returns `len` bytes of the file, starting at `offset`.
-fn read_slice(file: &[u8], offset: u64, len: u64) -> Result<&[u8], InstrumentError> {
-    let end = offset + len;
-    usize::try_from(offset)
-        .ok()
-        .zip(usize::try_from(end).ok())
-        .and_then(|(start, end)| file.get(start..end))
-        .ok_or(InstrumentError::Truncated { needed: end })
 }

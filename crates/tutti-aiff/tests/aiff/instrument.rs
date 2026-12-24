@@ -11,7 +11,7 @@ use crate::parse_header::{aiff_file, common_chunk};
 const SOUND_DATA: [u8; 12] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 2];
 
 /// Creates the contents of a `MARK` chunk from identifiers, positions and names.
-fn marker_chunk(markers: &[(u16, u32, &str)]) -> Vec<u8> {
+pub(crate) fn marker_chunk(markers: &[(u16, u32, &str)]) -> Vec<u8> {
     let mut contents = (markers.len() as u16).to_be_bytes().to_vec();
     for (id, position, name) in markers {
         contents.extend_from_slice(&id.to_be_bytes());
@@ -32,7 +32,7 @@ fn instrument_chunk(loops: [u16; 6]) -> Vec<u8> {
     contents
 }
 
-fn file_with(chunks: &[(&[u8; 4], &[u8])]) -> Vec<u8> {
+pub(crate) fn file_with(chunks: &[(&[u8; 4], &[u8])]) -> Vec<u8> {
     let common = common_chunk(1, 2, 16);
     let mut all: Vec<(&[u8; 4], &[u8])> = vec![(b"COMM", &common), (b"SSND", &SOUND_DATA)];
     all.extend_from_slice(chunks);

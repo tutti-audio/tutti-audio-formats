@@ -4,6 +4,12 @@ use alloc::vec::Vec;
 
 /// The identifiers at the start of a file. The last two are for files with 64-bit sizes.
 pub(crate) const FILE_IDS: [&[u8; 4]; 3] = [b"RIFF", b"RF64", b"BW64"];
+
+/// Returns whether `file` starts with the identifiers of a WAV file.
+pub(crate) fn is_wav(file: &[u8]) -> bool {
+    FILE_IDS.iter().any(|id| file.starts_with(*id)) && file.get(8..12) == Some(b"WAVE")
+}
+
 /// The size of a chunk's identifier and size, in bytes.
 const HEADER_LEN: u64 = 8;
 /// The size of the fields of a `ds64` chunk before its table, in bytes.
@@ -127,6 +133,51 @@ impl<'a> ChunkReader<'a> {
         })
     }
 
+    /// Returns the first wanted chunk at or after `offset`, whose contents may be incomplete.
+    ///
+    /// The bytes are the whole file. The search goes on to their end, even if the header states
+    /// another size: some programs append chunks without updating it. An incomplete chunk is an
+    /// error, except after the stated end. There it is ignored, because it can be something else,
+    /// such as an ID3 tag.
+    pub(crate) fn find(
+        &self,
+        mut offset: u64,
+        is_wanted: impl Fn(&Chunk) -> bool,
+    ) -> Result<Option<Chunk>, ChunkError> {
+        let file_len = self.bytes.len() as u64;
+        while offset < file_len {
+            let contents_start = offset + HEADER_LEN;
+            let chunk = self.chunk(offset);
+            let needed = chunk.as_ref().map_or(contents_start, Chunk::end);
+            offset = chunk.as_ref().map_or(file_len, Chunk::next);
+            if chunk.as_ref().is_some_and(&is_wanted) {
+                return Ok(chunk);
+            }
+            if needed > file_len {
+                if contents_start >= self.stated_file_len() {
+                    break;
+                }
+                return Err(ChunkError::Truncated { needed });
+            }
+        }
+        Ok(None)
+    }
+
+    /// Returns the contents of a chunk.
+    pub(crate) fn contents(&self, chunk: &Chunk) -> Result<&'a [u8], ChunkError> {
+        self.slice(chunk.start, chunk.len)
+    }
+
+    /// Returns `len` bytes, starting at `offset`.
+    pub(crate) fn slice(&self, offset: u64, len: u64) -> Result<&'a [u8], ChunkError> {
+        let end = offset.saturating_add(len);
+        usize::try_from(offset)
+            .ok()
+            .zip(usize::try_from(end).ok())
+            .and_then(|(start, end)| self.bytes.get(start..end))
+            .ok_or(ChunkError::Truncated { needed: end })
+    }
+
     /// Returns the size of the file that its header states, in bytes.
     pub(crate) fn stated_file_len(&self) -> u64 {
         self.size(read_u32(self.bytes, 4), |sizes| Some(sizes.file))
@@ -155,6 +206,6 @@ pub(crate) fn read_u32(bytes: &[u8], offset: usize) -> u32 {
 }
 
 /// Reads a 64-bit number, whose lower half comes first.
-fn read_u64(bytes: &[u8], offset: usize) -> u64 {
+pub(crate) fn read_u64(bytes: &[u8], offset: usize) -> u64 {
     u64::from(read_u32(bytes, offset)) | u64::from(read_u32(bytes, offset + 4)) << 32
 }

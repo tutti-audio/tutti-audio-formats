@@ -1,4 +1,6 @@
-//! The chunks of a AIFF file.
+//! The chunks of an AIFF file.
+
+use crate::header::stated_file_len;
 
 /// A chunk, whose contents may be incomplete.
 pub(crate) struct Chunk {
@@ -33,4 +35,53 @@ impl Chunk {
     pub(crate) fn next(&self) -> u64 {
         self.start + u64::from(self.len).next_multiple_of(2)
     }
+}
+
+/// Returns whether `file` starts with the identifiers of an AIFF file.
+pub(crate) fn is_aiff(file: &[u8]) -> bool {
+    file.starts_with(b"FORM") && matches!(file.get(8..12), Some(b"AIFF" | b"AIFC"))
+}
+
+/// An error returned when the file ends before `needed` bytes.
+pub(crate) struct Truncated {
+    pub(crate) needed: u64,
+}
+
+/// Returns the first wanted chunk of `file` at or after `offset`, whose contents may be incomplete.
+///
+/// The search goes on to the end of `file`, even if the header states another size: some programs
+/// append chunks without updating it. An incomplete chunk is an error, except after the stated end.
+/// There it is ignored, because it can be something else, such as an ID3 tag.
+pub(crate) fn find_chunk(
+    file: &[u8],
+    mut offset: u64,
+    is_wanted: impl Fn(&Chunk) -> bool,
+) -> Result<Option<Chunk>, Truncated> {
+    let file_len = file.len() as u64;
+    while offset < file_len {
+        let contents_start = offset + 8;
+        let chunk = Chunk::parse(file, offset);
+        let needed = chunk.as_ref().map_or(contents_start, Chunk::end);
+        offset = chunk.as_ref().map_or(file_len, Chunk::next);
+        if chunk.as_ref().is_some_and(&is_wanted) {
+            return Ok(chunk);
+        }
+        if needed > file_len {
+            if contents_start >= stated_file_len(file) {
+                break;
+            }
+            return Err(Truncated { needed });
+        }
+    }
+    Ok(None)
+}
+
+/// Returns `len` bytes of the file, starting at `offset`.
+pub(crate) fn read_slice(file: &[u8], offset: u64, len: u32) -> Result<&[u8], Truncated> {
+    let end = offset + u64::from(len);
+    usize::try_from(offset)
+        .ok()
+        .zip(usize::try_from(end).ok())
+        .and_then(|(start, end)| file.get(start..end))
+        .ok_or(Truncated { needed: end })
 }
