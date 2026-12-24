@@ -22,6 +22,11 @@ git worktree add --quiet --detach "$directory" "$base"
 rm -r "$directory/benchmarks"
 cp -r benchmarks "$directory/benchmarks"
 rm -rf "$directory/benchmarks/target"
+# The crates of the base need the revisions of the libraries that they were written for. With others,
+# the types of the benchmarks and the crates would not match.
+git show "$base:benchmarks/Cargo.toml" | grep '^tutti-.* git = ' | while read -r dependency; do
+    sed -i "s|^${dependency%% *} = .*|$dependency|" "$directory/benchmarks/Cargo.toml"
+done
 
 (cd "$directory/benchmarks" && cargo bench --bench instructions -- --save-baseline=base)
 cd benchmarks
