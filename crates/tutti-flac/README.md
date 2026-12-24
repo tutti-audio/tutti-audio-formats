@@ -19,7 +19,7 @@ assert_eq!(tutti_flac::decode(&file)?, audio.into());
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-Use `Encoder` to encode a file in blocks or to choose a `CompressionLevel`, and `Decoder` to decode a file in blocks or from any position.
+Use `Encoder` to encode a file in blocks or to choose a `CompressionLevel`, and `Decoder` to decode a file in blocks or from any position. `Decoder::with_reader` creates more decoders for the same file, for example to decode its parts on several threads.
 
 ## Supported files
 

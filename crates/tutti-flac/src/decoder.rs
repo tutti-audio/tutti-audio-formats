@@ -29,6 +29,9 @@ pub enum DecodeError {
     /// The file contains invalid data.
     #[error("the file is invalid: {0}")]
     InvalidData(&'static str),
+    /// The reader of [`Decoder::with_reader`] contains a different file.
+    #[error("the file has a different size")]
+    DifferentFile,
     /// The file ends before the last frame.
     #[error("the file ends at frame {} of {}", found.get(), expected.get())]
     UnexpectedEnd {
@@ -137,6 +140,81 @@ impl<R: Read + Seek> Decoder<R> {
             metadata,
             fixed_block_size,
             min_second_start,
+            frame_decoder: FrameDecoder::default(),
+            pending: 0..0,
+            next_start: 0,
+            position: 0,
+            needs_seek: false,
+        })
+    }
+
+    /// Creates another decoder for the same file, which reads from `reader` and starts at the first
+    /// frame.
+    ///
+    /// The metadata is not read again.
+    ///
+    /// Each decoder has its own position, so that several threads can decode parts of a file at the
+    /// same time. The samples are the same as when decoding the file with one decoder.
+    ///
+    /// `reader` must have its own position. Clones of a [`File`](std::fs::File) share theirs, so open
+    /// the file again instead. If `reader` contains a different file, the samples are unspecified or
+    /// decoding returns an error.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DecodeError::DifferentFile`] if the size of the file is different, or
+    /// [`DecodeError::Io`] if the file cannot be read.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::io::Cursor;
+    /// use std::thread;
+    ///
+    /// use tutti_buffers::{AudioBuf, InterleavedMut};
+    /// use tutti_flac::Decoder;
+    /// use tutti_units::{Frame, SampleRate};
+    ///
+    /// let audio = AudioBuf::from_mono(SampleRate::HZ_48000, &[5i16; 10_000]);
+    /// let file = tutti_flac::encode(&audio)?;
+    /// let decoder = Decoder::new(Cursor::new(&file))?;
+    /// let channel_count = decoder.spec().channels.channels();
+    /// let frames = decoder.frames().ok_or("the number of frames is unknown")?.get() as usize;
+    ///
+    /// let mut samples = vec![0i16; frames * channel_count.count()];
+    /// let part_len = frames.div_ceil(4).max(1);
+    /// thread::scope(|scope| {
+    ///     let parts = samples.chunks_mut(part_len * channel_count.count());
+    ///     let threads: Vec<_> = parts
+    ///         .enumerate()
+    ///         .map(|(index, part)| {
+    ///             let (decoder, file) = (&decoder, &file);
+    ///             scope.spawn(move || {
+    ///                 let mut decoder = decoder.with_reader(Cursor::new(file))?;
+    ///                 decoder.seek(Frame::new((index * part_len) as u64))?;
+    ///                 let block = InterleavedMut::new(part, channel_count).expect("whole frames");
+    ///                 decoder.decode(block).map(drop)
+    ///             })
+    ///         })
+    ///         .collect();
+    ///     threads
+    ///         .into_iter()
+    ///         .try_for_each(|thread| thread.join().expect("the thread does not panic"))
+    /// })?;
+    /// # assert_eq!(samples, [5; 10_000]);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn with_reader<S: Read + Seek>(&self, reader: S) -> Result<Decoder<S>, DecodeError> {
+        let mut reader = ByteReader::new(reader)?;
+        if reader.len() != self.reader.len() {
+            return Err(DecodeError::DifferentFile);
+        }
+        reader.seek(self.metadata.data_start)?;
+        Ok(Decoder {
+            reader,
+            metadata: self.metadata,
+            fixed_block_size: self.fixed_block_size,
+            min_second_start: self.min_second_start,
             frame_decoder: FrameDecoder::default(),
             pending: 0..0,
             next_start: 0,
