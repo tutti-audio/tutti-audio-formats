@@ -108,7 +108,7 @@ macro_rules! impl_file_decoder {
     };
 }
 
-impl_file_decoder!(tutti_mp3, false, |decoder, frames| decode_samples!(
+impl_file_decoder!(tutti_mp3, true, |decoder, frames| decode_samples!(
     decoder, f32, frames
 ));
 impl_file_decoder!(tutti_vorbis, true, |decoder, frames| decode_samples!(

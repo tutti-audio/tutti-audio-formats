@@ -39,7 +39,13 @@ pub enum DecodeError {
     /// The reader of [`Decoder::with_reader`] contains a different file.
     #[error("the file has a different size")]
     DifferentFile,
-    /// The end of the file is missing.
+    /// This part of the file ends, and another one follows.
+    ///
+    /// Use [`Decoder::next_part`] to decode it. The next part can have a different channel map and
+    /// sample rate.
+    #[error("the part of the file ends, and another one follows")]
+    PartEnd,
+    /// The end of the file or of a part of it is missing.
     #[error("the end of the file is missing after frame {}", found.get())]
     UnexpectedEnd {
         /// The number of frames that could be decoded.
@@ -113,33 +119,19 @@ pub struct Decoder<R> {
 impl<R: Read + Seek> Decoder<R> {
     /// Creates a decoder for the file in `reader`.
     ///
-    /// This reads the whole file to find the MP3 frames, but does not decode them.
+    /// This reads the file to find the MP3 frames, but does not decode them. A file can have several
+    /// parts, and the decoder starts with the first one. See [`next_part`](Self::next_part).
     ///
     /// # Errors
     ///
     /// Returns [`DecodeError::NotMp3`] if the file has a different format, or another error if it
     /// is not supported or cannot be read. Other errors in the file are returned when decoding it.
-    #[expect(
-        clippy::missing_panics_doc,
-        reason = "all sample rates of the format are positive"
-    )]
     pub fn new(reader: R) -> Result<Self, DecodeError> {
         let mut reader = ByteReader::new(reader)?;
-        let index = FrameIndex::new(&mut reader).map_err(|error| match error {
-            StartError::Io(error) => error.into(),
-            StartError::NoFrames => DecodeError::NotMp3,
-            StartError::OtherLayer => DecodeError::Unsupported("the file is not Layer III"),
-        })?;
-        let header = &index.header;
-        let channels = if header.channel_count == 1 {
-            ChannelMap::MONO
-        } else {
-            ChannelMap::STEREO
-        };
-        let sample_rate = SampleRate::new(header.sample_rate.into());
+        let index = FrameIndex::new(&mut reader)?;
         Ok(Self {
-            spec: SignalSpec::new(channels, sample_rate.expect("the sample rate is positive")),
-            frame_len: (header.granule_count() * GRANULE_LEN) as u64,
+            spec: spec(&index.header),
+            frame_len: frame_len(&index.header),
             reader,
             index: Arc::new(index),
             frame_decoder: FrameDecoder::new(),
@@ -151,8 +143,8 @@ impl<R: Read + Seek> Decoder<R> {
         })
     }
 
-    /// Creates another decoder for the same file, which reads from `reader` and starts at the first
-    /// frame.
+    /// Creates another decoder for the same part of the same file, which reads from `reader` and
+    /// starts at the first frame.
     ///
     /// The file is not read again to find the MP3 frames, whose positions are shared.
     ///
@@ -226,13 +218,13 @@ impl<R: Read + Seek> Decoder<R> {
         })
     }
 
-    /// Returns the channel map and the sample rate of the file.
+    /// Returns the channel map and the sample rate of this part of the file.
     #[must_use]
     pub fn spec(&self) -> SignalSpec {
         self.spec
     }
 
-    /// Returns the number of frames in the file, or `None` if the file is not complete.
+    /// Returns the number of frames in this part of the file, or `None` if it is not complete.
     ///
     /// The contents of the MP3 frames are only checked when decoding them, so that a damaged file
     /// can have a number of frames.
@@ -262,7 +254,8 @@ impl<R: Read + Seek> Decoder<R> {
 
     /// Decodes the next frames into `block`, and returns the number of frames.
     ///
-    /// The returned number is only less than the length of `block` at the end of the file. The
+    /// The returned number is only less than the length of `block` at the end of the file. At the end
+    /// of a part that another one follows, this method returns [`DecodeError::PartEnd`] instead. The
     /// remaining samples in `block` are then unchanged. The samples can be outside the range from
     /// -1 to 1.
     ///
@@ -330,10 +323,69 @@ impl<R: Read + Seek> Decoder<R> {
         Ok(())
     }
 
+    /// Moves the decoder to the first frame of the next part of the file, and returns `false` if there
+    /// is none.
+    ///
+    /// MP3 files can be joined by appending one to another. A new part also starts where the channel
+    /// count, the sample rate or the version of the format changes. Each part has its own spec, number
+    /// of frames and tags, and positions count from its start. This method can be called at any
+    /// position. It reads the next part to find the MP3 frames.
+    ///
+    /// After invalid data, the next part starts with the first MP3 frame that is found near it.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [`new`](Self::new). The decoder is then still in the same part, at
+    /// the same position.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use std::fs::File;
+    ///
+    /// use tutti_buffers::InterleavedMut;
+    /// use tutti_mp3::{DecodeError, Decoder};
+    ///
+    /// let mut decoder = Decoder::new(File::open("music.mp3")?)?;
+    /// loop {
+    ///     let channel_count = decoder.spec().channels.channels();
+    ///     let mut block = vec![0.0; 1024 * channel_count.count()];
+    ///     let start = decoder.position().get();
+    ///     let result = decoder.decode(InterleavedMut::new(&mut block, channel_count)?);
+    ///     // There can be frames before the end of the part.
+    ///     let frames = decoder.position().get() - start;
+    ///     println!("{frames} frames with {:?}", decoder.spec());
+    ///     match result {
+    ///         Ok(_) if frames == 0 => break,
+    ///         Ok(_) => {}
+    ///         Err(DecodeError::PartEnd) => _ = decoder.next_part()?,
+    ///         Err(error) => return Err(error.into()),
+    ///     }
+    /// }
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn next_part(&mut self) -> Result<bool, DecodeError> {
+        // If this fails, the decoder can continue, because it seeks to each MP3 frame.
+        let Some(index) = self.index.next_part(&mut self.reader)? else {
+            return Ok(false);
+        };
+        self.spec = spec(&index.header);
+        self.frame_len = frame_len(&index.header);
+        self.index = Arc::new(index);
+        self.frame_decoder.reset();
+        self.next_frame = 0;
+        self.pending = 0..0;
+        self.position = 0;
+        self.needs_seek = false;
+        self.invalid_frame = None;
+        Ok(true)
+    }
+
     /// Reads the ID3v2 tag, which contains the title, the artist, pictures and other information.
     ///
-    /// Returns `None` if the file has none. If it has several, this is the first one before the
-    /// audio, or the last one after it. Tags of version 2.2 to 2.4 are supported.
+    /// Returns `None` if this part of the file has none. If it has several, this is the first one
+    /// before the audio, or the last one at the end of the file. Tags of version 2.2 to 2.4 are
+    /// supported.
     /// Also returns `None` if the tag has version 2.2 and is compressed as a whole, because the
     /// specification requires to ignore it.
     ///
@@ -376,7 +428,7 @@ impl<R: Read + Seek> Decoder<R> {
 
     /// Reads the ID3v1 tag, which contains the title, the artist and other short texts.
     ///
-    /// Returns `None` if the file has none. The [`position`](Self::position) does not change.
+    /// Returns `None` if this part of the file has none. The [`position`](Self::position) does not change.
     ///
     /// # Errors
     ///
@@ -444,8 +496,8 @@ impl<R: Read + Seek> Decoder<R> {
         let available_frames = self.available_frames();
         if self.position >= available_frames {
             return match self.index.error {
+                None if self.index.has_next_part() => Err(DecodeError::PartEnd),
                 None => Ok(false),
-                Some(IndexError::Unsupported(reason)) => Err(DecodeError::Unsupported(reason)),
                 Some(IndexError::Invalid(reason)) => Err(DecodeError::InvalidData(reason)),
                 Some(IndexError::UnexpectedEnd) => Err(DecodeError::UnexpectedEnd {
                     found: Frame::new(available_frames),
@@ -471,6 +523,35 @@ impl<R: Read + Seek> Decoder<R> {
             }
         }
     }
+}
+
+impl From<StartError> for DecodeError {
+    fn from(error: StartError) -> Self {
+        match error {
+            StartError::Io(error) => error.into(),
+            StartError::NoFrames => Self::NotMp3,
+            StartError::OtherLayer => Self::Unsupported("the file is not Layer III"),
+        }
+    }
+}
+
+/// Returns the channel map and the sample rate of an MP3 frame.
+fn spec(header: &Header) -> SignalSpec {
+    let channels = if header.channel_count == 1 {
+        ChannelMap::MONO
+    } else {
+        ChannelMap::STEREO
+    };
+    let sample_rate = SampleRate::new(header.sample_rate.into());
+    SignalSpec::new(
+        channels,
+        sample_rate.expect("all sample rates of the format are positive"),
+    )
+}
+
+/// Returns the number of samples of an MP3 frame.
+fn frame_len(header: &Header) -> u64 {
+    (header.granule_count() * GRANULE_LEN) as u64
 }
 
 /// The error for a reader with other contents than when the file was opened.
