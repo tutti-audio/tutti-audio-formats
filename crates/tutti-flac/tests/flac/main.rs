@@ -1,6 +1,8 @@
 //! Integration tests for `tutti-flac`.
 
 mod channel_layout;
+mod decode_blocks;
+mod decode_frames;
 mod encoded_header;
 mod limits;
 mod round_trip;
@@ -32,6 +34,12 @@ fn test_audio<S: Sample>(spec: SignalSpec, frames: usize) -> AudioBuf<S> {
     let samples = test_samples(channels, frames);
     let block = Interleaved::new(&samples, channels).unwrap();
     AudioBuf::from_parts(PlanesBuf::from_interleaved(block), spec, Origin::Stated).unwrap()
+}
+
+fn interleave<S: Sample>(audio: &AudioBuf<S>) -> Vec<S> {
+    let mut samples = vec![S::SILENCE; audio.frames().get() * audio.channels().count()];
+    audio.as_planes().interleave_into(&mut samples).unwrap();
+    samples
 }
 
 /// The contents of a FLAC file, as decoded by the `claxon` crate.

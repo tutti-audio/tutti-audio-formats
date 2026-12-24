@@ -1,0 +1,168 @@
+//! Parsing of the metadata before the first frame of a FLAC file (RFC 9639, section 8).
+
+use std::io::{self, Read, Seek, SeekFrom};
+
+use tutti_buffers::{ChannelCount, SignalSpec};
+use tutti_units::SampleRate;
+
+use crate::DecodeError;
+use crate::channel_layout::ChannelLayout;
+use crate::header::{SIGNATURE, SPEAKER_MASK_FIELD, STREAM_INFO, STREAM_INFO_LEN, VORBIS_COMMENT};
+
+/// The properties of a file.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Metadata {
+    pub(crate) spec: SignalSpec,
+    pub(crate) sample_rate: u32,
+    /// The number of bits per sample, from 4 to 32.
+    pub(crate) bits_per_sample: u32,
+    /// The minimum number of samples per channel in every frame except for the last.
+    pub(crate) min_block_size: u64,
+    /// The maximum number of samples per channel in a frame.
+    pub(crate) max_block_size: u64,
+    /// The number of samples per channel, if it is known.
+    pub(crate) frames: Option<u64>,
+    /// The position of the first frame in bytes.
+    pub(crate) data_start: u64,
+}
+
+impl Metadata {
+    /// Reads the metadata from the start of a file.
+    pub(crate) fn read(reader: &mut (impl Read + Seek)) -> Result<Self, DecodeError> {
+        let mut position = skip_id3_tag(reader)?;
+        if read_array(reader)? != Some(*SIGNATURE) {
+            return Err(DecodeError::NotFlac);
+        }
+        position += SIGNATURE.len() as u64;
+
+        let mut stream_info = None;
+        let mut speaker_mask = None;
+        loop {
+            let [first, len @ ..] = read_array::<4>(reader)?.ok_or(INCOMPLETE)?;
+            let len = len.iter().fold(0, |len, &byte| len << 8 | u64::from(byte));
+            position += 4 + len;
+            match first & 0x7F {
+                STREAM_INFO if stream_info.is_none() && len == u64::from(STREAM_INFO_LEN) => {
+                    stream_info = Some(read_array(reader)?.ok_or(INCOMPLETE)?);
+                }
+                _ if stream_info.is_none() => {
+                    return Err(DecodeError::InvalidData(
+                        "the file does not start with its stream information",
+                    ));
+                }
+                STREAM_INFO | FORBIDDEN_TYPE => {
+                    return Err(DecodeError::InvalidData("a metadata block is not allowed"));
+                }
+                VORBIS_COMMENT if speaker_mask.is_none() => {
+                    let mut contents = Vec::new();
+                    reader.by_ref().take(len).read_to_end(&mut contents)?;
+                    speaker_mask = find_speaker_mask(&contents);
+                }
+                _ => {}
+            }
+            reader.seek(SeekFrom::Start(position))?;
+            if first & 0x80 != 0 {
+                break;
+            }
+        }
+        let stream_info = stream_info.ok_or(INCOMPLETE)?;
+        Self::new(&stream_info, speaker_mask, position)
+    }
+
+    fn new(
+        stream_info: &[u8; STREAM_INFO_LEN as usize],
+        speaker_mask: Option<u32>,
+        data_start: u64,
+    ) -> Result<Self, DecodeError> {
+        // The block sizes, the frame sizes, the packed properties, and an MD5 checksum.
+        let min_block_size = u16::from_be_bytes([stream_info[0], stream_info[1]]);
+        let max_block_size = u16::from_be_bytes([stream_info[2], stream_info[3]]);
+        let packed = stream_info[10..18]
+            .iter()
+            .fold(0, |packed, &byte| packed << 8 | u64::from(byte));
+        let sample_rate = (packed >> 44) as u32;
+        let channel_count = ChannelCount::from((packed >> 41 & 0x7) as u16 + 1);
+        let bits_per_sample = (packed >> 36 & 0x1F) as u32 + 1;
+        let frames = packed & ((1 << 36) - 1);
+
+        if bits_per_sample < 4 {
+            return Err(DecodeError::InvalidData("a sample has fewer than 4 bits"));
+        }
+        let rate = SampleRate::new(sample_rate.into())
+            .ok_or(DecodeError::InvalidData("the sample rate is zero"))?;
+        let channel_layout =
+            speaker_mask.map_or(ChannelLayout::Default, ChannelLayout::SpeakerMask);
+        Ok(Self {
+            spec: SignalSpec::new(channel_layout.to_channel_map(channel_count), rate),
+            sample_rate,
+            bits_per_sample,
+            min_block_size: min_block_size.into(),
+            max_block_size: max_block_size.into(),
+            frames: (frames != 0).then_some(frames),
+            data_start,
+        })
+    }
+}
+
+/// The type that no metadata block can have.
+const FORBIDDEN_TYPE: u8 = 127;
+
+const INCOMPLETE: DecodeError = DecodeError::InvalidData("the file ends before the first frame");
+
+/// Moves the reader to the end of an ID3v2 tag, and returns the position.
+///
+/// The tag is not part of the FLAC format, but some software adds one to the start of a file.
+fn skip_id3_tag(reader: &mut (impl Read + Seek)) -> io::Result<u64> {
+    reader.rewind()?;
+    let mut position = 0;
+    if let Some([b'I', b'D', b'3', _, _, _, size @ ..]) = read_array::<10>(reader)? {
+        // The size has 7 bits per byte.
+        position = 10
+            + size
+                .iter()
+                .fold(0, |size, &byte| size << 7 | u64::from(byte & 0x7F));
+    }
+    reader.seek(SeekFrom::Start(position))
+}
+
+/// Reads the next `N` bytes, or returns `None` if the file ends before that.
+fn read_array<const N: usize>(reader: &mut impl Read) -> io::Result<Option<[u8; N]>> {
+    let mut bytes = [0; N];
+    match reader.read_exact(&mut bytes) {
+        Ok(()) => Ok(Some(bytes)),
+        Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Returns the speaker mask in a Vorbis comment, if there is a valid one.
+fn find_speaker_mask(mut comment: &[u8]) -> Option<u32> {
+    read_string(&mut comment)?; // The name of the encoder.
+    let field_count = read_u32(&mut comment)?;
+    for _ in 0..field_count {
+        let field = read_string(&mut comment)?;
+        let Some(separator) = field.iter().position(|&byte| byte == b'=') else {
+            continue;
+        };
+        let (name, value) = (&field[..separator], &field[separator + 1..]);
+        if name.eq_ignore_ascii_case(SPEAKER_MASK_FIELD.as_bytes()) {
+            let digits = str::from_utf8(value).ok()?;
+            let digits = digits
+                .strip_prefix("0x")
+                .or_else(|| digits.strip_prefix("0X"))?;
+            return u32::from_str_radix(digits, 16).ok();
+        }
+    }
+    None
+}
+
+fn read_string<'a>(bytes: &mut &'a [u8]) -> Option<&'a [u8]> {
+    let len = read_u32(bytes)?;
+    bytes.split_off(..usize::try_from(len).ok()?)
+}
+
+fn read_u32(bytes: &mut &[u8]) -> Option<u32> {
+    let (value, rest) = bytes.split_first_chunk()?;
+    *bytes = rest;
+    Some(u32::from_le_bytes(*value))
+}

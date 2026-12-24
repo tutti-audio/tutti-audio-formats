@@ -3,12 +3,16 @@
 use crate::channel_layout::ChannelLayout;
 use crate::frame_encoder::BLOCK_SIZE;
 
+/// The bytes that every FLAC file starts with.
+pub(crate) const SIGNATURE: &[u8; 4] = b"fLaC";
 /// The metadata block type of the stream information.
-const STREAM_INFO: u8 = 0;
+pub(crate) const STREAM_INFO: u8 = 0;
 /// The metadata block type of a Vorbis comment.
-const VORBIS_COMMENT: u8 = 4;
+pub(crate) const VORBIS_COMMENT: u8 = 4;
 /// The size of the stream information in bytes.
-const STREAM_INFO_LEN: u8 = 34;
+pub(crate) const STREAM_INFO_LEN: u8 = 34;
+/// The name of the Vorbis comment field that stores the speaker mask.
+pub(crate) const SPEAKER_MASK_FIELD: &str = "WAVEFORMATEXTENSIBLE_CHANNEL_MASK";
 /// The name of the software that encoded the file, which a Vorbis comment requires.
 const VENDOR: &str = concat!("tutti-flac ", env!("CARGO_PKG_VERSION"));
 
@@ -68,7 +72,7 @@ pub(crate) fn encode(format: Format, totals: Totals) -> HeaderBytes {
         ChannelLayout::SpeakerMask(mask) => Some(vorbis_comment(mask)),
     };
 
-    let mut header = b"fLaC".to_vec();
+    let mut header = SIGNATURE.to_vec();
     let is_last = if vorbis_comment.is_none() { 0x80 } else { 0 };
     header.extend_from_slice(&[is_last | STREAM_INFO, 0, 0, STREAM_INFO_LEN]);
     // Every block has the same size, except for the last, which is not taken into account.
@@ -93,7 +97,7 @@ pub(crate) fn encode(format: Format, totals: Totals) -> HeaderBytes {
 
 /// Returns a Vorbis comment that contains a speaker mask. Its integers are little-endian.
 fn vorbis_comment(speaker_mask: u32) -> Vec<u8> {
-    let field = format!("WAVEFORMATEXTENSIBLE_CHANNEL_MASK=0x{speaker_mask:X}");
+    let field = format!("{SPEAKER_MASK_FIELD}=0x{speaker_mask:X}");
     let mut contents = Vec::new();
     contents.extend_from_slice(&(VENDOR.len() as u32).to_le_bytes());
     contents.extend_from_slice(VENDOR.as_bytes());

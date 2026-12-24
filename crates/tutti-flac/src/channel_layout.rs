@@ -1,6 +1,6 @@
-//! Conversion of a [`ChannelMap`] to the speaker mask of a FLAC file.
+//! Conversion between a [`ChannelMap`] and the speaker mask of a FLAC file.
 
-use tutti_buffers::{ChannelMap, Speaker};
+use tutti_buffers::{ChannelCount, ChannelMap, Speaker, SpeakerArrangement};
 
 /// The speakers of a speaker mask, indexed by bit (RFC 9639, section 8.6.2).
 const SPEAKERS: [Speaker; 18] = [
@@ -52,6 +52,33 @@ impl ChannelLayout {
         } else {
             Self::SpeakerMask(mask)
         })
+    }
+
+    /// Returns the channel map that the layout represents.
+    pub(crate) fn to_channel_map(self, channel_count: ChannelCount) -> ChannelMap {
+        let mask = match self {
+            Self::Default => channel_count
+                .count()
+                .checked_sub(1)
+                .and_then(|index| DEFAULT_MASKS.get(index).copied())
+                .unwrap_or(0),
+            Self::SpeakerMask(mask) => mask,
+        };
+        if mask == 0 {
+            return ChannelMap::Discrete(channel_count);
+        }
+        let speakers = (0..u32::BITS)
+            .filter(|bit| mask & (1 << bit) != 0)
+            .map(|bit| {
+                SPEAKERS
+                    .get(bit as usize)
+                    .copied()
+                    .unwrap_or(Speaker::Unknown(bit as u16))
+            })
+            .chain(std::iter::repeat(Speaker::Unassigned))
+            .take(channel_count.count());
+        SpeakerArrangement::from_format(speakers)
+            .map_or(ChannelMap::Discrete(channel_count), ChannelMap::Speakers)
     }
 }
 

@@ -3,11 +3,11 @@ name = "tutti-flac"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Encoding of FLAC files in memory"
+description = "Encoding and decoding of FLAC files"
 readme = "README.md"
 license.workspace = true
 repository.workspace = true
-keywords = ["audio", "flac", "lossless", "encoder"]
+keywords = ["audio", "flac", "lossless", "encoder", "decoder"]
 categories = ["multimedia::audio", "multimedia::encoding", "compression"]
 exclude = ["tests/"]
 
