@@ -133,9 +133,15 @@ fn check_parts<S: Sample>(
 
 /// Creates a function that checks a file whose samples are not compressed.
 macro_rules! file_check {
-    ($name:ident, $crate_name:ident, [$($variant:ident),*]) => {
+    ($name:ident, $crate_name:ident, $loops:expr, [$($variant:ident),*]) => {
         /// Checks the parts of `file` and encodes its samples again, if it can be decoded.
         pub fn $name(file: &[u8]) {
+            if let Ok(Some(instrument)) = $crate_name::Instrument::parse(file) {
+                assert!(instrument.base_note.is_none_or(|note| note <= 127));
+                for each in $loops(instrument) {
+                    assert!(each.frames.start < each.frames.end);
+                }
+            }
             let Ok(audio) = $crate_name::decode(file) else {
                 return;
             };
@@ -165,8 +171,21 @@ macro_rules! file_check {
     };
 }
 
-file_check!(check_wav_file, tutti_wav, [U8, I16, I24, I32, F32, F64]);
-file_check!(check_aiff_file, tutti_aiff, [I8, I16, I24, I32, F32, F64]);
+file_check!(
+    check_wav_file,
+    tutti_wav,
+    |instrument: tutti_wav::Instrument| instrument.loops,
+    [U8, I16, I24, I32, F32, F64]
+);
+file_check!(
+    check_aiff_file,
+    tutti_aiff,
+    |instrument: tutti_aiff::Instrument| {
+        let loops = [instrument.sustain_loop, instrument.release_loop];
+        loops.into_iter().flatten()
+    },
+    [I8, I16, I24, I32, F32, F64]
+);
 
 format_checks!(wav, tutti_wav, WavSample, [u8, i16, I24, i32, f32, f64]);
 format_checks!(aiff, tutti_aiff, AiffSample, [i8, i16, I24, i32, f32, f64]);
