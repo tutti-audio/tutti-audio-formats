@@ -1,6 +1,14 @@
 #![doc = include_str!("../README.md")]
 #![cfg_attr(docsrs, feature(doc_cfg))]
+#![no_std]
 #![forbid(unsafe_code)]
+
+extern crate alloc;
+#[cfg(feature = "std")]
+extern crate std;
+
+#[cfg(feature = "std")]
+use std::io;
 
 mod bands;
 mod bit_reader;
@@ -9,13 +17,18 @@ mod checksum;
 mod decoder;
 mod encoder_tag;
 mod file;
+#[cfg(not(any(feature = "std", test)))]
+mod float;
 mod frame_decoder;
 mod frame_index;
 mod header;
 mod huffman;
 mod huffman_codes;
+#[cfg(not(feature = "std"))]
+mod io;
 mod scale_factors;
 mod side_info;
+mod slice_reader;
 mod stereo;
 mod synthesis;
 mod synthesis_window;
@@ -24,3 +37,4 @@ mod transform;
 
 pub use decoder::{DecodeError, Decoder};
 pub use file::decode;
+pub use slice_reader::SliceReader;

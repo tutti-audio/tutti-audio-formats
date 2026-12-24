@@ -1,7 +1,11 @@
 //! The filter that joins the subbands.
 
-use std::f64::consts::PI;
+use alloc::vec;
+use alloc::vec::Vec;
+use core::f64::consts::PI;
 
+#[cfg(not(any(feature = "std", test)))]
+use crate::float::Float;
 use crate::header::GRANULE_LEN;
 use crate::synthesis_window::WINDOW;
 use crate::transform::{SUBBAND_COUNT, SUBBAND_LEN};
@@ -50,10 +54,10 @@ impl SynthesisFilter {
             value as f32 / 65536.0
         };
         Self {
-            window: std::array::from_fn(|part| {
-                std::array::from_fn(|index| coefficient(part * SUBBAND_COUNT + index))
+            window: core::array::from_fn(|part| {
+                core::array::from_fn(|index| coefficient(part * SUBBAND_COUNT + index))
             }),
-            factors: std::array::from_fn(|index| {
+            factors: core::array::from_fn(|index| {
                 let half = 1 << (index + 1).ilog2();
                 let phase = PI * (2 * (index + 1 - half) + 1) as f64 / (4 * half) as f64;
                 (0.5 / phase.cos()) as f32

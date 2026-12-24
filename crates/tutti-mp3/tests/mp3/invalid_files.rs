@@ -1,8 +1,6 @@
 //! Tests of files that are damaged, incomplete, or not supported.
 
-use std::io::Cursor;
-
-use tutti_mp3::{DecodeError, Decoder};
+use tutti_mp3::{DecodeError, Decoder, SliceReader};
 
 use crate::frame::{Format, LONG, Mode, Random, SHORT, update_checksum};
 use crate::{LOW_RATE, STEREO, VARIABLE_RATE, decode, decode_with};
@@ -12,7 +10,7 @@ use crate::{LOW_RATE, STEREO, VARIABLE_RATE, decode, decode_with};
 /// Decoding again returns the same error.
 #[track_caller]
 fn decode_invalid(file: &[u8]) -> (Vec<f32>, DecodeError) {
-    let mut decoder = Decoder::new(Cursor::new(file)).unwrap();
+    let mut decoder = Decoder::new(SliceReader::new(file)).unwrap();
     let (samples, error) = decode_with(&mut decoder, 500);
     let error = error.expect("the file has an error");
     let position = decoder.position();
@@ -44,7 +42,7 @@ fn other_formats() {
         &[0xFF; 1000],
     ] {
         assert!(matches!(
-            Decoder::new(Cursor::new(file)),
+            Decoder::new(SliceReader::new(file)),
             Err(DecodeError::NotMp3)
         ));
     }
@@ -54,7 +52,7 @@ fn other_formats() {
         frame[1] = 0xFD;
     }
     assert!(matches!(
-        Decoder::new(Cursor::new(file)),
+        Decoder::new(SliceReader::new(&file)),
         Err(DecodeError::Unsupported("the file is not Layer III"))
     ));
 }
@@ -77,7 +75,7 @@ fn incomplete_files() {
                 panic!("{error}");
             };
             assert_eq!(found.get() as usize * channel_count, samples.len());
-            let decoder = Decoder::new(Cursor::new(&file[..len])).unwrap();
+            let decoder = Decoder::new(SliceReader::new(&file[..len])).unwrap();
             assert_eq!(decoder.frames(), None);
         }
         assert!(previous_len > expected.len() * 9 / 10);
@@ -151,7 +149,7 @@ fn empty_tag() {
     let expected = decode(STEREO);
     let tag = [&b"APETAGEX"[..], &[0; 24]].concat();
     assert!(matches!(
-        Decoder::new(Cursor::new(&tag)),
+        Decoder::new(SliceReader::new(&tag)),
         Err(DecodeError::NotMp3)
     ));
     assert!(decode(&[&tag, STEREO].concat()) == expected);
@@ -360,7 +358,7 @@ fn random_changes() {
             let index = random.below(file.len() as u32) as usize;
             file[index] = random.below(256) as u8;
         }
-        let Ok(mut decoder) = Decoder::new(Cursor::new(&file)) else {
+        let Ok(mut decoder) = Decoder::new(SliceReader::new(&file)) else {
             continue;
         };
         let frames = decoder.frames();

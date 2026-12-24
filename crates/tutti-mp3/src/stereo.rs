@@ -1,8 +1,10 @@
 //! Conversion of joint stereo to the left and the right channel.
 
-use std::f32::consts::FRAC_1_SQRT_2;
+use core::f32::consts::FRAC_1_SQRT_2;
 
 use crate::bands::Bands;
+#[cfg(not(any(feature = "std", test)))]
+use crate::float::SingleFloat;
 use crate::header::{GRANULE_LEN, Header, Version};
 use crate::scale_factors::ScaleFactors;
 use crate::side_info::Granule;
@@ -91,7 +93,7 @@ fn decode_mid_side(first: &mut [f32], second: &mut [f32]) {
 fn intensity_factors(header: &Header, granule: &Granule, position: u8) -> [f32; 2] {
     if header.version == Version::Mpeg1 {
         // tan(position * pi / 12) is the ratio of the channels.
-        let (sine, cosine) = (f32::from(position) * std::f32::consts::PI / 12.0).sin_cos();
+        let (sine, cosine) = (f32::from(position) * core::f32::consts::PI / 12.0).sin_cos();
         return [sine / (sine + cosine), cosine / (sine + cosine)];
     }
     let base = if granule.scale_factor_sizes & 1 == 0 {

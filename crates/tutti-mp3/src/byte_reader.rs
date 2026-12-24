@@ -1,6 +1,8 @@
 //! Buffered reading of a file.
 
-use std::io::{self, Read, Seek, SeekFrom};
+use alloc::vec::Vec;
+
+use crate::io::{self, Read, Seek, SeekFrom};
 
 /// The minimum number of bytes to read at a time.
 const READ_LEN: usize = 1 << 15;

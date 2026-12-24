@@ -3,6 +3,8 @@
 use crate::bands::{Bands, MIXED_LEN};
 use crate::bit_reader::BitReader;
 use crate::checksum::checksum;
+#[cfg(not(any(feature = "std", test)))]
+use crate::float::Float;
 use crate::header::{GRANULE_LEN, HEADER_LEN, Header};
 use crate::huffman::HuffmanDecoder;
 use crate::scale_factors::ScaleFactors;
@@ -10,6 +12,8 @@ use crate::side_info::{Granule, SideInfo};
 use crate::stereo::decode_stereo;
 use crate::synthesis::{SynthesisFilter, SynthesisHistory};
 use crate::transform::{SUBBAND_COUNT, SUBBAND_LEN, Transform};
+use alloc::boxed::Box;
+use alloc::vec::Vec;
 
 /// The maximum number of bytes of previous frames that a frame can use.
 pub(crate) const MAX_RESERVOIR_LEN: usize = 511;
@@ -53,7 +57,7 @@ impl FrameDecoder {
                 .collect(),
             data: Vec::new(),
             spectra: Box::new([[0.0; GRANULE_LEN]; 2]),
-            channels: std::array::from_fn(|_| Channel {
+            channels: core::array::from_fn(|_| Channel {
                 overlap: Box::new([[0.0; SUBBAND_LEN]; SUBBAND_COUNT]),
                 history: SynthesisHistory::new(),
                 output: Vec::new(),
@@ -245,7 +249,7 @@ impl FrameDecoder {
 
 /// Returns `2^(quarters / 4)`.
 fn exp2_quarters(quarters: i32) -> f32 {
-    const FRACTIONS: [f32; 4] = [1.0, 1.189_207_1, std::f32::consts::SQRT_2, 1.681_792_8];
+    const FRACTIONS: [f32; 4] = [1.0, 1.189_207_1, core::f32::consts::SQRT_2, 1.681_792_8];
     // The exponent is between -98 and 11, so that the bits of the power are its biased exponent.
     let power = f32::from_bits(((quarters.div_euclid(4) + 127) as u32) << 23);
     FRACTIONS[quarters.rem_euclid(4) as usize] * power

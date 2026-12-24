@@ -2,7 +2,7 @@
 
 Decoding of MP3 files (MPEG Audio Layer III), as part of [Tutti](https://github.com/tutti-audio), a Rust audio stack.
 
-- **Any storage:** the decoder reads from any `Read + Seek`.
+- **Any storage:** the decoder reads from any `Read + Seek`, or from memory without `std`.
 - **Streaming:** samples can be decoded in blocks of any size, and the block size does not change the result.
 - **Exact seeking:** decoding from any position returns the same samples as decoding the whole file.
 - **Exact length:** the samples that an encoder added at the start and the end are removed, if the file states their number in the tag of LAME.
@@ -18,6 +18,26 @@ println!("{} at {:?}", audio.frames(), audio.spec());
 ```
 
 Use `Decoder` to decode a file in blocks or from any position. `Decoder::with_reader` creates more decoders for the same file without reading it again, for example to decode its parts on several threads.
+
+## Without `std`
+
+The feature `std` is enabled by default. Without it, the crate needs only `alloc`, and decodes files in memory:
+
+```toml
+tutti-mp3 = { version = "0.1", default-features = false }
+```
+
+```rust,no_run
+use tutti_mp3::{Decoder, SliceReader};
+
+# let file: &[u8] = &[];
+let decoder = Decoder::new(SliceReader::new(file))?;
+# Ok::<(), tutti_mp3::DecodeError>(())
+```
+
+The target needs 64-bit atomic operations, which a dependency uses. Many small microcontrollers, such as the Cortex-M4, do not have them.
+
+The same code also works with `std`, for example if another crate enables the feature. The samples can differ by a rounding error, because the mathematical functions are the ones of `libm`.
 
 ## Supported files
 

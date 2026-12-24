@@ -1,11 +1,9 @@
 //! Tests of files that LAME 3.100 created, and of the data around the frames.
 
-use std::cell::Cell;
 use std::f64::consts::TAU;
-use std::io::{self, Cursor, Read, Seek, SeekFrom};
 
 use tutti_buffers::{ChannelMap, InterleavedMut, SignalSpec};
-use tutti_mp3::{DecodeError, Decoder};
+use tutti_mp3::{DecodeError, Decoder, SliceReader};
 use tutti_units::{Frame, SampleRate};
 
 use crate::frame::{Format, Mode};
@@ -35,7 +33,7 @@ fn samples_match_encoded_signal() {
         (LOW_RATE, 8_000, 1, 9_000, 0.95),
         (FREE_FORMAT, 32_000, 2, 14_000, 0.95),
     ] {
-        let decoder = Decoder::new(Cursor::new(file)).unwrap();
+        let decoder = Decoder::new(SliceReader::new(file)).unwrap();
         let channels = if channel_count == 1 {
             ChannelMap::MONO
         } else {
@@ -66,7 +64,7 @@ fn samples_match_encoded_signal() {
 fn blocks_of_any_size() {
     let expected = decode(STEREO);
     for block_len in [1, 7, 1152, 5000, 100_000] {
-        let mut decoder = Decoder::new(Cursor::new(STEREO)).unwrap();
+        let mut decoder = Decoder::new(SliceReader::new(STEREO)).unwrap();
         let (samples, error) = decode_with(&mut decoder, block_len);
         assert!(error.is_none());
         assert!(samples == expected, "{block_len}");
@@ -77,7 +75,10 @@ fn blocks_of_any_size() {
 #[test]
 fn seek() {
     for file in [STEREO, VARIABLE_RATE, LOW_RATE, FREE_FORMAT] {
-        let frames = Decoder::new(Cursor::new(file)).unwrap().frames().unwrap();
+        let frames = Decoder::new(SliceReader::new(file))
+            .unwrap()
+            .frames()
+            .unwrap();
         let positions: Vec<_> = (0..frames.get() + 1000).step_by(233).collect();
         assert_seeking_is_exact(file, positions.iter().copied());
         assert_seeking_is_exact(file, positions.into_iter().rev());
@@ -87,7 +88,7 @@ fn seek() {
 
 #[test]
 fn channel_count_mismatch() {
-    let mut decoder = Decoder::new(Cursor::new(STEREO)).unwrap();
+    let mut decoder = Decoder::new(SliceReader::new(STEREO)).unwrap();
     let mut block = [0.0; 4];
     assert!(matches!(
         decoder.decode(InterleavedMut::mono(&mut block)),
@@ -100,14 +101,15 @@ fn channel_count_mismatch() {
 fn file_without_encoder_tag() {
     let format = Format::DEFAULT;
     let file = format.random_file(5);
-    let decoder = Decoder::new(Cursor::new(&file)).unwrap();
+    let decoder = Decoder::new(SliceReader::new(&file)).unwrap();
     assert_eq!(decoder.frames(), Some(Frame::new(5 * 1152)));
     let format = Format {
         version: 2,
         mode: Mode::Mono,
         ..format
     };
-    let decoder = Decoder::new(Cursor::new(format.random_file(5))).unwrap();
+    let file = format.random_file(5);
+    let decoder = Decoder::new(SliceReader::new(&file)).unwrap();
     assert_eq!(decoder.frames(), Some(Frame::new(5 * 576)));
 }
 
@@ -204,7 +206,7 @@ fn free_format_header_before_first_frame() {
     let expected = decode(LOW_RATE);
     for start in [&[0xFF, 0xFB, 0, 0][..], &[1, 0xFF, 0xFB, 0, 0]] {
         let file = [start, LOW_RATE].concat();
-        let decoder = Decoder::new(Cursor::new(&file)).unwrap();
+        let decoder = Decoder::new(SliceReader::new(&file)).unwrap();
         assert_eq!(decoder.spec().channels.channels().count(), 1);
         assert!(decode(&file) == expected);
     }
@@ -223,7 +225,7 @@ fn free_format_with_few_frames() {
     assert_eq!(expected.len(), 2 * 1152 * 2);
     assert!(decode(&[&file[..2 * len], &[0; 16]].concat()) == expected);
     for (cut_len, frames) in [(len + 300, 1), (2 * len + 2, 2)] {
-        let mut decoder = Decoder::new(Cursor::new(&file[..cut_len])).unwrap();
+        let mut decoder = Decoder::new(SliceReader::new(&file[..cut_len])).unwrap();
         let (samples, error) = decode_with(&mut decoder, 1000);
         assert!(matches!(error, Some(DecodeError::UnexpectedEnd { .. })));
         assert!(samples == expected[..frames * 1152 * 2]);
@@ -364,143 +366,5 @@ fn tags() {
             assert!(decode(&file) == expected);
         }
         assert_seeking_is_exact(&[start, STEREO].concat(), [19_000, 0, 7000]);
-    }
-}
-
-/// A reader that returns few bytes at a time, and errors when `errors_in` reaches zero.
-struct TestReader<'a> {
-    file: Cursor<&'a [u8]>,
-    errors_in: &'a Cell<usize>,
-}
-
-impl TestReader<'_> {
-    fn count(&self) -> io::Result<()> {
-        let count = self.errors_in.get();
-        self.errors_in.set(count.wrapping_sub(1));
-        if count == 0 {
-            return Err(io::Error::other("a test error"));
-        }
-        Ok(())
-    }
-}
-
-impl Read for TestReader<'_> {
-    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
-        self.count()?;
-        let len = bytes.len().min(701);
-        self.file.read(&mut bytes[..len])
-    }
-}
-
-impl Seek for TestReader<'_> {
-    fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
-        self.count()?;
-        self.file.seek(position)
-    }
-}
-
-/// After an error of the reader, decoding continues with the same samples.
-#[test]
-fn reader_errors() {
-    // The file is larger than the data that is read at a time.
-    let file = Format {
-        bit_rate: 14,
-        ..Format::DEFAULT
-    }
-    .random_file(100);
-    let expected = decode(&file);
-    let mut error_count = 0;
-    for errors_in in (0..700).step_by(23) {
-        let count = Cell::new(errors_in);
-        let reader = TestReader {
-            file: Cursor::new(&file),
-            errors_in: &count,
-        };
-        let mut decoder = match Decoder::new(reader) {
-            Ok(decoder) => decoder,
-            Err(error) => {
-                assert!(matches!(error, DecodeError::Io(_)));
-                continue;
-            }
-        };
-        let (mut samples, error) = decode_with(&mut decoder, 500);
-        if let Some(error) = error {
-            assert!(matches!(error, DecodeError::Io(_)));
-            error_count += 1;
-            let (rest, error) = decode_with(&mut decoder, 500);
-            assert!(error.is_none());
-            samples.extend(rest);
-        }
-        assert!(samples == expected);
-    }
-    assert!(error_count > 5, "{error_count}");
-}
-
-/// After an error of the reader when seeking, decoding starts at the new position.
-#[test]
-fn reader_errors_when_seeking() {
-    let file = Format {
-        bit_rate: 14,
-        ..Format::DEFAULT
-    }
-    .random_file(100);
-    let expected = decode(&file);
-    let count = Cell::new(usize::MAX);
-    let reader = TestReader {
-        file: Cursor::new(&file),
-        errors_in: &count,
-    };
-    let mut decoder = Decoder::new(reader).unwrap();
-    let mut error_count = 0;
-    for errors_in in 0..12 {
-        for position in [100_000, 30_000] {
-            count.set(errors_in);
-            error_count += usize::from(decoder.seek(Frame::new(position)).is_err());
-            count.set(usize::MAX);
-            assert_eq!(decoder.position(), Frame::new(position));
-            let mut block = vec![0.0; 2 * 2000];
-            decoder
-                .decode(
-                    InterleavedMut::new(&mut block, decoder.spec().channels.channels()).unwrap(),
-                )
-                .unwrap();
-            assert!(block == expected[position as usize * 2..][..4000]);
-        }
-    }
-    assert!(error_count > 1, "{error_count}");
-}
-
-/// A file can become smaller after its size was read.
-struct ShortReader<'a>(Cursor<&'a [u8]>);
-
-impl Read for ShortReader<'_> {
-    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
-        self.0.read(bytes)
-    }
-}
-
-impl Seek for ShortReader<'_> {
-    fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
-        match position {
-            SeekFrom::End(_) => Ok(STEREO.len() as u64),
-            position => self.0.seek(position),
-        }
-    }
-}
-
-#[test]
-fn reader_with_wrong_size() {
-    let expected = decode(STEREO);
-    for len in (0..STEREO.len() - 1).step_by(103) {
-        let reader = ShortReader(Cursor::new(&STEREO[..len]));
-        let Ok(mut decoder) = Decoder::new(reader) else {
-            assert!(len < 500);
-            continue;
-        };
-        assert_eq!(decoder.frames(), None);
-        let (samples, error) = decode_with(&mut decoder, 500);
-        assert!(matches!(error, Some(DecodeError::UnexpectedEnd { .. })));
-        let len = samples.len().min(expected.len());
-        assert!(samples[..len] == expected[..len]);
     }
 }

@@ -1,8 +1,7 @@
 //! Tags, which contain descriptions of the audio before or after the frames.
 
-use std::io::{self, Read, Seek};
-
 use crate::byte_reader::ByteReader;
+use crate::io::{self, Read, Seek};
 
 const ID3V2_HEADER_LEN: usize = 10;
 const ID3V1_LEN: usize = 128;

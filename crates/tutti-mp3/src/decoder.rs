@@ -1,8 +1,7 @@
 //! Decoding of a file in blocks.
 
-use std::io::{self, Read, Seek};
-use std::ops::Range;
-use std::sync::Arc;
+use alloc::sync::Arc;
+use core::ops::Range;
 
 use tutti_buffers::{ChannelCount, ChannelMap, InterleavedMut, SignalSpec};
 use tutti_units::{Frame, SampleRate, Samples};
@@ -11,6 +10,7 @@ use crate::byte_reader::ByteReader;
 use crate::frame_decoder::{FrameDecoder, MAX_RESERVOIR_LEN};
 use crate::frame_index::{FrameIndex, IndexError, StartError};
 use crate::header::{GRANULE_LEN, Header};
+use crate::io::{self, Read, Seek};
 
 /// The number of granules that affect the samples of the next one.
 ///
@@ -23,6 +23,7 @@ const PREVIOUS_GRANULES: usize = 2;
 pub enum DecodeError {
     /// Reading the file failed.
     #[error("reading the file failed")]
+    #[cfg(feature = "std")]
     Io(#[from] io::Error),
     /// The file is not an MP3 file.
     #[error("not an MP3 file")]
@@ -52,11 +53,19 @@ pub enum DecodeError {
     },
 }
 
+#[cfg(not(feature = "std"))]
+impl From<io::Error> for DecodeError {
+    fn from(error: io::Error) -> Self {
+        match error {}
+    }
+}
+
 /// Decodes an MP3 file in blocks.
 ///
-/// The decoder reads from any seekable reader, such as a [`File`](std::fs::File) or a
-/// [`Cursor`](io::Cursor). Buffering is not necessary. The decoder starts at the first frame, and
-/// each call to [`decode`](Self::decode) continues after the previous one.
+/// The decoder reads from any seekable reader, such as a [`File`] or a
+/// [`SliceReader`](crate::SliceReader). Without the `std` feature, it only reads from a
+/// [`SliceReader`](crate::SliceReader). Buffering is not necessary. The decoder starts at the first
+/// frame, and each call to [`decode`](Self::decode) continues after the previous one.
 ///
 /// In this documentation, a frame is one sample of each channel. The frames of the MP3 format,
 /// which contain 576 or 1152 of them, are called MP3 frames.
@@ -77,6 +86,8 @@ pub enum DecodeError {
 /// let frames = decoder.decode(InterleavedMut::new(&mut block, channel_count)?)?;
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// [`File`]: https://doc.rust-lang.org/std/fs/struct.File.html
 #[derive(Debug)]
 pub struct Decoder<R> {
     reader: ByteReader<R>,
@@ -146,14 +157,14 @@ impl<R: Read + Seek> Decoder<R> {
     /// Each decoder has its own position, so that several threads can decode parts of a file at the
     /// same time. The samples are the same as when decoding the file with one decoder.
     ///
-    /// `reader` must have its own position. Clones of a [`File`](std::fs::File) share theirs, so open
+    /// `reader` must have its own position. Clones of a [`File`] share theirs, so open
     /// the file again instead. If `reader` contains a different file, the samples are unspecified or
     /// decoding returns an error.
     ///
     /// # Errors
     ///
     /// Returns [`DecodeError::DifferentFile`] if the size of the file is different, or
-    /// [`DecodeError::Io`] if the file cannot be read.
+    /// `DecodeError::Io` if the file cannot be read.
     ///
     /// # Examples
     ///
@@ -192,6 +203,8 @@ impl<R: Read + Seek> Decoder<R> {
     /// })?;
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
+    ///
+    /// [`File`]: https://doc.rust-lang.org/std/fs/struct.File.html
     pub fn with_reader<S: Read + Seek>(&self, reader: S) -> Result<Decoder<S>, DecodeError> {
         let reader = ByteReader::new(reader)?;
         if reader.len() != self.reader.len() {
