@@ -1,4 +1,4 @@
-//! The chunks of a WAV file.
+//! The positions and sizes of the chunks of a WAV file.
 
 use alloc::vec::Vec;
 
@@ -11,21 +11,40 @@ pub(crate) fn is_wav(file: &[u8]) -> bool {
 }
 
 /// The size of a chunk's identifier and size, in bytes.
-const HEADER_LEN: u64 = 8;
+pub(crate) const HEADER_LEN: u64 = 8;
 /// The size of the fields of a `ds64` chunk before its table, in bytes.
 const SIZE_FIELDS_LEN: u64 = 28;
 /// The size of an entry in the table of a `ds64` chunk, in bytes.
 const TABLE_ENTRY_LEN: usize = 12;
 
-/// The reason why the chunks of a file cannot be read.
-pub(crate) enum ChunkError {
-    Truncated { needed: u64 },
+/// An error returned when the chunks of a WAV file cannot be read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum ChunkError {
+    /// The data does not start with `RIFF`, `RF64` or `BW64`, followed by `WAVE`.
+    #[error("not a WAV file")]
+    NotWav,
+    /// The file ends too early.
+    #[error("at least {needed} bytes of the file are needed")]
+    Truncated {
+        /// The minimum number of bytes needed, counted from the start of the file.
+        needed: u64,
+    },
+    /// The file has 64-bit sizes, but does not start with the `ds64` chunk that contains them.
+    #[error("there is no `ds64` chunk at the start of the file")]
     MissingSizeChunk,
-    SizeChunkTooShort { expected: u64, found: u32 },
+    /// The `ds64` chunk is too short for its fields and table.
+    #[error("the `ds64` chunk has {found} bytes, but needs {expected}")]
+    SizeChunkTooShort {
+        /// The size needed, in bytes.
+        expected: u64,
+        /// The size of the chunk, in bytes.
+        found: u32,
+    },
 }
 
 /// A chunk, whose contents may be incomplete.
-pub(crate) struct Chunk {
+pub(crate) struct ChunkRange {
     pub(crate) id: [u8; 4],
     /// The position of the contents in the file, in bytes.
     pub(crate) start: u64,
@@ -33,7 +52,7 @@ pub(crate) struct Chunk {
     pub(crate) len: u64,
 }
 
-impl Chunk {
+impl ChunkRange {
     /// Returns the position of the end of the contents, in bytes.
     pub(crate) fn end(&self) -> u64 {
         self.start.saturating_add(self.len)
@@ -47,6 +66,7 @@ impl Chunk {
 }
 
 /// The 64-bit sizes in a `ds64` chunk.
+#[derive(Clone, Debug)]
 struct LargeSizes {
     file: u64,
     data: u64,
@@ -57,8 +77,9 @@ struct LargeSizes {
 }
 
 /// Reads the chunks at the start of a file.
+#[derive(Clone, Debug)]
 pub(crate) struct ChunkReader<'a> {
-    bytes: &'a [u8],
+    pub(crate) bytes: &'a [u8],
     large_sizes: Option<LargeSizes>,
 }
 
@@ -112,7 +133,7 @@ impl<'a> ChunkReader<'a> {
     }
 
     /// Returns the chunk at `offset`, or `None` if the bytes end before its contents.
-    pub(crate) fn chunk(&self, offset: u64) -> Option<Chunk> {
+    pub(crate) fn chunk(&self, offset: u64) -> Option<ChunkRange> {
         let header: &[u8; HEADER_LEN as usize] = self
             .bytes
             .get(usize::try_from(offset).ok()?..)?
@@ -126,7 +147,7 @@ impl<'a> ChunkReader<'a> {
             let (entry_id, size) = sizes.table.get(index)?;
             (*entry_id == id).then_some(*size)
         });
-        Some(Chunk {
+        Some(ChunkRange {
             id,
             start: offset + HEADER_LEN,
             len,
@@ -142,14 +163,14 @@ impl<'a> ChunkReader<'a> {
     pub(crate) fn find(
         &self,
         mut offset: u64,
-        is_wanted: impl Fn(&Chunk) -> bool,
-    ) -> Result<Option<Chunk>, ChunkError> {
+        is_wanted: impl Fn(&ChunkRange) -> bool,
+    ) -> Result<Option<ChunkRange>, ChunkError> {
         let file_len = self.bytes.len() as u64;
         while offset < file_len {
             let contents_start = offset + HEADER_LEN;
             let chunk = self.chunk(offset);
-            let needed = chunk.as_ref().map_or(contents_start, Chunk::end);
-            offset = chunk.as_ref().map_or(file_len, Chunk::next);
+            let needed = chunk.as_ref().map_or(contents_start, ChunkRange::end);
+            offset = chunk.as_ref().map_or(file_len, ChunkRange::next);
             if chunk.as_ref().is_some_and(&is_wanted) {
                 return Ok(chunk);
             }
@@ -164,7 +185,7 @@ impl<'a> ChunkReader<'a> {
     }
 
     /// Returns the contents of a chunk.
-    pub(crate) fn contents(&self, chunk: &Chunk) -> Result<&'a [u8], ChunkError> {
+    pub(crate) fn contents(&self, chunk: &ChunkRange) -> Result<&'a [u8], ChunkError> {
         self.slice(chunk.start, chunk.len)
     }
 

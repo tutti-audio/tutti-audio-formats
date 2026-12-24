@@ -7,7 +7,7 @@ use core::ops::Range;
 use tutti_units::{Cents, Frame, SampleRate};
 
 use crate::MetadataError;
-use crate::chunk::{Chunk, ChunkError, ChunkReader, is_wav, read_u32};
+use crate::chunk::{ChunkError, ChunkRange, ChunkReader, is_wav, read_u32};
 
 /// The size of the fields of a `smpl` chunk before its loops, in bytes.
 const FIELDS_LEN: u64 = 36;
@@ -59,6 +59,7 @@ pub enum InstrumentError {
 impl From<ChunkError> for InstrumentError {
     fn from(error: ChunkError) -> Self {
         match error {
+            ChunkError::NotWav => Self::NotWav,
             ChunkError::Truncated { needed } => Self::Truncated { needed },
             ChunkError::MissingSizeChunk => Self::MissingSizeChunk,
             ChunkError::SizeChunkTooShort { expected, found } => {
@@ -225,7 +226,7 @@ impl Instrument {
     }
 
     /// Parses a `smpl` chunk.
-    fn parse_chunk(chunks: &ChunkReader<'_>, chunk: &Chunk) -> Result<Self, InstrumentError> {
+    fn parse_chunk(chunks: &ChunkReader<'_>, chunk: &ChunkRange) -> Result<Self, InstrumentError> {
         let check_len = |expected| {
             if chunk.len < expected {
                 return Err(InstrumentError::ChunkTooShort {

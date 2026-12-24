@@ -104,6 +104,7 @@ pub enum HeaderError {
 impl From<ChunkError> for HeaderError {
     fn from(error: ChunkError) -> Self {
         match error {
+            ChunkError::NotWav => Self::NotWav,
             ChunkError::Truncated { needed } => Self::Truncated { needed },
             ChunkError::MissingSizeChunk => Self::MissingSizeChunk,
             ChunkError::SizeChunkTooShort { expected, found } => {

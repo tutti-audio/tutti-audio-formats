@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use tutti_units::{Frame, Samples};
 
 use crate::MetadataError;
-use crate::chunk::{Chunk, ChunkError, ChunkReader, is_wav, read_u32, read_u64, until_null};
+use crate::chunk::{ChunkError, ChunkRange, ChunkReader, is_wav, read_u32, read_u64, until_null};
 use crate::metadata::{check_text, encode_chunk};
 
 /// The size of a cue point, in bytes.
@@ -49,6 +49,7 @@ pub enum MarkerError {
 impl From<ChunkError> for MarkerError {
     fn from(error: ChunkError) -> Self {
         match error {
+            ChunkError::NotWav => Self::NotWav,
             ChunkError::Truncated { needed } => Self::Truncated { needed },
             ChunkError::MissingSizeChunk => Self::MissingSizeChunk,
             ChunkError::SizeChunkTooShort { expected, found } => {
@@ -202,7 +203,7 @@ impl Markers {
             return Err(MarkerError::NotWav);
         }
         let chunks = ChunkReader::new(file)?;
-        let is_wanted = |chunk: &Chunk| match &chunk.id {
+        let is_wanted = |chunk: &ChunkRange| match &chunk.id {
             b"cue " | b"r64m" => true,
             b"LIST" => chunks
                 .slice(chunk.start, 4)

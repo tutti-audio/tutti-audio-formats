@@ -47,6 +47,7 @@ pub enum BroadcastError {
 impl From<ChunkError> for BroadcastError {
     fn from(error: ChunkError) -> Self {
         match error {
+            ChunkError::NotWav => Self::NotWav,
             ChunkError::Truncated { needed } => Self::Truncated { needed },
             ChunkError::MissingSizeChunk => Self::MissingSizeChunk,
             ChunkError::SizeChunkTooShort { expected, found } => {
