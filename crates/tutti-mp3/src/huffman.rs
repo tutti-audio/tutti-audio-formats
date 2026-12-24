@@ -32,24 +32,19 @@ struct CodeTable {
 impl CodeTable {
     fn new(lens: Codes) -> Self {
         let mut codes = Vec::with_capacity(lens.len());
+        let mut short_codes = vec![(0, 0); 1 << TABLE_BITS];
         let mut start = 0u32;
         for &(len, value) in lens {
             codes.push((start, len, value));
+            if u32::from(len) <= TABLE_BITS {
+                let first = (start >> (32 - TABLE_BITS)) as usize;
+                let count = 1 << (TABLE_BITS - u32::from(len));
+                short_codes[first..first + count].fill((len, value));
+            }
             start = start.wrapping_add(1 << (32 - len));
         }
         debug_assert_eq!(start, 0, "the codes are complete");
-        let mut table = Self {
-            short_codes: Vec::new(),
-            codes,
-        };
-        table.short_codes = (0..1u32 << TABLE_BITS)
-            .map(|index| {
-                let (len, value) = table.search(index << (32 - TABLE_BITS));
-                let is_short = u32::from(len) <= TABLE_BITS;
-                if is_short { (len, value) } else { (0, 0) }
-            })
-            .collect();
-        table
+        Self { short_codes, codes }
     }
 
     /// Returns the length and the value of the code at the start of `bits`.
