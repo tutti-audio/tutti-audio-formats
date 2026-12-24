@@ -6,6 +6,7 @@ mod decode_frames;
 mod encoded_header;
 mod limits;
 mod round_trip;
+mod several_decoders;
 
 use tutti_buffers::{
     AudioBuf, ChannelCount, ChannelMap, Interleaved, Origin, PlanesBuf, Sample, SignalSpec,
