@@ -1,13 +1,16 @@
 //! Encoding and decoding of whole files in memory.
 
-use std::io::Cursor;
-
+#[cfg(feature = "std")]
+use alloc::vec;
+use alloc::vec::Vec;
 use tutti_buffers::{
     AnyAudioBuf, AudioBuf, I24, Interleaved, InterleavedMut, Origin, PlanesBuf, Sample,
     SampleFormat,
 };
 
-use crate::{DecodeError, Decoder, EncodeError, Encoder, FlacSample};
+use crate::{DecodeError, Decoder, SliceReader};
+#[cfg(feature = "std")]
+use crate::{EncodeError, Encoder, FlacSample};
 
 /// The number of frames to convert at a time.
 const FRAMES_PER_BLOCK: usize = 4096;
@@ -33,6 +36,7 @@ const MAX_RESERVED_SAMPLES: usize = 1 << 20;
 /// assert!(file.starts_with(b"fLaC"));
 /// # Ok::<(), tutti_flac::EncodeError>(())
 /// ```
+#[cfg(feature = "std")]
 #[expect(
     clippy::missing_panics_doc,
     reason = "each block has the length of its frames, so no `expect` can fail"
@@ -82,7 +86,7 @@ pub fn encode<S: FlacSample>(audio: &AudioBuf<S>) -> Result<Vec<u8>, EncodeError
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub fn decode(file: &[u8]) -> Result<AnyAudioBuf, DecodeError> {
-    let decoder = Decoder::new(Cursor::new(file))?;
+    let decoder = Decoder::new(SliceReader::new(file))?;
     match decoder.sample_format() {
         SampleFormat::I8 => decode_samples::<i8>(decoder).map(Into::into),
         SampleFormat::I16 => decode_samples::<i16>(decoder).map(Into::into),
@@ -92,7 +96,7 @@ pub fn decode(file: &[u8]) -> Result<AnyAudioBuf, DecodeError> {
 }
 
 fn decode_samples<S: Sample>(
-    mut decoder: Decoder<Cursor<&[u8]>>,
+    mut decoder: Decoder<SliceReader<'_>>,
 ) -> Result<AudioBuf<S>, DecodeError> {
     let spec = decoder.spec();
     let channel_count = spec.channels.channels();

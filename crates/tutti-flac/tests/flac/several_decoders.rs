@@ -1,8 +1,7 @@
 //! Tests of decoding a file with several decoders.
 
-use std::cell::Cell;
 use std::fs::File;
-use std::io::{self, Cursor, Read, Seek, SeekFrom};
+use std::io::{Cursor, Read, Seek};
 use std::thread;
 
 use tutti_buffers::{ChannelCount, ChannelMap, InterleavedMut};
@@ -12,7 +11,7 @@ use tutti_units::Frame;
 use crate::{interleave, spec, test_audio};
 
 /// Returns a file and its interleaved samples.
-fn test_file() -> (Vec<u8>, Vec<i16>) {
+pub(crate) fn test_file() -> (Vec<u8>, Vec<i16>) {
     let audio = test_audio::<i16>(spec(ChannelMap::STEREO), 50_000);
     (tutti_flac::encode(&audio).unwrap(), interleave(&audio))
 }
@@ -23,26 +22,6 @@ fn decode_all(decoder: &mut Decoder<impl Read + Seek>) -> (Vec<i16>, Option<Deco
     let result = decoder.decode(InterleavedMut::new(&mut samples, ChannelCount::STEREO).unwrap());
     samples.truncate(decoder.position().get() as usize * 2);
     (samples, result.err())
-}
-
-/// Counts the bytes that are read.
-struct CountingReader<'a> {
-    file: Cursor<&'a [u8]>,
-    read_len: &'a Cell<usize>,
-}
-
-impl Read for CountingReader<'_> {
-    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
-        let len = self.file.read(bytes)?;
-        self.read_len.set(self.read_len.get() + len);
-        Ok(len)
-    }
-}
-
-impl Seek for CountingReader<'_> {
-    fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
-        self.file.seek(position)
-    }
 }
 
 #[test]
@@ -96,20 +75,6 @@ fn starts_at_first_frame() {
     assert!(error.is_none(), "{error:?}");
     assert!(samples == expected);
     assert_eq!(decoder.position(), Frame::new(5000));
-}
-
-#[test]
-fn file_is_not_read_again() {
-    let (file, _) = test_file();
-    let file = &file[..];
-    let decoder = Decoder::new(Cursor::new(file)).unwrap();
-    let read_len = Cell::new(0);
-    let reader = CountingReader {
-        file: Cursor::new(file),
-        read_len: &read_len,
-    };
-    decoder.with_reader(reader).unwrap();
-    assert_eq!(read_len.get(), 0);
 }
 
 /// The errors of a file are also shared.

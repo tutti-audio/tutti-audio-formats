@@ -2,17 +2,12 @@
 
 use crate::channel_layout::ChannelLayout;
 use crate::frame_encoder::BLOCK_SIZE;
+use crate::metadata::{
+    SIGNATURE, SPEAKER_MASK_FIELD, STREAM_INFO, STREAM_INFO_LEN, VORBIS_COMMENT,
+};
+use alloc::format;
+use alloc::vec::Vec;
 
-/// The bytes that every FLAC file starts with.
-pub(crate) const SIGNATURE: &[u8; 4] = b"fLaC";
-/// The metadata block type of the stream information.
-pub(crate) const STREAM_INFO: u8 = 0;
-/// The metadata block type of a Vorbis comment.
-pub(crate) const VORBIS_COMMENT: u8 = 4;
-/// The size of the stream information in bytes.
-pub(crate) const STREAM_INFO_LEN: u8 = 34;
-/// The name of the Vorbis comment field that stores the speaker mask.
-pub(crate) const SPEAKER_MASK_FIELD: &str = "WAVEFORMATEXTENSIBLE_CHANNEL_MASK";
 /// The name of the software that encoded the file, which a Vorbis comment requires.
 const VENDOR: &str = concat!("tutti-flac ", env!("CARGO_PKG_VERSION"));
 

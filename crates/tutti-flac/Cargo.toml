@@ -8,17 +8,22 @@ readme = "README.md"
 license.workspace = true
 repository.workspace = true
 keywords = ["audio", "flac", "lossless", "encoder", "decoder"]
-categories = ["multimedia::audio", "multimedia::encoding", "compression"]
+categories = ["multimedia::audio", "multimedia::encoding", "compression", "no-std"]
 exclude = ["tests/"]
 
 [lints]
 workspace = true
 
+[features]
+default = ["std"]
+# Reading from `std::io`, and encoding, which `flacenc` needs `std` for.
+std = ["dep:flacenc", "dep:md-5"]
+
 [dependencies]
 # The compression of each block of samples.
-flacenc.workspace = true
+flacenc = { workspace = true, optional = true }
 # The checksum of the samples, which is stored in the header.
-md-5.workspace = true
+md-5 = { workspace = true, optional = true }
 # The sample formats, the channel map and the buffers a file is encoded from.
 tutti-buffers.workspace = true
 # `Frame`, `Samples` and `SampleRate`.
@@ -27,6 +32,7 @@ thiserror.workspace = true
 
 [dev-dependencies]
 claxon.workspace = true
+md-5.workspace = true
 
 [package.metadata.docs.rs]
 all-features = true

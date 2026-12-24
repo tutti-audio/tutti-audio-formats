@@ -1,5 +1,6 @@
 //! Compression of blocks of samples as FLAC frames, using `flacenc`.
 
+use alloc::vec::Vec;
 use flacenc::bitsink::ByteSink;
 use flacenc::component::{BitRepr, Frame, FrameHeader, FrameOffset, StreamInfo};
 use flacenc::config;

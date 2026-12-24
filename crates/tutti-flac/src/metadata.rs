@@ -1,13 +1,23 @@
 //! Parsing of the metadata before the first frame of a FLAC file (RFC 9639, section 8).
 
-use std::io::{self, Read, Seek, SeekFrom};
-
 use tutti_buffers::{ChannelCount, SignalSpec};
 use tutti_units::SampleRate;
 
 use crate::DecodeError;
+use crate::byte_reader::ByteReader;
 use crate::channel_layout::ChannelLayout;
-use crate::header::{SIGNATURE, SPEAKER_MASK_FIELD, STREAM_INFO, STREAM_INFO_LEN, VORBIS_COMMENT};
+use crate::io::{self, Read, Seek};
+
+/// The bytes that every FLAC file starts with.
+pub(crate) const SIGNATURE: &[u8; 4] = b"fLaC";
+/// The metadata block type of the stream information.
+pub(crate) const STREAM_INFO: u8 = 0;
+/// The metadata block type of a Vorbis comment.
+pub(crate) const VORBIS_COMMENT: u8 = 4;
+/// The size of the stream information in bytes.
+pub(crate) const STREAM_INFO_LEN: u8 = 34;
+/// The name of the Vorbis comment field that stores the speaker mask.
+pub(crate) const SPEAKER_MASK_FIELD: &str = "WAVEFORMATEXTENSIBLE_CHANNEL_MASK";
 
 /// The properties of a file.
 #[derive(Clone, Copy, Debug)]
@@ -28,7 +38,7 @@ pub(crate) struct Metadata {
 
 impl Metadata {
     /// Reads the metadata from the start of a file.
-    pub(crate) fn read(reader: &mut (impl Read + Seek)) -> Result<Self, DecodeError> {
+    pub(crate) fn read(reader: &mut ByteReader<impl Read + Seek>) -> Result<Self, DecodeError> {
         let mut position = skip_id3_tag(reader)?;
         if read_array(reader)? != Some(*SIGNATURE) {
             return Err(DecodeError::NotFlac);
@@ -54,13 +64,13 @@ impl Metadata {
                     return Err(DecodeError::InvalidData("a metadata block is not allowed"));
                 }
                 VORBIS_COMMENT if speaker_mask.is_none() => {
-                    let mut contents = Vec::new();
-                    reader.by_ref().take(len).read_to_end(&mut contents)?;
-                    speaker_mask = find_speaker_mask(&contents);
+                    let len = len as usize;
+                    let contents = reader.fill(len)?;
+                    speaker_mask = find_speaker_mask(contents.get(..len).unwrap_or(contents));
                 }
                 _ => {}
             }
-            reader.seek(SeekFrom::Start(position))?;
+            reader.seek(position)?;
             if first & 0x80 != 0 {
                 break;
             }
@@ -112,8 +122,7 @@ const INCOMPLETE: DecodeError = DecodeError::InvalidData("the file ends before t
 /// Moves the reader to the end of an ID3v2 tag, and returns the position.
 ///
 /// The tag is not part of the FLAC format, but some software adds one to the start of a file.
-fn skip_id3_tag(reader: &mut (impl Read + Seek)) -> io::Result<u64> {
-    reader.rewind()?;
+fn skip_id3_tag(reader: &mut ByteReader<impl Read + Seek>) -> io::Result<u64> {
     let mut position = 0;
     if let Some([b'I', b'D', b'3', _, _, _, size @ ..]) = read_array::<10>(reader)? {
         // The size has 7 bits per byte.
@@ -122,17 +131,19 @@ fn skip_id3_tag(reader: &mut (impl Read + Seek)) -> io::Result<u64> {
                 .iter()
                 .fold(0, |size, &byte| size << 7 | u64::from(byte & 0x7F));
     }
-    reader.seek(SeekFrom::Start(position))
+    reader.seek(position)?;
+    Ok(position)
 }
 
 /// Reads the next `N` bytes, or returns `None` if the file ends before that.
-fn read_array<const N: usize>(reader: &mut impl Read) -> io::Result<Option<[u8; N]>> {
-    let mut bytes = [0; N];
-    match reader.read_exact(&mut bytes) {
-        Ok(()) => Ok(Some(bytes)),
-        Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => Ok(None),
-        Err(error) => Err(error),
+fn read_array<const N: usize>(
+    reader: &mut ByteReader<impl Read + Seek>,
+) -> io::Result<Option<[u8; N]>> {
+    let bytes = reader.fill(N)?.first_chunk().copied();
+    if bytes.is_some() {
+        reader.consume(N);
     }
+    Ok(bytes)
 }
 
 /// Returns the speaker mask in a Vorbis comment, if there is a valid one.

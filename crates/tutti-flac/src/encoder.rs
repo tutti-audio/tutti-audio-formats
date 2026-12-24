@@ -1,5 +1,6 @@
 //! Encoding of samples as the bytes of a FLAC file.
 
+use alloc::vec::Vec;
 use md5::{Digest, Md5};
 use tutti_buffers::{ChannelCount, Interleaved, SignalSpec};
 use tutti_units::{Frame, SampleRate, Samples};
@@ -241,7 +242,7 @@ impl<S: FlacSample> Encoder<S> {
     }
 
     fn encode_pending(&mut self, buf: &mut Vec<u8>) {
-        let mut pending = std::mem::take(&mut self.pending);
+        let mut pending = core::mem::take(&mut self.pending);
         self.encode_block(&pending, buf);
         pending.clear();
         self.pending = pending;

@@ -3,7 +3,7 @@
 Encoding and decoding of [FLAC](https://xiph.org/flac/) files, as part of [Tutti](https://github.com/tutti-audio), a Rust audio stack.
 
 - **Lossless:** a decoder returns the exact samples that were encoded. A signal that a FLAC file cannot represent is an error, and samples are never converted.
-- **Any storage:** the encoder writes to byte buffers, and the decoder reads from any `Read + Seek`.
+- **Any storage:** the encoder writes to byte buffers, and the decoder reads from any `Read + Seek`, or from memory without `std`.
 - **Streaming:** samples can be encoded and decoded in blocks of any size, and the block size does not change the result.
 - **Exact seeking:** decoding from any position returns the same samples as decoding the whole file.
 
@@ -20,6 +20,26 @@ assert_eq!(tutti_flac::decode(&file)?, audio.into());
 ```
 
 Use `Encoder` to encode a file in blocks or to choose a `CompressionLevel`, and `Decoder` to decode a file in blocks or from any position. `Decoder::with_reader` creates more decoders for the same file, for example to decode its parts on several threads.
+
+## Without `std`
+
+The feature `std` is enabled by default. Without it, the crate needs only `alloc`, and decodes files in memory. Encoding needs `std`:
+
+```toml
+tutti-flac = { version = "0.1", default-features = false }
+```
+
+```rust,no_run
+use tutti_flac::{Decoder, SliceReader};
+
+# let file: &[u8] = &[];
+let decoder = Decoder::new(SliceReader::new(file))?;
+# Ok::<(), tutti_flac::DecodeError>(())
+```
+
+The target needs 64-bit atomic operations, which a dependency uses. Many small microcontrollers, such as the Cortex-M4, do not have them.
+
+The same code also works with `std`, for example if another crate enables the feature.
 
 ## Supported files
 
