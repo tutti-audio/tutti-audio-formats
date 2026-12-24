@@ -8,7 +8,7 @@ use tutti_units::Frame;
 use tutti_vorbis::{DecodeError, Decoder};
 
 use crate::ogg::{Options, Stream};
-use crate::{STEREO, decode, decode_with};
+use crate::{MONO, STEREO, decode, decode_with};
 
 /// A reader that fails once it reaches a position.
 struct FailingReader<'a> {
@@ -30,6 +30,34 @@ impl Seek for FailingReader<'_> {
     fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
         self.file.seek(position)
     }
+}
+
+/// After an error of the reader, the next part can be opened with another call.
+#[test]
+fn reader_error_in_next_part() {
+    let mut second = Stream::from_file(STEREO);
+    second.repeat(20);
+    let second = second.to_file(Options::default());
+    let expected = decode(&second);
+    let limit = Cell::new(u64::MAX);
+    let mut decoder = Decoder::new(FailingReader {
+        file: Cursor::new([MONO, &second].concat()),
+        limit: &limit,
+    })
+    .unwrap();
+    decoder.seek(Frame::new(3000)).unwrap();
+    // The errors are at the first page, in the headers and in the audio.
+    for error_position in [0, MONO.len() as u64 + 1000, 150_000] {
+        limit.set(error_position);
+        assert!(matches!(decoder.next_part(), Err(DecodeError::Io(_))));
+        assert_eq!(decoder.position(), Frame::new(3000));
+    }
+    limit.set(u64::MAX);
+    let mut block = [0.0; 10];
+    decoder.decode(InterleavedMut::mono(&mut block)).unwrap();
+    assert!(block == decode(MONO)[3000..3010]);
+    assert!(decoder.next_part().unwrap());
+    assert!(decode_with(&mut decoder, 10_000).0 == expected);
 }
 
 /// After an error of the reader, decoding and seeking continue.

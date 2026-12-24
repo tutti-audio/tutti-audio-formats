@@ -80,4 +80,8 @@ fuzz_target!(|file: &[u8]| {
         check_decoder::<Decoder<_>>(&repaired);
         check_comments(&repaired);
     }
+    // Few changes create another part.
+    if repaired.first().is_some_and(|&byte| byte == b'O') && file.len().is_multiple_of(4) {
+        check_decoder::<Decoder<_>>(&[&repaired[..], &repaired].concat());
+    }
 });

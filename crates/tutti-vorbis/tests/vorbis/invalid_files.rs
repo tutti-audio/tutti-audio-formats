@@ -139,48 +139,12 @@ fn wrong_position() {
     }
 }
 
-/// Several streams, which follow each other or alternate, also if they are not told apart.
+/// Two streams whose pages alternate.
 #[test]
-fn several_streams() {
+fn alternating_streams() {
     let first = file_with_pages();
     let expected = decode(&first);
-    // The same stream without the flag that marks its last page.
-    let mut endless = first.clone();
-    let last_page = &mut endless[page_ranges(&first).pop().unwrap()];
-    last_page[5] &= !4;
-    update_checksum(last_page);
-
-    let stream = Stream::from_file(MONO);
-    let mut short = stream.clone();
-    short.packets.truncate(20);
-    let mut long = stream.clone();
-    long.repeat(3);
-    let other = Stream::from_file(STEREO);
-    for second in [&stream, &short, &long, &other] {
-        for serial in [7, 8] {
-            let second = second.to_file(Options {
-                serial,
-                ..Options::default()
-            });
-            for first in [&first, &endless] {
-                let file = [&first[..], &second].concat();
-                // The end of the file may be missing.
-                for file in [&file[..], &file[..file.len() - 1]] {
-                    let error = decode_error(file, &expected);
-                    assert!(
-                        matches!(
-                            error,
-                            DecodeError::Unsupported("the file has more than one stream")
-                                | DecodeError::InvalidData("a page has the wrong position")
-                        ),
-                        "{error}"
-                    );
-                }
-            }
-        }
-    }
-
-    let second = other.to_file(Options {
+    let second = Stream::from_file(STEREO).to_file(Options {
         serial: 8,
         ..Options::default()
     });
@@ -192,6 +156,16 @@ fn several_streams() {
         &second[second_page..],
     ];
     let error = decode_error(&file.concat(), &expected);
+    assert!(matches!(error, DecodeError::Unsupported(_)));
+}
+
+/// A page after the last one, which does not start a stream.
+#[test]
+fn page_after_end() {
+    let file = file_with_pages();
+    let expected = decode(&file);
+    let page = page_ranges(&file)[2].clone();
+    let error = decode_error(&[&file[..], &file[page]].concat(), &expected);
     assert!(matches!(error, DecodeError::Unsupported(_)));
 }
 

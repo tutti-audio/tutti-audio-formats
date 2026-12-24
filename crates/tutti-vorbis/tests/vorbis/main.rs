@@ -6,6 +6,7 @@ mod decode_packets;
 mod encode;
 mod invalid_files;
 mod ogg;
+mod parts;
 mod pictures;
 #[cfg(feature = "std")]
 mod readers;
@@ -21,6 +22,8 @@ use tutti_vorbis::{DecodeError, Decoder, SliceReader};
 
 const MONO: &[u8] = include_bytes!("../data/mono.ogg");
 const STEREO: &[u8] = include_bytes!("../data/stereo.ogg");
+/// Encoded by libvorbis through FFmpeg 8, with a title, an artist and another field.
+const COMMENTS: &[u8] = include_bytes!("../data/comments.ogg");
 const SURROUND: &[u8] = include_bytes!("../data/surround.ogg");
 
 /// Decodes a file, and returns the interleaved samples and the error at the end.

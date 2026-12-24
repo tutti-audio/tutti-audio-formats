@@ -31,7 +31,7 @@ let file = tutti_vorbis::encode(&audio, Quality::default())?;
 
 It needs all samples at the same time. `EncoderOptions` also stores comments, such as the title and artist, and `Decoder::comment_header` returns those of a file. A comment can also contain a picture, such as the cover of an album.
 
-Use `Decoder` to decode a file in blocks or from any position. `Decoder::with_reader` creates more decoders for the same file without reading it again, for example to decode its parts on several threads.
+Use `Decoder` to decode a file in blocks or from any position. `Decoder::with_reader` creates more decoders for the same file without reading it again, for example to decode it on several threads.
 
 ## Without `std`
 
@@ -57,9 +57,11 @@ The same code also works with `std`, for example if another crate enables the fe
 - **Channel maps:** the speakers that the specification defines for 1 to 8 channels. Files with more channels have the map `ChannelMap::Discrete`.
 - **Features:** all features of Vorbis I, including both floor types and all three residue types.
 
-**Not supported:** encoding a file in blocks, and decoding files with several streams, which follow each other or alternate. They return an error.
+- **Several parts:** files that were appended to each other, also with different channel maps and sample rates. `Decoder::next_part` moves to the next one.
 
-Opening a file reads all of it, because a page can only be checked with the ones before it. The encoder and the decoder are part of this crate and are written in Rust without `unsafe` code.
+**Not supported:** encoding a file in blocks, and decoding files with several streams that alternate, such as audio with video. They return an error.
+
+Opening a file reads the whole first part, because a page can only be checked with the ones before it. The encoder and the decoder are part of this crate and are written in Rust without `unsafe` code.
 
 ## Specification
 

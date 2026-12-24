@@ -10,7 +10,7 @@ use crate::channel_layout::channel_map;
 use crate::comment_header::{self, CommentHeader};
 use crate::io::{self, Read, Seek};
 use crate::packet_decoder::PacketDecoder;
-use crate::packet_reader::{PacketPosition, PacketReader, ReadError};
+use crate::packet_reader::{PacketReader, ReadError};
 use crate::setup::{Identification, Setup};
 use crate::stream_index::{StreamError, StreamIndex};
 
@@ -34,7 +34,13 @@ pub enum DecodeError {
     /// The reader of [`Decoder::with_reader`] contains a different file.
     #[error("the file has a different size")]
     DifferentFile,
-    /// The end of the file is missing.
+    /// This part of the file ends, and another one follows.
+    ///
+    /// Use [`Decoder::next_part`] to decode it. The next part can have a different channel map and
+    /// sample rate.
+    #[error("the part of the file ends, and another one follows")]
+    PartEnd,
+    /// The end of the file or of a part of it is missing.
     #[error("the end of the file is missing after frame {}", found.get())]
     UnexpectedEnd {
         /// The number of frames that could be decoded.
@@ -48,6 +54,18 @@ pub enum DecodeError {
         /// The channel count of the block.
         found: ChannelCount,
     },
+}
+
+impl DecodeError {
+    /// Returns whether reading the file failed, and not the decoding of its contents.
+    fn is_reader_failure(&self) -> bool {
+        #[cfg(feature = "std")]
+        let is_reader_failure = matches!(self, Self::Io(_));
+        // Reading from memory does not fail.
+        #[cfg(not(feature = "std"))]
+        let is_reader_failure = false;
+        is_reader_failure
+    }
 }
 
 #[cfg(not(feature = "std"))]
@@ -96,12 +114,15 @@ pub struct Decoder<R> {
     /// Whether the reader is not at `position`, because seeking or decoding failed, or because the
     /// comments were read.
     needs_seek: bool,
+    /// The position in the file of the next part.
+    next_stream: Option<u64>,
 }
 
 impl<R: Read + Seek> Decoder<R> {
     /// Creates a decoder for the file in `reader`.
     ///
-    /// This reads the whole file to check it, but does not decode the audio.
+    /// This reads the file to check it, but does not decode the audio. A file can have several parts,
+    /// and the decoder starts with the first one. See [`next_part`](Self::next_part).
     ///
     /// # Errors
     ///
@@ -110,38 +131,27 @@ impl<R: Read + Seek> Decoder<R> {
     /// returned when decoding it.
     pub fn new(reader: R) -> Result<Self, DecodeError> {
         let mut reader = PacketReader::new(reader)?;
-        let identification = match reader.next_packet() {
-            Ok(_) => Identification::parse(reader.packet()).ok_or(DecodeError::NotVorbis)??,
-            Err(ReadError::Io(error)) => return Err(error.into()),
-            Err(_) => return Err(DecodeError::NotVorbis),
-        };
-        let spec = SignalSpec::new(
-            channel_map(identification.channel_count),
-            SampleRate::new(identification.sample_rate.into())
-                .ok_or(DecodeError::InvalidData("the sample rate is zero"))?,
-        );
-        read_header(&mut reader)?;
-        if !reader.packet().starts_with(comment_header::START) {
-            return Err(DecodeError::InvalidData("the comments are missing"));
-        }
-        read_header(&mut reader)?;
-        let setup = Setup::parse(reader.packet(), &identification)?;
-        let packet_decoder = PacketDecoder::new(&identification, setup);
-        let index = StreamIndex::new(&mut reader, &packet_decoder)?;
-        Ok(Self {
+        let stream = Stream::open(&mut reader)?;
+        Ok(Self::with_stream(reader, stream))
+    }
+
+    /// Creates a decoder that starts at the first frame of a stream.
+    fn with_stream(reader: PacketReader<R>, stream: Stream) -> Self {
+        Self {
             reader,
-            packet_decoder,
-            spec,
-            index: Arc::new(index),
+            packet_decoder: stream.packet_decoder,
+            spec: stream.spec,
+            next_stream: stream.index.next_stream,
+            index: Arc::new(stream.index),
             pending: 0..0,
             next_start: 0,
             position: 0,
             needs_seek: true,
-        })
+        }
     }
 
-    /// Creates another decoder for the same file, which reads from `reader` and starts at the first
-    /// frame.
+    /// Creates another decoder for the same part of the same file, which reads from `reader` and
+    /// starts at the first frame.
     ///
     /// The file is not read again to check it, and the results are shared.
     ///
@@ -206,6 +216,7 @@ impl<R: Read + Seek> Decoder<R> {
             packet_decoder: self.packet_decoder.with_same_setup(),
             spec: self.spec,
             index: Arc::clone(&self.index),
+            next_stream: self.index.next_stream,
             pending: 0..0,
             next_start: 0,
             position: 0,
@@ -213,13 +224,14 @@ impl<R: Read + Seek> Decoder<R> {
         })
     }
 
-    /// Returns the channel map and the sample rate of the file.
+    /// Returns the channel map and the sample rate of this part of the file.
     #[must_use]
     pub fn spec(&self) -> SignalSpec {
         self.spec
     }
 
-    /// Returns the number of frames in the file, or `None` if the file is not complete or invalid.
+    /// Returns the number of frames in this part of the file, or `None` if it is not complete or
+    /// invalid.
     #[must_use]
     pub fn frames(&self) -> Option<Frame> {
         self.index.error.is_none().then(|| self.available_frames())
@@ -238,7 +250,8 @@ impl<R: Read + Seek> Decoder<R> {
 
     /// Decodes the next frames into `block`, and returns the number of frames.
     ///
-    /// The returned number is only less than the length of `block` at the end of the file. The
+    /// The returned number is only less than the length of `block` at the end of the file. At the end
+    /// of a part that another one follows, this method returns [`DecodeError::PartEnd`] instead. The
     /// remaining samples in `block` are then unchanged. The samples can be outside the range from
     /// -1 to 1, and those of an invalid file can be infinite or NaN.
     ///
@@ -306,6 +319,90 @@ impl<R: Read + Seek> Decoder<R> {
         Ok(())
     }
 
+    /// Moves the decoder to the first frame of the next part of the file, and returns `false` if there
+    /// is none.
+    ///
+    /// Ogg files can be joined by appending one to another, and internet radio stations start a new
+    /// part with each song. Each part has its own channel map, sample rate, number of frames and
+    /// comments, and positions count from its start. This method can be called at any position. It
+    /// reads the next part to check it, also if this one is invalid or incomplete.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [`new`](Self::new). The decoder is then still in the same part, at
+    /// the same position. The next call continues with the next stream whose first page is valid, and
+    /// so skips one that has a different format. If the file could not be read, the next call tries the same part again.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use std::fs::File;
+    ///
+    /// use tutti_buffers::InterleavedMut;
+    /// use tutti_vorbis::{DecodeError, Decoder};
+    ///
+    /// let mut decoder = Decoder::new(File::open("music.ogg")?)?;
+    /// loop {
+    ///     let channel_count = decoder.spec().channels.channels();
+    ///     let mut block = vec![0.0; 1024 * channel_count.count()];
+    ///     let start = decoder.position().get();
+    ///     let result = decoder.decode(InterleavedMut::new(&mut block, channel_count)?);
+    ///     // There can be frames before the end of the part.
+    ///     let frames = decoder.position().get() - start;
+    ///     println!("{frames} frames with {:?}", decoder.spec());
+    ///     match result {
+    ///         Ok(_) if frames == 0 => break,
+    ///         Ok(_) => {}
+    ///         Err(DecodeError::PartEnd) => _ = decoder.next_part()?,
+    ///         Err(error) => return Err(error.into()),
+    ///     }
+    /// }
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn next_part(&mut self) -> Result<bool, DecodeError> {
+        let Some(start) = self.next_stream else {
+            return Ok(false);
+        };
+        let previous = self.reader.stream();
+        self.needs_seek = true;
+        self.pending = 0..0;
+        let stream = self
+            .reader
+            .select_stream((start, None))
+            .map_err(DecodeError::from)
+            .and_then(|()| Stream::open(&mut self.reader));
+        match stream {
+            Ok(stream) => {
+                self.packet_decoder = stream.packet_decoder;
+                self.spec = stream.spec;
+                self.next_stream = stream.index.next_stream;
+                self.index = Arc::new(stream.index);
+                self.next_start = 0;
+                self.position = 0;
+                Ok(true)
+            }
+            Err(error) => {
+                // After a failure of the reader, the same part is tried again.
+                let next_stream = if error.is_reader_failure() {
+                    Ok(Some(start))
+                } else {
+                    self.find_stream_after(start)
+                };
+                // If this fails, the reader is moved again when decoding.
+                _ = self.reader.select_stream(previous);
+                self.next_stream = next_stream?;
+                Err(error)
+            }
+        }
+    }
+
+    /// Returns the position of the stream after the one whose first page is at `start`.
+    fn find_stream_after(&mut self, start: u64) -> io::Result<Option<u64>> {
+        self.reader.select_stream((start, None))?;
+        self.reader.skip_page()?;
+        self.reader.find_stream()
+    }
+
     /// Reads the comments, which describe the audio, for example with its title and artist.
     ///
     /// The next call of [`decode`](Self::decode) continues at the same [`position`](Self::position).
@@ -320,7 +417,7 @@ impl<R: Read + Seek> Decoder<R> {
     pub fn comment_header(&mut self) -> Result<CommentHeader, DecodeError> {
         // The reader is then not at the next frame.
         self.needs_seek = true;
-        self.reader.seek(PacketPosition::default())?;
+        self.reader.seek(self.reader.start())?;
         read_header(&mut self.reader)?;
         read_header(&mut self.reader)?;
         CommentHeader::parse(self.reader.packet())
@@ -347,6 +444,7 @@ impl<R: Read + Seek> Decoder<R> {
         if self.position >= self.available_frames().get() {
             return match self.index.error {
                 Some(error) => Err(error.into_decode_error(self.available_frames())),
+                None if self.next_stream.is_some() => Err(DecodeError::PartEnd),
                 None => Ok(false),
             };
         }
@@ -381,6 +479,42 @@ impl<R: Read + Seek> Decoder<R> {
         self.packet_decoder
             .decode(self.reader.packet())
             .map_err(DecodeError::InvalidData)
+    }
+}
+
+/// The information about a stream that is necessary to decode it.
+struct Stream {
+    packet_decoder: PacketDecoder,
+    spec: SignalSpec,
+    index: StreamIndex,
+}
+
+impl Stream {
+    /// Reads the stream from the position of `reader`, which is at the start of it.
+    fn open<R: Read + Seek>(reader: &mut PacketReader<R>) -> Result<Self, DecodeError> {
+        let identification = match reader.next_packet() {
+            Ok(_) => Identification::parse(reader.packet()).ok_or(DecodeError::NotVorbis)??,
+            Err(ReadError::Io(error)) => return Err(error.into()),
+            Err(_) => return Err(DecodeError::NotVorbis),
+        };
+        let spec = SignalSpec::new(
+            channel_map(identification.channel_count),
+            SampleRate::new(identification.sample_rate.into())
+                .ok_or(DecodeError::InvalidData("the sample rate is zero"))?,
+        );
+        read_header(reader)?;
+        if !reader.packet().starts_with(comment_header::START) {
+            return Err(DecodeError::InvalidData("the comments are missing"));
+        }
+        read_header(reader)?;
+        let setup = Setup::parse(reader.packet(), &identification)?;
+        let packet_decoder = PacketDecoder::new(&identification, setup);
+        let index = StreamIndex::new(reader, &packet_decoder)?;
+        Ok(Self {
+            packet_decoder,
+            spec,
+            index,
+        })
     }
 }
 

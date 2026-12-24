@@ -107,6 +107,11 @@ impl Page {
         matches!(bytes, [b'O', b'g', b'g', b'S', 0, 0..8, ..])
     }
 
+    /// Returns whether `bytes` are probably the start of the first page of a stream.
+    pub(crate) fn is_stream_start(bytes: &[u8]) -> bool {
+        Self::is_start(bytes) && bytes[5] & FIRST_PAGE != 0
+    }
+
     /// Returns the number of packets that end in the page.
     pub(crate) fn packet_count(&self) -> usize {
         self.segments
