@@ -439,23 +439,74 @@ fn height_at(start: (usize, i32), end: (usize, i32), position: usize) -> i32 {
 
 /// Multiplies the elements of `spectrum` from `start` to before `end` by a line in decibels
 /// (section 9.2.7).
+///
+/// The specification adds the slope and an error in each step. The height is the same as the exact
+/// one rounded towards the start, which does not depend on the previous element.
 fn multiply_line(start: (usize, i32), end: (usize, i32), spectrum: &mut [f32]) {
-    let width = (end.0 - start.0) as i32;
+    /// The number of fractional bits of a height. The error of `slope` stays below the smallest
+    /// distance to the next integer for any width of less than 2^16.
+    const FRACTION_BITS: u32 = 32;
+    let width = (end.0 - start.0) as u64;
     let difference = end.1 - start.1;
-    let base_step = difference / width;
-    let long_step = base_step + if difference < 0 { -1 } else { 1 };
-    let remainder = difference.abs() - base_step.abs() * width;
-    let mut height = start.1;
-    let mut error = 0;
+    let slope = (u64::from(difference.unsigned_abs()) << FRACTION_BITS).div_ceil(width);
     let range = start.0.min(spectrum.len())..end.0.min(spectrum.len());
+    let first = start.1 as usize;
+    let mut offset = 0;
     for element in &mut spectrum[range] {
-        *element *= DECIBELS[height as usize];
-        error += remainder;
-        height += if error >= width {
-            error -= width;
-            long_step
+        let distance = (offset >> FRACTION_BITS) as usize;
+        let height = if difference < 0 {
+            first.wrapping_sub(distance)
         } else {
-            base_step
+            first + distance
         };
+        // The heights are between those of the two points.
+        *element *= DECIBELS[height & 0xFF];
+        offset += slope;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Returns the heights of a line as the specification calculates them (section 9.2.7).
+    fn line(start: (usize, i32), end: (usize, i32)) -> Vec<i32> {
+        let width = (end.0 - start.0) as i32;
+        let difference = end.1 - start.1;
+        let base = difference / width;
+        let step = if difference < 0 { base - 1 } else { base + 1 };
+        let remainder = difference.abs() - base.abs() * width;
+        let (mut height, mut error) = (start.1, 0);
+        let mut heights = vec![height];
+        for _ in 1..width {
+            error += remainder;
+            if error >= width {
+                error -= width;
+                height += step;
+            } else {
+                height += base;
+            }
+            heights.push(height);
+        }
+        heights
+    }
+
+    #[test]
+    fn lines() {
+        let widths = (1..300).chain([511, 512, 1000, 4095, 4096, 8191, 32_767, 32_768]);
+        for width in widths {
+            for (first, last) in [(0, 255), (255, 0), (3, 3), (17, 18), (200, 77), (9, 250)] {
+                let (start, end) = ((5, first), (5 + width, last));
+                let mut spectrum = vec![1.0; 5 + width + 1];
+                multiply_line(start, end, &mut spectrum);
+                let expected = line(start, end);
+                let expected = expected.iter().map(|&height| DECIBELS[height as usize]);
+                assert!(
+                    spectrum[5..5 + width].iter().copied().eq(expected),
+                    "{start:?} {end:?}"
+                );
+                assert_eq!((spectrum[4], spectrum[5 + width]), (1.0, 1.0));
+            }
+        }
     }
 }
