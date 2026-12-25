@@ -2,6 +2,7 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
+#[cfg(feature = "std")]
 use std::io::{Seek, Write};
 
 use tutti_buffers::{AudioBuf, SignalSpec};
@@ -11,8 +12,10 @@ use crate::picture::URI_MEDIA_TYPE;
 use crate::vorbis_comment::is_valid_name;
 use crate::{
     CommentField, CompressionLevel, EncodeError, Encoder, FlacSample, Picture, PictureKind,
-    PictureSource, SpecError, WriteError, Writer,
+    PictureSource, SpecError,
 };
+#[cfg(feature = "std")]
+use crate::{WriteError, Writer};
 
 /// The maximum size of the contents of a metadata block, which is stored in 24 bits.
 const MAX_BLOCK_LEN: usize = (1 << 24) - 1;
@@ -215,6 +218,7 @@ impl EncoderOptions {
     ///
     /// Returns [`WriteError::Encode`] if a FLAC file cannot represent `spec` exactly, or
     /// [`WriteError::Io`] if the header cannot be written.
+    #[cfg(feature = "std")]
     pub fn writer<W: Write + Seek, S: FlacSample>(
         &self,
         writer: W,

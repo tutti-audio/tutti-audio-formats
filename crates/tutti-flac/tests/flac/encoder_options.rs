@@ -1,7 +1,5 @@
 //! Tests of encoding with a Vorbis comment and pictures.
 
-use std::io::Cursor;
-
 use tutti_buffers::{ChannelMap, Interleaved};
 use tutti_flac::{
     CommentField, CompressionLevel, Decoder, Encoder, EncoderOptions, MetadataError, Picture,
@@ -95,20 +93,28 @@ fn round_trip() {
     }
 }
 
+#[cfg(feature = "std")]
 #[test]
-fn writer_and_encoder() {
+fn writer_with_options() {
     let audio = test_audio::<i16>(spec(ChannelMap::MONO), 5000);
     let samples = crate::interleave(&audio);
     let mut options = EncoderOptions::new();
     options.comment_fields(&fields()).unwrap();
     options.compression_level(CompressionLevel::Fast);
     let mut writer = options
-        .writer(Cursor::new(Vec::new()), spec(ChannelMap::MONO))
+        .writer(std::io::Cursor::new(Vec::new()), spec(ChannelMap::MONO))
         .unwrap();
     writer.encode(Interleaved::mono(&samples)).unwrap();
     let file = writer.finish().unwrap().into_inner();
     assert_eq!(file, options.encode(&audio).unwrap());
-    options.comment_fields(&[]).unwrap();
+}
+
+#[test]
+fn encoder_with_options() {
+    let audio = test_audio::<i16>(spec(ChannelMap::MONO), 5000);
+    let samples = crate::interleave(&audio);
+    let mut options = EncoderOptions::new();
+    options.compression_level(CompressionLevel::Fast);
     let mut encoder =
         Encoder::<i16>::with_compression_level(spec(ChannelMap::MONO), CompressionLevel::Fast)
             .unwrap();

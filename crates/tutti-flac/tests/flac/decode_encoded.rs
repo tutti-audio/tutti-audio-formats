@@ -43,6 +43,7 @@ fn decode_encoded_files() {
     check::<i8>();
     check::<i16>();
     check::<I24>();
+    check::<i32>();
 }
 
 /// The length is unknown if the header is not updated at the end.

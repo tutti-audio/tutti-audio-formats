@@ -3,7 +3,7 @@
 Encoding and decoding of [FLAC](https://xiph.org/flac/) files, as part of [Tutti](https://github.com/tutti-audio), a Rust audio stack.
 
 - **Lossless:** a decoder returns the exact samples that were encoded. A signal that a FLAC file cannot represent is an error, and samples are never converted.
-- **Any storage:** the encoder writes to byte buffers or to any `Write + Seek`, and the decoder reads from any `Read + Seek`, or from memory without `std`.
+- **Any storage:** the encoder writes to byte buffers, or to any `Write + Seek` with `std`, and the decoder reads from any `Read + Seek`, or from memory without `std`.
 - **Streaming:** samples can be encoded and decoded in blocks of any size, and the block size does not change the result.
 - **Exact seeking:** decoding from any position returns the same samples as decoding the whole file.
 
@@ -25,7 +25,7 @@ Use `Writer` to write a file in blocks or to choose a `CompressionLevel`, `Encod
 
 ## Without `std`
 
-The feature `std` is enabled by default. Without it, the crate needs only `alloc`, and decodes files in memory. Encoding needs `std`:
+The feature `std` is enabled by default. Without it, the crate needs only `alloc`, and encodes and decodes files in memory. Only `Writer` needs `std`:
 
 ```toml
 tutti-flac = { version = "0.1", default-features = false }
@@ -43,7 +43,7 @@ The same code also works with `std`, for example if another crate enables the fe
 
 ## Supported files
 
-- **Sample formats:** `i8`, `i16` and `I24`. FLAC cannot store floats. Files with 4 to 32 bits per sample can be decoded, as the smallest integer that holds them.
+- **Sample formats:** `i8`, `i16`, `I24` and `i32`. FLAC cannot store floats. Files with 4 to 32 bits per sample can be decoded, as the smallest integer that holds them.
 - **Channel maps:** up to 8 channels, with speakers in the order of the WAV channel mask, or `ChannelMap::Discrete`. Ambisonics return an error.
 - **Sample rates:** whole numbers up to 1048575 Hz.
 
@@ -54,7 +54,7 @@ A channel map that is not the default for its channel count is stored in the `WA
 
 **Not supported:** encoding Ogg files, and Ogg files with several streams at the same time, such as audio with video. Seek tables are ignored, because every frame states its position.
 
-The samples are compressed by [`flacenc`](https://crates.io/crates/flacenc), which is written in Rust and requires `std`. In builds with overflow checks, such as debug builds, it can panic for rare signals. Builds without these checks, such as release builds with the default settings, encode them correctly. The decoder is part of this crate.
+The files are in the streamable subset of the format for sample rates that a frame can state and the default channel map of a channel count, so that other decoders can start at any frame. The same samples always result in the same file, also on another computer.
 
 ## Specification
 

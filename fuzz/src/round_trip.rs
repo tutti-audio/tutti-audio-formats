@@ -338,7 +338,7 @@ file_check!(
 
 format_checks!(wav, tutti_wav, WavSample, [u8, i16, I24, i32, f32, f64]);
 format_checks!(aiff, tutti_aiff, AiffSample, [i8, i16, I24, i32, f32, f64]);
-format_checks!(flac, tutti_flac, FlacSample, [i8, i16, I24]);
+format_checks!(flac, tutti_flac, FlacSample, [i8, i16, I24, i32]);
 
 /// Encodes any signal as a Vorbis file, and checks the decoded one.
 pub fn check_vorbis_round_trip(input: &[u8]) {
