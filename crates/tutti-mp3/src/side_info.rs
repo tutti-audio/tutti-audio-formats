@@ -50,6 +50,16 @@ impl Granule {
     pub(crate) fn bands(&self, header: &Header) -> Bands {
         Bands::new(header, self.block_type == BlockType::Short, self.is_mixed)
     }
+
+    /// Returns the end of the first region in a granule without the window of a normal long block.
+    pub(crate) fn first_region_end(header: &Header, block_type: BlockType) -> usize {
+        if block_type != BlockType::Short {
+            long_band_start(header, 8)
+        } else {
+            // In a mixed block, long bands take the place of the first three short ones.
+            short_band_start(header, 3)
+        }
+    }
 }
 
 /// The configuration of a frame.
@@ -127,12 +137,7 @@ fn read_granule(
             *table = bits.read(5) as u8;
         }
         granule.window_gains = [0; 3].map(|_| bits.read(3));
-        let first_end = if granule.block_type != BlockType::Short {
-            long_band_start(header, 8)
-        } else {
-            // In a mixed block, long bands take the place of the first three short ones.
-            short_band_start(header, 3)
-        };
+        let first_end = Granule::first_region_end(header, granule.block_type);
         granule.region_ends = [first_end, GRANULE_LEN];
     } else {
         granule.tables = [0; 3].map(|_| bits.read(5) as u8);

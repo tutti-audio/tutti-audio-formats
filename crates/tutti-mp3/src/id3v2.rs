@@ -107,6 +107,38 @@ pub struct Id3v2Frame {
     pub contents: Id3v2Contents,
 }
 
+impl Id3v2Frame {
+    /// Creates a frame with one text, such as `*b"TIT2"` for the title.
+    ///
+    /// Other common identifiers are `TPE1` for the artist, `TALB` for the album, `TRCK` for the number
+    /// of the track and `TDRC` for the date of the recording.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_mp3::{Id3v2Contents, Id3v2Frame};
+    ///
+    /// let title = Id3v2Frame::text(*b"TIT2", "Morning");
+    /// assert_eq!(title.contents, Id3v2Contents::Text(vec!["Morning".into()]));
+    /// ```
+    #[must_use]
+    pub fn text(id: [u8; 4], text: impl Into<String>) -> Self {
+        Self {
+            id,
+            contents: Id3v2Contents::Text(vec![text.into()]),
+        }
+    }
+
+    /// Creates a frame with a picture, such as the cover of an album.
+    #[must_use]
+    pub fn picture(picture: Picture) -> Self {
+        Self {
+            id: *b"APIC",
+            contents: Id3v2Contents::Picture(picture),
+        }
+    }
+}
+
 /// The contents of an [`Id3v2Frame`].
 ///
 /// Texts can have invalid characters, which are replaced by U+FFFD.

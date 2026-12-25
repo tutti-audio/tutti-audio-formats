@@ -72,7 +72,7 @@ impl ScaleFactors {
 }
 
 /// Returns the number of bits of the scale factors in each group, and the sizes of the groups.
-fn first_version_layout(sizes: usize, bands: &Bands) -> ([u32; 4], [usize; 4]) {
+pub(crate) fn first_version_layout(sizes: usize, bands: &Bands) -> ([u32; 4], [usize; 4]) {
     const BIT_COUNTS: [(u32, u32); 16] = [
         (0, 0),
         (0, 1),
@@ -102,7 +102,7 @@ fn first_version_layout(sizes: usize, bands: &Bands) -> ([u32; 4], [usize; 4]) {
 
 /// Returns the number of bits of the scale factors in each group, and the sizes of the groups,
 /// for MPEG-2.
-fn second_version_layout(
+pub(crate) fn second_version_layout(
     sizes: u32,
     bands: &Bands,
     is_intensity_position: bool,

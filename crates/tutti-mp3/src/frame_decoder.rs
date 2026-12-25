@@ -20,7 +20,7 @@ use alloc::vec::Vec;
 pub(crate) const MAX_RESERVOIR_LEN: usize = 511;
 
 /// The values that are added to the scale factors of the highest bands.
-const EMPHASIS: [u8; 22] = [
+pub(crate) const EMPHASIS: [u8; 22] = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 3, 3, 3, 2, 0,
 ];
 
@@ -53,9 +53,7 @@ impl FrameDecoder {
             huffman: HuffmanDecoder::new(),
             transform: Transform::new(),
             synthesis: SynthesisFilter::new(),
-            magnitudes: (0..=15 + (1 << 13))
-                .map(|value| f64::from(value).powf(4.0 / 3.0) as f32)
-                .collect(),
+            magnitudes: magnitudes(),
             data: Vec::new(),
             spectra: Box::new([[0.0; GRANULE_LEN]; 2]),
             channels: core::array::from_fn(|_| Channel {
@@ -266,10 +264,17 @@ impl FrameDecoder {
     }
 }
 
+/// Returns the absolute values of a spectrum, by the number that is stored.
+pub(crate) fn magnitudes() -> Vec<f32> {
+    (0..=15 + (1 << 13))
+        .map(|value| f64::from(value).powf(4.0 / 3.0) as f32)
+        .collect()
+}
+
 /// Returns `2^(quarters / 4)`.
-fn exp2_quarters(quarters: i32) -> f32 {
+pub(crate) fn exp2_quarters(quarters: i32) -> f32 {
     const FRACTIONS: [f32; 4] = [1.0, 1.189_207_1, core::f32::consts::SQRT_2, 1.681_792_8];
-    // The exponent is between -98 and 11, so that the bits of the power are its biased exponent.
+    // The exponent is more than -127 and less than 128, so that the bits of the power are its biased exponent.
     let power = f32::from_bits(((quarters.div_euclid(4) + 127) as u32) << 23);
     FRACTIONS[quarters.rem_euclid(4) as usize] * power
 }

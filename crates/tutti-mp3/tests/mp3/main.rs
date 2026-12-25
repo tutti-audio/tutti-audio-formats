@@ -2,8 +2,11 @@
 
 mod decode_files;
 mod decode_frames;
+mod encode;
+mod encode_blocks;
 mod frame;
 mod id3;
+mod id3_encode;
 mod invalid_files;
 mod layers;
 mod long_codes;
