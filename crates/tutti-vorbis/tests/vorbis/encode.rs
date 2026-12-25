@@ -6,7 +6,7 @@ use tutti_buffers::{
     AudioBuf, ChannelCount, ChannelMap, Interleaved, Origin, PlanesBuf, SignalSpec,
 };
 use tutti_units::SampleRate;
-use tutti_vorbis::{EncodeError, Quality, encode};
+use tutti_vorbis::{EncodeError, Quality, SpecError, encode};
 
 use crate::ogg::page_ranges;
 use crate::{SURROUND, assert_similar, decode_with_lewton};
@@ -322,18 +322,18 @@ fn errors() {
     for rate in [44_100.5, 0.25, 4_294_967_296.0] {
         assert_eq!(
             error(ChannelMap::MONO, rate, &[0.0]),
-            EncodeError::InvalidSampleRate(SampleRate::new(rate).unwrap())
+            SpecError::InvalidSampleRate(SampleRate::new(rate).unwrap()).into()
         );
     }
     let two = ChannelMap::Discrete(ChannelCount::STEREO);
     assert_eq!(
         error(two, 44_100.0, &[0.0; 2]),
-        EncodeError::UnsupportedChannelMap
+        SpecError::UnsupportedChannelMap.into()
     );
     let many = ChannelMap::Discrete(ChannelCount::from(256));
     assert_eq!(
         error(many, 44_100.0, &[0.0; 256]),
-        EncodeError::UnsupportedChannelMap
+        SpecError::UnsupportedChannelMap.into()
     );
     for sample in [f32::NAN, f32::INFINITY, 1024.1, -1024.1] {
         let samples = [0.0, sample, 0.0];

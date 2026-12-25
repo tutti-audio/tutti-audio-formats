@@ -88,6 +88,34 @@ fn digit(element: i32, lattice: Lattice) -> i32 {
     }
 }
 
+/// How numbers are counted.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Weights {
+    /// The count of a number that does not occur.
+    pub(crate) initial: u64,
+    /// The increase of the count for each time that a number occurs.
+    pub(crate) weight: u64,
+}
+
+impl Weights {
+    /// Returns the weights for codebooks that do or do not need codes for numbers that have not
+    /// occurred.
+    pub(crate) fn new(allows_others: bool) -> Self {
+        if allows_others {
+            // A number that has not occurred is less likely than one that has occurred once.
+            Self {
+                initial: 1,
+                weight: 8,
+            }
+        } else {
+            Self {
+                initial: 0,
+                weight: 1,
+            }
+        }
+    }
+}
+
 /// The residues of all blocks of one size.
 #[derive(Debug)]
 pub(crate) struct ResidueBuilder {
@@ -103,33 +131,43 @@ pub(crate) struct ResidueBuilder {
 }
 
 impl ResidueBuilder {
-    /// Creates the codebooks for the residues `vectors`.
+    /// Creates the codebooks for the residues `vectors`. Their length is a multiple of
+    /// `partition_len`, and the elements after it are zero.
     ///
-    /// Returns `None` if all elements are zero.
+    /// Without `other_len`, only these residues can be written. With it, the codebooks also have
+    /// codes for all others that have `other_len` elements.
+    ///
+    /// Returns `None` if all elements are zero and no others can be written.
     pub(crate) fn new<'a>(
         partition_len: usize,
         vectors: impl Iterator<Item = &'a [i32]> + Clone,
+        other_len: Option<usize>,
     ) -> Option<Self> {
-        let end = vectors
-            .clone()
-            .filter_map(|vector| vector.iter().rposition(|&element| element != 0))
-            .max()?
-            + 1;
+        let last = || {
+            let last = |vector: &[i32]| vector.iter().rposition(|&element| element != 0);
+            vectors.clone().filter_map(last).max()
+        };
+        let end = match other_len {
+            Some(len) => len,
+            None => last()? + 1,
+        };
+        let Weights { initial, weight } = Weights::new(other_len.is_some());
         let partition_count = end.div_ceil(partition_len);
-        let mut class_counts = [0; CLASSES.len()];
+        let mut class_counts = [initial; CLASSES.len()];
         let mut counts = CLASSES.each_ref().map(|class| {
-            let counts = |lattice: &Lattice| vec![0; lattice.entry_count()];
+            let counts = |lattice: &Lattice| vec![initial; lattice.entry_count()];
             class.passes.iter().map(counts).collect::<Vec<_>>()
         });
         let mut all_classes = Vec::new();
         for vector in vectors {
-            for partition in vector.chunks_exact(partition_len).take(partition_count) {
+            for index in 0..partition_count {
+                let partition = partition(vector, index, partition_len);
                 let class = class_of(partition);
                 all_classes.push(class);
-                class_counts[class] += 1;
+                class_counts[class] += weight;
                 for (lattice, counts) in CLASSES[class].passes.iter().zip(&mut counts[class]) {
                     for number in numbers(partition, *lattice) {
-                        counts[number] += 1;
+                        counts[number] += weight;
                     }
                 }
             }
@@ -151,10 +189,10 @@ impl ResidueBuilder {
         let indices: Vec<_> = all_classes.into_iter().filter_map(index_of).collect();
         let (class_dimensions, class_codebook, _) = (1..=MAX_CLASS_DIMENSIONS)
             .map(|dimensions| {
-                let mut counts = vec![0; classes.len().pow(dimensions as u32)];
+                let mut counts = vec![initial; classes.len().pow(dimensions as u32)];
                 for vector in indices.chunks_exact(partition_count) {
                     for group in vector.chunks(dimensions) {
-                        counts[class_number(group, dimensions, classes.len())] += 1;
+                        counts[class_number(group, dimensions, classes.len())] += weight;
                     }
                 }
                 let codebook = CodebookBuilder::new(dimensions, &counts);
@@ -214,15 +252,11 @@ impl ResidueBuilder {
 
     /// Writes the residues of a block (section 8.6.2).
     pub(crate) fn write_vectors(&self, bits: &mut BitWriter, vectors: &[&[i32]]) {
-        let partition = |vector: &'_ [i32], index: usize| {
-            let start = index * self.partition_len;
-            start..(start + self.partition_len).min(vector.len())
-        };
         let classes: Vec<Vec<usize>> = vectors
             .iter()
             .map(|vector| {
                 (0..self.partition_count)
-                    .map(|index| class_of(&vector[partition(vector, index)]))
+                    .map(|index| class_of(partition(vector, index, self.partition_len)))
                     .filter_map(|class| self.classes.iter().position(|&other| other == class))
                     .collect()
             })
@@ -244,7 +278,8 @@ impl ResidueBuilder {
                         let lattices = CLASSES[self.classes[class]].passes;
                         let mut passes = self.codebooks[class].iter().zip(lattices);
                         if let Some((codebook, &lattice)) = passes.nth(pass) {
-                            for number in numbers(&vector[partition(vector, index)], lattice) {
+                            let partition = partition(vector, index, self.partition_len);
+                            for number in numbers(partition, lattice) {
                                 codebook.write_number(bits, number);
                             }
                         }
@@ -255,11 +290,18 @@ impl ResidueBuilder {
     }
 }
 
-/// Returns the index of the first class that can store a partition.
+/// Returns a partition of `vector`, which is empty if it is after the end.
+fn partition(vector: &[i32], index: usize, partition_len: usize) -> &[i32] {
+    let start = (index * partition_len).min(vector.len());
+    let end = (start + partition_len).min(vector.len());
+    &vector[start..end]
+}
+
+/// Returns the index of the first class that can store a partition. An empty one is zero.
 fn class_of(partition: &[i32]) -> usize {
     let max = partition.iter().map(|element| element.abs()).max();
     let sum: i32 = partition.iter().map(|element| element.abs()).sum();
-    let sum = sum * 16 / partition.len() as i32;
+    let sum = sum * 16 / partition.len().max(1) as i32;
     CLASSES
         .iter()
         .position(|class| max <= Some(class.max) && sum <= class.max_sum)

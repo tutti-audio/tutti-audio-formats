@@ -5,6 +5,8 @@ use alloc::vec::Vec;
 use crate::checksum::crc32;
 use crate::page::{CAPTURE_PATTERN, CONTINUED, FIRST_PAGE, LAST_PAGE};
 
+/// The size of the header of a page without the lengths of the segments.
+const HEADER_LEN: usize = 27;
 /// The size of the contents after which a page ends.
 const PAGE_LEN: usize = 4096;
 /// The maximum number of segments in a page.
@@ -15,7 +17,8 @@ const NO_POSITION: u64 = u64::MAX;
 /// Divides the packets of a stream into pages.
 #[derive(Debug)]
 pub(crate) struct PageWriter {
-    file: Vec<u8>,
+    /// The complete pages.
+    pages: Vec<u8>,
     serial: u32,
     sequence: u32,
     is_continued: bool,
@@ -29,7 +32,7 @@ impl PageWriter {
     /// Creates a writer for the stream that `serial` identifies.
     pub(crate) fn new(serial: u32) -> Self {
         Self {
-            file: Vec::new(),
+            pages: Vec::new(),
             serial,
             sequence: 0,
             is_continued: false,
@@ -69,18 +72,18 @@ impl PageWriter {
         ] {
             flags |= if is_set { flag } else { 0 };
         }
-        let start = self.file.len();
-        self.file.extend_from_slice(CAPTURE_PATTERN);
-        self.file.extend_from_slice(&[0, flags]);
-        self.file.extend_from_slice(&self.position.to_le_bytes());
-        self.file.extend_from_slice(&self.serial.to_le_bytes());
-        self.file.extend_from_slice(&self.sequence.to_le_bytes());
-        self.file.extend_from_slice(&[0; 4]);
-        self.file.push(self.segments.len() as u8);
-        self.file.extend_from_slice(&self.segments);
-        self.file.extend_from_slice(&self.contents);
-        let checksum = crc32(0, &self.file[start..]);
-        self.file[start + 22..start + 26].copy_from_slice(&checksum.to_le_bytes());
+        let start = self.pages.len();
+        self.pages.extend_from_slice(CAPTURE_PATTERN);
+        self.pages.extend_from_slice(&[0, flags]);
+        self.pages.extend_from_slice(&self.position.to_le_bytes());
+        self.pages.extend_from_slice(&self.serial.to_le_bytes());
+        self.pages.extend_from_slice(&self.sequence.to_le_bytes());
+        self.pages.extend_from_slice(&[0; 4]);
+        self.pages.push(self.segments.len() as u8);
+        self.pages.extend_from_slice(&self.segments);
+        self.pages.extend_from_slice(&self.contents);
+        let checksum = crc32(0, &self.pages[start..]);
+        self.pages[start + 22..start + 26].copy_from_slice(&checksum.to_le_bytes());
 
         self.sequence += 1;
         self.is_continued = false;
@@ -89,9 +92,34 @@ impl PageWriter {
         self.contents.clear();
     }
 
-    /// Writes the last page, and returns the file.
-    pub(crate) fn finish(mut self) -> Vec<u8> {
-        self.end_page(true);
-        self.file
+    /// Returns the size of the pages that were not taken, including the one that is not complete.
+    pub(crate) fn len(&self) -> usize {
+        self.pages.len() + HEADER_LEN + self.segments.len() + self.contents.len()
+    }
+
+    /// Moves the complete pages to `buf`.
+    pub(crate) fn take_pages(&mut self, buf: &mut Vec<u8>) {
+        buf.append(&mut self.pages);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::vec;
+
+    use super::*;
+
+    #[test]
+    fn len_includes_the_last_page() {
+        for packet_len in [0, 100, 255, 5000, 70_000] {
+            let mut pages = PageWriter::new(1);
+            pages.write_packet(&[1; 10], 0);
+            pages.write_packet(&vec![2; packet_len], 5);
+            let len = pages.len();
+            pages.end_page(true);
+            let mut file = Vec::new();
+            pages.take_pages(&mut file);
+            assert_eq!(file.len(), len);
+        }
     }
 }

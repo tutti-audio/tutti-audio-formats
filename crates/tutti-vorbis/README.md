@@ -2,9 +2,9 @@
 
 Encoding and decoding of [Ogg Vorbis](https://xiph.org/vorbis/) files, as part of [Tutti](https://github.com/tutti-audio), a Rust audio stack.
 
-- **Small files for short recordings:** the encoder makes the codebooks for each file, so its headers need about a kilobyte or less.
+- **Small files, also for short recordings:** the encoder makes the codebooks for each file. The headers of short files need about two kilobytes or less.
 - **Any storage:** the decoder reads from any `Read + Seek`, or from memory without `std`.
-- **Streaming:** samples can be decoded in blocks of any size, and the block size does not change the result.
+- **Streaming:** samples can be encoded and decoded in blocks of any size, and the block size does not change the result.
 - **Exact seeking:** decoding from any position returns the same samples as decoding the whole file.
 - **Errors instead of wrong samples:** the checksum and the order of all pages, and the positions that they state, are checked when a file is opened. A file that is damaged or incomplete returns an error after the frames before the damage.
 
@@ -29,7 +29,9 @@ let file = tutti_vorbis::encode(&audio, Quality::default())?;
 # Ok::<(), tutti_vorbis::EncodeError>(())
 ```
 
-It needs all samples at the same time. `EncoderOptions` also stores comments, such as the title and artist, and `Decoder::comment_header` returns those of a file. A comment can also contain a picture, such as the cover of an album.
+Use `Writer` to write a file in blocks, or `Encoder` to get its bytes. They keep the start of the audio in memory to make the codebooks, which is 10 to 40 seconds of common stereo music at 44.1 kHz, and less than a second after that.
+
+`EncoderOptions` also stores comments, such as the title and artist, and `Decoder::comment_header` returns those of a file. A comment can also contain a picture, such as the cover of an album.
 
 Use `Decoder` to decode a file in blocks or from any position. `Decoder::with_reader` creates more decoders for the same file without reading it again, for example to decode it on several threads.
 
@@ -59,7 +61,7 @@ The same code also works with `std`, for example if another crate enables the fe
 
 - **Several parts:** files that were appended to each other, also with different channel maps and sample rates. `Decoder::next_part` moves to the next one.
 
-**Not supported:** encoding a file in blocks, and decoding files with several streams that alternate, such as audio with video. They return an error.
+**Not supported:** files with several streams that alternate, such as audio with video. They return an error.
 
 Opening a file reads the whole first part, because a page can only be checked with the ones before it. The encoder and the decoder are part of this crate and are written in Rust without `unsafe` code.
 

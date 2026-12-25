@@ -393,10 +393,21 @@ pub fn check_vorbis_round_trip(input: &[u8]) {
             assert!(!is_valid);
             return;
         }
-        Err(tutti_vorbis::EncodeError::UnsupportedChannelMap) => return,
+        Err(tutti_vorbis::EncodeError::Spec(tutti_vorbis::SpecError::UnsupportedChannelMap)) => {
+            return;
+        }
         Err(error) => panic!("{error}"),
     };
     assert!(is_valid);
+    // The size of the blocks does not change the file.
+    let mut encoder = tutti_vorbis::Encoder::new(spec, quality).unwrap();
+    let mut other_file = Vec::new();
+    for block in samples.chunks((block_len + 1) * channel_count.count()) {
+        let block = Interleaved::new(block, channel_count).unwrap();
+        encoder.encode(block, &mut other_file).unwrap();
+    }
+    encoder.finish(&mut other_file);
+    assert!(other_file == file);
     let decoded = tutti_vorbis::decode(&file).unwrap();
     assert_eq!(decoded.spec(), audio.spec());
     assert_eq!(decoded.frames(), audio.frames());

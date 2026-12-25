@@ -86,13 +86,29 @@ impl FloorBuilder {
         heights
     }
 
+    /// Returns the counts for [`count`](Self::count), with all numbers that a codebook can contain if
+    /// `initial` is not 0.
+    pub(crate) fn initial_counts(initial: u64) -> [Vec<u64>; CODEBOOK_COUNT] {
+        let len = if initial == 0 {
+            0
+        } else {
+            256 / MULTIPLIER as usize
+        };
+        [(); CODEBOOK_COUNT].map(|()| vec![initial; len])
+    }
+
     /// Counts the numbers that [`write_heights`](Self::write_heights) writes.
-    pub(crate) fn count(&self, heights: &[i32], counts: &mut [Vec<u32>; CODEBOOK_COUNT]) {
+    pub(crate) fn count(
+        &self,
+        heights: &[i32],
+        weight: u64,
+        counts: &mut [Vec<u64>; CODEBOOK_COUNT],
+    ) {
         for (index, &height) in heights[2..].iter().enumerate() {
             let counts = &mut counts[usize::from(index >= GROUP_LEN)];
             let height = height as usize;
             counts.resize(counts.len().max(height + 1), 0);
-            counts[height] += 1;
+            counts[height] += weight;
         }
     }
 
