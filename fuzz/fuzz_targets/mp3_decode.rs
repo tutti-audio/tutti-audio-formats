@@ -4,7 +4,7 @@
 use std::io::Cursor;
 
 use libfuzzer_sys::fuzz_target;
-use tutti_audio_formats_fuzz::check_decoder;
+use tutti_audio_formats_fuzz::{check_decoder, check_mp3_tag};
 use tutti_buffers::InterleavedMut;
 use tutti_mp3::{DecodeError, Decoder};
 use tutti_units::Frame;
@@ -53,4 +53,5 @@ fuzz_target!(|file: &[u8]| {
     check_decoder::<Decoder<_>>(file);
     check_tags(file);
     check_part_end(file);
+    check_mp3_tag(file);
 });

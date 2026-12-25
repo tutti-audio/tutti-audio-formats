@@ -9,10 +9,10 @@ libFuzzer changes files at random and keeps the ones that reach new code. The ta
 
 | Targets | Checks |
 |---|---|
-| `flac_decode`, `vorbis_decode`, `mp3_decode` | The size of the blocks and failures of the reader do not change the samples or the error. The number of frames is the stated one. An error is returned again. After seeking, the samples are the ones of the whole file. FLAC samples are also the ones of `claxon`. |
+| `flac_decode`, `vorbis_decode`, `mp3_decode` | The size of the blocks and failures of the reader do not change the samples or the error. The number of frames is the stated one. An error is returned again. After seeking, the samples are the ones of the whole file. FLAC samples are also the ones of `claxon`. Encoding the ID3 tag of an MP3 file again keeps its frames. |
 | `wav_decode`, `aiff_decode` | A part has the samples of the whole file. Encoding the samples again keeps them. The base note and the loops of an instrument are valid. |
 | `wav_round_trip`, `aiff_round_trip`, `flac_round_trip` | Encoding returns an error or keeps the signal. The size of the blocks does not change the file. |
-| `vorbis_round_trip` | Encoding returns an error or a valid file with the same number of frames, and the errors are not louder than the signal. The size of the blocks does not change the file. |
+| `vorbis_round_trip`, `mp3_round_trip` | Encoding returns an error or a valid file with the same number of frames, and the errors are not louder than the signal. The size of the blocks does not change the file. |
 
 All of them also check that an input takes less than 10 seconds and 1 GiB.
 
