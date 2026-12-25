@@ -52,7 +52,7 @@ pub(crate) struct CodebookBuilder {
 
 impl CodebookBuilder {
     /// Creates a codebook for numbers that occur `counts` times.
-    pub(crate) fn new(dimensions: usize, counts: &[u32]) -> Self {
+    pub(crate) fn new(dimensions: usize, counts: &[u64]) -> Self {
         let lens = code_lens(counts);
         let mut codes = vec![0; lens.len()];
         for (code, entry) in assign_codes(&lens).expect("the lengths are those of a complete tree")
@@ -68,7 +68,7 @@ impl CodebookBuilder {
     }
 
     /// Creates a codebook for the vectors of `lattice`.
-    pub(crate) fn with_lattice(lattice: Lattice, counts: &[u32]) -> Self {
+    pub(crate) fn with_lattice(lattice: Lattice, counts: &[u64]) -> Self {
         Self {
             lattice: Some(lattice),
             ..Self::new(lattice.dimensions, counts)
@@ -113,11 +113,9 @@ impl CodebookBuilder {
     }
 
     /// Returns the size of the codebook and all codes in bits.
-    pub(crate) fn cost(&self, counts: &[u32]) -> u64 {
+    pub(crate) fn cost(&self, counts: &[u64]) -> u64 {
         let codes = self.lens.iter().zip(counts);
-        let codes: u64 = codes
-            .map(|(&len, &count)| u64::from(len) * u64::from(count))
-            .sum();
+        let codes: u64 = codes.map(|(&len, &count)| u64::from(len) * count).sum();
         let used = self.lens.iter().filter(|&&len| len > 0).count();
         codes + (70 + self.lens.len() + 5 * used) as u64
     }
@@ -126,8 +124,8 @@ impl CodebookBuilder {
 /// Returns the lengths of a Huffman code. Numbers that do not occur have the length 0.
 ///
 /// There are at least two codes, because not all decoders accept a codebook with one.
-fn code_lens(counts: &[u32]) -> Vec<u8> {
-    let mut counts: Vec<u64> = counts.iter().copied().map(u64::from).collect();
+fn code_lens(counts: &[u64]) -> Vec<u8> {
+    let mut counts = counts.to_vec();
     counts.resize(counts.len().max(2), 0);
     while counts.iter().filter(|&&count| count > 0).count() < 2 {
         let unused = counts.iter_mut().find(|count| **count == 0);
@@ -189,7 +187,7 @@ mod tests {
     /// The numbers of the Fibonacci sequence have the longest codes.
     #[test]
     fn longest_codes() {
-        let mut counts = vec![1u32, 1];
+        let mut counts = vec![1u64, 1];
         while counts.len() < 40 {
             counts.push(counts[counts.len() - 1] + counts[counts.len() - 2]);
         }

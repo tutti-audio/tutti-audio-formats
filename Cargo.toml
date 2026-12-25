@@ -14,9 +14,9 @@ repository = "https://github.com/tutti-audio/tutti-audio-formats"
 broken_intra_doc_links = "deny"
 private_intra_doc_links = "deny"
 
-# `cfg(docsrs)` (docs.rs) is set from outside the build.
+# `cfg(fuzzing)` and `cfg(docsrs)` (docs.rs) are set from outside the build.
 [workspace.lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(docsrs)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(docsrs)', 'cfg(fuzzing)'] }
 missing_docs = "warn"
 missing_debug_implementations = "deny"
 unreachable_pub = "deny"

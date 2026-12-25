@@ -3,11 +3,16 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use tutti_buffers::AudioBuf;
+#[cfg(feature = "std")]
+use std::io::Write;
 
+use tutti_buffers::{AudioBuf, SignalSpec};
+
+#[cfg(feature = "std")]
+use crate::Writer;
 use crate::comment_header::is_valid_name;
 use crate::picture::PICTURE_FIELD;
-use crate::{CommentField, EncodeError, Picture, PictureKind, Quality};
+use crate::{CommentField, EncodeError, Encoder, Picture, PictureKind, Quality, SpecError};
 
 /// An error returned when a file cannot store a comment field or a picture.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -123,6 +128,26 @@ impl EncoderOptions {
         Ok(self)
     }
 
+    /// Creates an encoder with these options.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a Vorbis file cannot represent `spec`.
+    pub fn encoder(&self, spec: SignalSpec) -> Result<Encoder, SpecError> {
+        Encoder::with_fields(spec, self.quality, self.fields.clone())
+    }
+
+    /// Creates a writer with these options.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a Vorbis file cannot represent `spec`.
+    #[cfg(feature = "std")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "std")))]
+    pub fn writer<W: Write>(&self, writer: W, spec: SignalSpec) -> Result<Writer<W>, SpecError> {
+        Ok(Writer::with_encoder(writer, self.encoder(spec)?))
+    }
+
     /// Encodes a buffer as an Ogg Vorbis file with these options.
     ///
     /// The samples are the same as those of a file that [`encode`](crate::encode) returns for the
@@ -133,6 +158,6 @@ impl EncoderOptions {
     /// Returns an error if a Vorbis file cannot represent the channel map or sample rate of `audio`,
     /// or if a sample is not a number from -1024 to 1024.
     pub fn encode(&self, audio: &AudioBuf<f32>) -> Result<Vec<u8>, EncodeError> {
-        crate::encoder::encode_with(audio, self.quality, &self.fields)
+        crate::encoder::encode_with(audio, self.quality, self.fields.clone())
     }
 }

@@ -4,6 +4,7 @@ mod comments;
 mod decode_files;
 mod decode_packets;
 mod encode;
+mod encode_blocks;
 mod invalid_files;
 mod ogg;
 mod parts;
