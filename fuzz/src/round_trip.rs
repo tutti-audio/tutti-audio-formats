@@ -340,17 +340,14 @@ format_checks!(wav, tutti_wav, WavSample, [u8, i16, I24, i32, f32, f64]);
 format_checks!(aiff, tutti_aiff, AiffSample, [i8, i16, I24, i32, f32, f64]);
 format_checks!(flac, tutti_flac, FlacSample, [i8, i16, I24, i32]);
 
-/// Encodes any signal as a Vorbis file, and checks the decoded one.
-pub fn check_vorbis_round_trip(input: &[u8]) {
-    let Some(Input {
+/// Creates audio with attacks and opposite channels from the bytes of an input.
+fn float_audio(input: &Input<'_>, spec: SignalSpec) -> Option<AudioBuf<f32>> {
+    let &Input {
         format,
-        spec,
         block_len,
         samples,
-    }) = Input::parse(input)
-    else {
-        return;
-    };
+        ..
+    } = input;
     let channel_count = spec.channels.channels();
     // Few inputs of random bits are valid samples, so most are created from integers.
     let part: Vec<f32> = if format.is_multiple_of(4) {
@@ -378,13 +375,37 @@ pub fn check_vorbis_round_trip(input: &[u8]) {
             frame[1] = -frame[0];
         }
     }
-    let Ok(block) = Interleaved::new(&samples, channel_count) else {
+    let planes = PlanesBuf::from_interleaved(Interleaved::new(&samples, channel_count).ok()?);
+    AudioBuf::from_parts(planes, spec, Origin::Stated).ok()
+}
+
+/// Checks that the errors of each channel are at most `factor` times as loud as the signal.
+fn check_errors(audio: &AudioBuf<f32>, decoded: &AudioBuf<f32>, factor: f64) {
+    assert_eq!(decoded.spec(), audio.spec());
+    assert_eq!(decoded.frames(), audio.frames());
+    for channel in 0..audio.channels().count() {
+        let (audio, decoded) = (audio.as_planes(), decoded.as_planes());
+        let (mut signal, mut noise) = (0.0, 0.0);
+        for (sample, decoded) in audio.plane(channel).iter().zip(decoded.plane(channel)) {
+            signal += f64::from(*sample).powi(2);
+            noise += (f64::from(*sample) - f64::from(*decoded)).powi(2);
+        }
+        assert!(noise <= factor * signal + 1e-6, "{noise} for {signal}");
+    }
+}
+
+/// Encodes any signal as a Vorbis file, and checks the decoded one.
+pub fn check_vorbis_round_trip(input: &[u8]) {
+    let Some(input) = Input::parse(input) else {
         return;
     };
-    let planes = PlanesBuf::from_interleaved(block);
-    let Ok(audio) = AudioBuf::from_parts(planes, spec, Origin::Stated) else {
+    let (spec, block_len) = (input.spec, input.block_len);
+    let channel_count = spec.channels.channels();
+    let Some(audio) = float_audio(&input, spec) else {
         return;
     };
+    let mut samples = vec![0.0_f32; audio.frames().get() * channel_count.count()];
+    audio.as_planes().interleave_into(&mut samples).unwrap();
     let quality = tutti_vorbis::Quality::new((block_len / 40) as f32 / 255.0).unwrap();
     let is_valid = samples.iter().all(|sample| sample.abs() <= 1024.0);
     let file = match tutti_vorbis::encode(&audio, quality) {
@@ -408,20 +429,87 @@ pub fn check_vorbis_round_trip(input: &[u8]) {
     }
     encoder.finish(&mut other_file);
     assert!(other_file == file);
-    let decoded = tutti_vorbis::decode(&file).unwrap();
-    assert_eq!(decoded.spec(), audio.spec());
-    assert_eq!(decoded.frames(), audio.frames());
-    for channel in 0..channel_count.count() {
-        let (audio, decoded) = (audio.as_planes(), decoded.as_planes());
-        let (mut signal, mut noise) = (0.0, 0.0);
-        for (sample, decoded) in audio.plane(channel).iter().zip(decoded.plane(channel)) {
-            signal += f64::from(*sample).powi(2);
-            noise += (f64::from(*sample) - f64::from(*decoded)).powi(2);
-        }
-        // The file with only silence has as much noise as the signal. The samples outside of the
-        // buffer mirror the ones in it, so that a block has up to four times their energy.
-        assert!(noise <= 4.0 * signal + 1e-6, "{noise} for {signal}");
+    // The file with only silence has as much noise as the signal. The samples outside of the buffer
+    // mirror the ones in it, so that a block has up to four times their energy.
+    check_errors(&audio, &tutti_vorbis::decode(&file).unwrap(), 4.0);
+}
+
+/// Encodes any signal as an MP3 file, and checks the decoded one.
+pub fn check_mp3_round_trip(input: &[u8]) {
+    use tutti_mp3::{BitRate, EncodeError, EncoderOptions, Quality};
+    let Some(input) = Input::parse(input) else {
+        return;
+    };
+    const RATES: [u32; 9] = [
+        8000, 11_025, 12_000, 16_000, 22_050, 24_000, 32_000, 44_100, 48_000,
+    ];
+    const BIT_RATES: [u32; 18] = [
+        8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 192, 224, 256, 320,
+    ];
+    // Few inputs have a valid sample rate, so it is chosen with the number.
+    let number = input.spec.rate.get() as usize;
+    let spec = SignalSpec::new(
+        if number.is_multiple_of(2) {
+            ChannelMap::MONO
+        } else {
+            ChannelMap::STEREO
+        },
+        SampleRate::from_hz(RATES[number / 2 % 9]).unwrap(),
+    );
+    let mut options = EncoderOptions::new();
+    let choice = number / 18 % 32;
+    let quality = Quality::new((choice.max(18) - 18) as f32 / 13.0).unwrap();
+    options.bit_rate(match BIT_RATES.get(choice) {
+        Some(bit_rate) => BitRate::Constant(bit_rate * 1000),
+        None => BitRate::Variable(quality),
+    });
+    let Ok(mut encoder) = options.encoder(spec) else {
+        return;
+    };
+    let Some(audio) = float_audio(&input, spec) else {
+        return;
+    };
+    let mut samples = vec![0.0_f32; audio.frames().get() * audio.channels().count()];
+    audio.as_planes().interleave_into(&mut samples).unwrap();
+    let is_valid = samples.iter().all(|sample| sample.abs() <= 1024.0);
+    let file = options.encode(&audio);
+    if !is_valid {
+        assert_eq!(file, Err(EncodeError::InvalidSample));
+        return;
     }
+    let file = file.unwrap();
+    // The size of the blocks does not change the file.
+    let mut other_file = encoder.header().as_bytes().to_vec();
+    for block in samples.chunks((input.block_len + 1) * audio.channels().count()) {
+        let block = Interleaved::new(block, audio.channels()).unwrap();
+        encoder.encode(block, &mut other_file).unwrap();
+    }
+    let header = encoder.finish(&mut other_file);
+    other_file[..header.as_bytes().len()].copy_from_slice(header.as_bytes());
+    assert!(other_file == file);
+    // Blocks at the start and the end contain samples outside of the buffer, and the ones of an
+    // attack are in several blocks.
+    check_errors(&audio, &tutti_mp3::decode(&file).unwrap(), 4.0);
+}
+
+/// Encodes the ID3v2 tag of a file again, and checks that it has the same frames.
+pub fn check_mp3_tag(file: &[u8]) {
+    use tutti_mp3::{Decoder, EncoderOptions};
+    let Ok(mut decoder) = Decoder::new(Cursor::new(file)) else {
+        return;
+    };
+    let Ok(Some(tag)) = decoder.id3v2_tag() else {
+        return;
+    };
+    let mut options = EncoderOptions::new();
+    if options.id3v2_frames(&tag.frames).is_err() || tag.frames.is_empty() {
+        return;
+    }
+    let audio = AudioBuf::from_mono(SampleRate::HZ_44100, &[0.0; 10]);
+    let encoded = options.encode(&audio).unwrap();
+    let mut decoder = Decoder::new(Cursor::new(encoded)).unwrap();
+    let encoded = decoder.id3v2_tag().unwrap().unwrap();
+    assert_eq!((encoded.frames, encoded.faults), (tag.frames, vec![]));
 }
 
 /// Creates a function that checks that the chunks follow each other in the file, and that nothing
