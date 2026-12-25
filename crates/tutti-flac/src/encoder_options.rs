@@ -11,8 +11,8 @@ use crate::metadata::SPEAKER_MASK_FIELD;
 use crate::picture::URI_MEDIA_TYPE;
 use crate::vorbis_comment::is_valid_name;
 use crate::{
-    CommentField, CompressionLevel, EncodeError, Encoder, FlacSample, Picture, PictureKind,
-    PictureSource, SpecError,
+    CommentField, CompressionLevel, CueSheet, EncodeError, Encoder, FlacSample, Picture,
+    PictureKind, PictureSource, SpecError,
 };
 #[cfg(feature = "std")]
 use crate::{WriteError, Writer};
@@ -23,7 +23,7 @@ const MAX_BLOCK_LEN: usize = (1 << 24) - 1;
 /// mask, in bytes.
 const RESERVED_COMMENT_LEN: usize = 256;
 
-/// An error returned when a FLAC file cannot store a comment field or a picture.
+/// An error returned when a FLAC file cannot store metadata, such as a comment field or a picture.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum MetadataError {
@@ -46,6 +46,9 @@ pub enum MetadataError {
     /// The file already has an icon of this kind.
     #[error("the file already has a picture of the kind {0:?}")]
     RepeatedIcon(PictureKind),
+    /// The specification does not allow this cue sheet, for the given reason.
+    #[error("the cue sheet is invalid: {0}")]
+    InvalidCueSheet(&'static str),
     /// The comment fields or the picture are larger than a metadata block can be.
     #[error("the metadata has {len} bytes, but the maximum is {max_len}")]
     TooLong {
@@ -62,6 +65,8 @@ pub(crate) struct EncodedMetadata {
     pub(crate) field_count: u32,
     /// The comment fields, each with its length.
     pub(crate) fields: Vec<u8>,
+    /// The contents of the cue sheet blocks.
+    pub(crate) cue_sheets: Vec<Vec<u8>>,
     /// The contents of the picture blocks.
     pub(crate) pictures: Vec<Vec<u8>>,
 }
@@ -146,6 +151,37 @@ impl EncoderOptions {
         // Each field has at least 4 bytes, so their number fits.
         self.metadata.field_count = fields.len() as u32;
         self.metadata.fields = encoded;
+        Ok(self)
+    }
+
+    /// Adds a cue sheet, after those of earlier calls.
+    ///
+    /// The positions are not compared with the length of the audio, which is not known yet.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MetadataError::InvalidCueSheet`] if the specification does not allow the cue sheet. For
+    /// a CD, for example, all positions must be multiples of 588 frames, and the lead-in must be at least
+    /// two seconds long. The options are then unchanged.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::AudioBuf;
+    /// use tutti_flac::{CueSheet, CueTrack, Decoder, EncoderOptions, SliceReader};
+    /// use tutti_units::{Frame, SampleRate};
+    ///
+    /// let audio = AudioBuf::from_mono(SampleRate::HZ_48000, &[0i16; 1000]);
+    /// let tracks = [CueTrack::new(1, Frame::ZERO), CueTrack::new(2, Frame::new(600))];
+    /// let cue_sheet = CueSheet::new(tracks, Frame::new(1000));
+    /// let file = EncoderOptions::new().cue_sheet(&cue_sheet)?.encode(&audio)?;
+    ///
+    /// let mut decoder = Decoder::new(SliceReader::new(&file))?;
+    /// assert_eq!(decoder.cue_sheets()?, [cue_sheet]);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn cue_sheet(&mut self, cue_sheet: &CueSheet) -> Result<&mut Self, MetadataError> {
+        self.metadata.cue_sheets.push(cue_sheet.encode()?);
         Ok(self)
     }
 

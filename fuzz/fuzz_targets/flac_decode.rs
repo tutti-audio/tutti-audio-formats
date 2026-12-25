@@ -76,20 +76,23 @@ fn check_metadata(file: &[u8]) {
         _ => Vec::new(),
     };
     let mut pictures = decoder.pictures().unwrap_or_default();
-    if fields.is_empty() && pictures.is_empty() {
+    let mut cue_sheets = decoder.cue_sheets().unwrap_or_default();
+    if fields.is_empty() && pictures.is_empty() && cue_sheets.is_empty() {
         return;
     }
     let mut options = EncoderOptions::new();
     // Every decoded field is valid.
     options.comment_fields(&fields).unwrap();
-    // The specification does not allow some of the pictures.
+    // The specification does not allow some of the pictures and cue sheets.
     pictures.retain(|picture| options.picture(picture).is_ok());
+    cue_sheets.retain(|cue_sheet| options.cue_sheet(cue_sheet).is_ok());
     let audio = AudioBuf::from_mono(SampleRate::HZ_48000, &[1i16]);
     let encoded = options.encode(&audio).unwrap();
     let mut decoder = Decoder::new(Cursor::new(&encoded)).unwrap();
     let comment = decoder.vorbis_comment().unwrap();
     assert_eq!(comment.map_or(Vec::new(), |comment| comment.fields), fields);
     assert_eq!(decoder.pictures().unwrap(), pictures);
+    assert_eq!(decoder.cue_sheets().unwrap(), cue_sheets);
     decoder.verify_checksum().unwrap();
 }
 

@@ -13,7 +13,7 @@ use crate::frame_decoder::{FrameDecoder, FrameError, FrameHeader, MAX_HEADER_LEN
 use crate::io::{self, Read, Seek};
 use crate::metadata::{self, Metadata, StreamFormat};
 use crate::ogg::{self, CAPTURE_PATTERN, OggStream, StreamError};
-use crate::{ApplicationBlock, Picture, VorbisComment};
+use crate::{ApplicationBlock, CueSheet, Picture, VorbisComment};
 
 /// The maximum size of a frame in bytes, which is several times the size of the largest
 /// uncompressed frame.
@@ -816,6 +816,21 @@ impl<R: Read + Seek> Decoder<R> {
     /// file cannot be read. The samples can still be decoded.
     pub fn vorbis_comment(&mut self) -> Result<Option<VorbisComment>, DecodeError> {
         self.read_metadata(metadata::read_vorbis_comment)
+    }
+
+    /// Reads the cue sheets, which store the tracks of a CD or other positions, in the order of the
+    /// file.
+    ///
+    /// The next call of [`decode`](Self::decode) continues at the same [`position`](Self::position). The
+    /// values are not checked, so there can be some that the specification does not allow. Bytes in texts that are not valid
+    /// UTF-8 are replaced by U+FFFD.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DecodeError::InvalidData`] if a cue sheet is incomplete or has no lead-out, or
+    /// `DecodeError::Io` if the file cannot be read. The samples can still be decoded.
+    pub fn cue_sheets(&mut self) -> Result<Vec<CueSheet>, DecodeError> {
+        self.read_metadata(metadata::read_cue_sheets)
     }
 
     /// Reads the pictures, such as the cover of the album, in the order of the file.
