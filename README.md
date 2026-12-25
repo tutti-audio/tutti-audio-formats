@@ -11,6 +11,7 @@ Encoders and decoders for audio file formats, with one crate per format.
 | Crate | Description |
 |---|---|
 | [`tutti-aiff`](crates/tutti-aiff) | Encoding and decoding of AIFF and AIFF-C files. Supports `no_std`. |
+| [`tutti-audio-file`](crates/tutti-audio-file) | What the formats have in common, such as pictures and Ogg pages. The other crates export what an application needs of it. Supports `no_std`. |
 | [`tutti-flac`](crates/tutti-flac) | Encoding and decoding of FLAC files. Supports `no_std`. |
 | [`tutti-mp3`](crates/tutti-mp3) | Encoding and decoding of MP3 files, decoding of MPEG Audio Layers I and II, and ID3 tags. Supports `no_std`. |
 | [`tutti-vorbis`](crates/tutti-vorbis) | Encoding and decoding of Ogg Vorbis files. Supports `no_std`. |
@@ -18,7 +19,7 @@ Encoders and decoders for audio file formats, with one crate per format.
 
 ## Design
 
-Each crate converts between samples and the bytes of one file format, and guarantees that:
+Each crate of a format converts between samples and the bytes of one file format, and guarantees that:
 
 1. Decoding an encoded buffer returns an equal buffer, if the format is lossless.
 2. Splitting the samples into different blocks does not change the encoded bytes.

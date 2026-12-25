@@ -2,11 +2,10 @@
 
 use alloc::vec::Vec;
 
-use crate::checksum::crc32;
-use crate::page::{CAPTURE_PATTERN, CONTINUED, FIRST_PAGE, LAST_PAGE};
+use tutti_audio_file::ogg::{
+    CAPTURE_PATTERN, CONTINUED, FIRST_PAGE, FIXED_HEADER_LEN, LAST_PAGE, crc32,
+};
 
-/// The size of the header of a page without the lengths of the segments.
-const HEADER_LEN: usize = 27;
 /// The size of the contents after which a page ends.
 const PAGE_LEN: usize = 4096;
 /// The maximum number of segments in a page.
@@ -94,7 +93,7 @@ impl PageWriter {
 
     /// Returns the size of the pages that were not taken, including the one that is not complete.
     pub(crate) fn len(&self) -> usize {
-        self.pages.len() + HEADER_LEN + self.segments.len() + self.contents.len()
+        self.pages.len() + FIXED_HEADER_LEN + self.segments.len() + self.contents.len()
     }
 
     /// Moves the complete pages to `buf`.

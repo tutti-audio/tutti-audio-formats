@@ -4,12 +4,12 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::ops::Range;
 
-use crate::byte_reader::ByteReader;
 use crate::encoder_tag::EncoderTag;
 use crate::header::{HEADER_LEN, Header};
-use crate::io::{self, Read, Seek};
 use crate::subbands::read_subbands;
 use crate::tags::{Id3Positions, find_first_id3v2, find_tags, skip_after_audio, starts_with_tag};
+use tutti_audio_file::ByteReader;
+use tutti_audio_file::io::{self, Read, Seek};
 
 /// The maximum size of a frame whose header does not state it.
 const MAX_FREE_LEN: usize = 1 << 13;

@@ -12,7 +12,9 @@ use tutti_buffers::{AudioBuf, SignalSpec};
 use crate::Writer;
 use crate::comment_header::is_valid_name;
 use crate::picture::PICTURE_FIELD;
-use crate::{CommentField, EncodeError, Encoder, Picture, PictureKind, Quality, SpecError};
+use crate::{
+    CommentField, EncodeError, Encoder, Picture, PictureKind, Quality, SpecError, picture,
+};
 
 /// An error returned when a file cannot store a comment field or a picture.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -109,7 +111,7 @@ impl EncoderOptions {
                 return Err(MetadataError::InvalidFieldName(name.clone()));
             }
             if name.eq_ignore_ascii_case(PICTURE_FIELD)
-                && let Ok(Picture { kind, .. }) = Picture::parse(contents)
+                && let Ok(Picture { kind, .. }) = picture::parse(contents)
                 && matches!(kind, PictureKind::PngFileIcon | PictureKind::FileIcon)
             {
                 if icons.contains(&kind) {

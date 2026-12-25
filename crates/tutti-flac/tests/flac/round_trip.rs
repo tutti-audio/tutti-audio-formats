@@ -389,7 +389,7 @@ fn sample_rates() {
 fn highest_sample_rates() {
     for rate in [655_360u32, 1_048_575] {
         let mut spec = spec(ChannelMap::MONO);
-        spec.rate = SampleRate::new(f64::from(rate)).unwrap();
+        spec.sample_rate = SampleRate::new(f64::from(rate)).unwrap();
         let audio = test_audio::<i16>(spec, 5000);
         let file = encode(&audio).unwrap();
         assert_eq!(file[18..21], (rate << 4).to_be_bytes()[1..]);

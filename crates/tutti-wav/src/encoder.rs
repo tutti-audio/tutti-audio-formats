@@ -225,9 +225,9 @@ impl<S: WavSample> Encoder<S> {
         }
         let bytes_per_frame = u16::try_from(channel_count.count() * bytes_per_sample::<S>())
             .map_err(|_| SpecError::TooManyChannels(channel_count))?;
-        let sample_rate = spec.rate.get() as u32;
-        if sample_rate == 0 || f64::from(sample_rate) != spec.rate.get() {
-            return Err(SpecError::InvalidSampleRate(spec.rate));
+        let sample_rate = spec.sample_rate.get() as u32;
+        if sample_rate == 0 || f64::from(sample_rate) != spec.sample_rate.get() {
+            return Err(SpecError::InvalidSampleRate(spec.sample_rate));
         }
         let bytes_per_second = sample_rate
             .checked_mul(u32::from(bytes_per_frame))

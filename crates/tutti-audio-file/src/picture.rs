@@ -1,17 +1,15 @@
-//! The pictures in a FLAC file (RFC 9639, section 8.8).
+//! The pictures in tags (RFC 9639, section 8.8).
 
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::DecodeError;
-
-/// The media type of a block that contains a URI instead of an image.
-pub(crate) const URI_MEDIA_TYPE: &str = "-->";
-
-/// A picture that belongs to the audio in a FLAC file, such as the cover of an album.
+/// A picture that belongs to the audio in a file, such as the cover of an album.
 ///
-/// [`Decoder::pictures`](crate::Decoder::pictures) returns those of a file, and
-/// `EncoderOptions::picture` stores them in a new one.
+/// It is the picture block of a FLAC file, which Ogg Vorbis files contain too.
+///
+/// In `tutti-flac`, `Decoder::pictures` returns those of a file, and `EncoderOptions::picture` stores
+/// them in a new one. In `tutti-vorbis` it is `CommentHeader::pictures`, and
+/// `CommentField::from_picture`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[expect(
     clippy::exhaustive_structs,
@@ -46,15 +44,33 @@ pub enum PictureSource {
     /// The image is in the file.
     Image {
         /// The media type, such as `image/png`.
+        ///
+        /// It is empty or `image/` if the program that wrote the file did not know it. In an ID3v2.2
+        /// tag it can also be a name with three characters. Not every format can store every type.
         media_type: String,
         /// The image file.
         data: Vec<u8>,
     },
-    /// The image is at this URI, which can be relative to that of the FLAC file.
+    /// The image is at this URI, which can be relative to that of the audio file.
     ///
-    /// The specification requires applications to get the approval of the user before they retrieve
-    /// an image from the network, or from another directory than that of the FLAC file.
+    /// Applications must get the approval of the user before they retrieve an image from the
+    /// network, or from another directory than that of the audio file (RFC 9639, section 8.8).
     Uri(String),
+}
+
+impl PictureSource {
+    /// The media type that formats store for a [`Uri`](Self::Uri).
+    pub const URI_MEDIA_TYPE: &str = "-->";
+
+    /// Returns the media type that formats store, which is [`URI_MEDIA_TYPE`](Self::URI_MEDIA_TYPE)
+    /// for a URI.
+    #[must_use]
+    pub fn media_type(&self) -> &str {
+        match self {
+            Self::Image { media_type, .. } => media_type,
+            Self::Uri(_) => Self::URI_MEDIA_TYPE,
+        }
+    }
 }
 
 /// What a [`Picture`] shows.
@@ -136,20 +152,23 @@ const KINDS: [PictureKind; 21] = [
     PictureKind::PublisherLogo,
 ];
 
-impl PictureKind {
-    fn from_number(number: u32) -> Self {
+impl From<u32> for PictureKind {
+    /// Returns the kind with this number.
+    fn from(number: u32) -> Self {
         usize::try_from(number)
             .ok()
             .and_then(|index| KINDS.get(index).copied())
             .unwrap_or(Self::Reserved(number))
     }
+}
 
-    /// Returns the number of a kind that the specification defines.
-    pub(crate) fn to_number(self) -> Result<u32, crate::MetadataError> {
-        if let Self::Reserved(number) = self {
-            return Err(crate::MetadataError::ReservedPictureKind(number));
+impl From<PictureKind> for u32 {
+    /// Returns the number of the kind.
+    fn from(kind: PictureKind) -> Self {
+        match kind {
+            PictureKind::Reserved(number) => number,
+            _ => KINDS.iter().take_while(|&&other| other != kind).count() as Self,
         }
-        Ok(KINDS.iter().take_while(|&&kind| kind != self).count() as u32)
     }
 }
 
@@ -173,13 +192,16 @@ impl Picture {
         }
     }
 
-    /// Parses the contents of a metadata block.
-    pub(crate) fn parse(mut block: &[u8]) -> Result<Self, DecodeError> {
-        Self::parse_complete(&mut block).ok_or(DecodeError::InvalidData("a picture is incomplete"))
-    }
-
-    fn parse_complete(block: &mut &[u8]) -> Option<Self> {
-        let kind = PictureKind::from_number(read_u32(block)?);
+    /// Parses the contents of a picture block of a FLAC file.
+    ///
+    /// `decode_uri` converts the bytes of a [`Uri`](PictureSource::Uri), whose encoding depends on
+    /// the format.
+    ///
+    /// Returns `None` if the block is incomplete.
+    #[must_use]
+    pub fn parse(mut block: &[u8], decode_uri: fn(&[u8]) -> String) -> Option<Self> {
+        let block = &mut block;
+        let kind = PictureKind::from(read_u32(block)?);
         let media_type = read_text(block)?;
         let description = read_text(block)?;
         let [width, height, color_depth, color_count] = [
@@ -189,8 +211,8 @@ impl Picture {
             read_u32(block)?,
         ];
         let data = read_bytes(block)?;
-        let source = if media_type == URI_MEDIA_TYPE {
-            PictureSource::Uri(String::from_utf8_lossy(data).into_owned())
+        let source = if media_type == PictureSource::URI_MEDIA_TYPE {
+            PictureSource::Uri(decode_uri(data))
         } else {
             PictureSource::Image {
                 media_type,
@@ -207,6 +229,49 @@ impl Picture {
             source,
         })
     }
+
+    /// Returns the contents of a picture block of a FLAC file, with the `data` of the source.
+    ///
+    /// `data` is the image, or the encoded URI. The format can restrict the kind and the media type,
+    /// which are not checked.
+    ///
+    /// Returns `None` if a part has 4 GiB or more.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_audio_file::{Picture, PictureKind};
+    ///
+    /// let image = b"\x89PNG\r\n\x1A\n";
+    /// let picture = Picture::new(PictureKind::FrontCover, "image/png", image);
+    /// let block = picture.to_block(image).unwrap();
+    /// let parsed = Picture::parse(&block, |uri| String::from_utf8_lossy(uri).into_owned());
+    /// assert_eq!(parsed, Some(picture));
+    /// ```
+    #[must_use]
+    pub fn to_block(&self, data: &[u8]) -> Option<Vec<u8>> {
+        let media_type = self.source.media_type();
+        let mut parts = [media_type.as_bytes(), self.description.as_bytes(), data].into_iter();
+        if parts.any(|part| u32::try_from(part.len()).is_err()) {
+            return None;
+        }
+        // The kind, the properties, and three lengths.
+        let len = 8 * 4 + media_type.len() + self.description.len() + data.len();
+        let mut block = Vec::with_capacity(len);
+        block.extend_from_slice(&u32::from(self.kind).to_be_bytes());
+        push_with_len(&mut block, media_type.as_bytes());
+        push_with_len(&mut block, self.description.as_bytes());
+        for property in [self.width, self.height, self.color_depth, self.color_count] {
+            block.extend_from_slice(&property.to_be_bytes());
+        }
+        push_with_len(&mut block, data);
+        Some(block)
+    }
+}
+
+fn push_with_len(block: &mut Vec<u8>, contents: &[u8]) {
+    block.extend_from_slice(&(contents.len() as u32).to_be_bytes());
+    block.extend_from_slice(contents);
 }
 
 fn read_text(bytes: &mut &[u8]) -> Option<String> {

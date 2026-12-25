@@ -3,12 +3,11 @@
 use core::marker::PhantomData;
 use core::ops::Range;
 
+use tutti_audio_file::companding::{A_LAW, MU_LAW, decode_codes};
 use tutti_buffers::{ChannelCount, InterleavedMut, Sample, SampleFormat};
 use tutti_units::Frame;
 
-use crate::compression::{
-    A_LAW, FRAMES_PER_PACKET, MU_LAW, PACKET_LEN, decode_codes, decode_packet, is_valid_packet,
-};
+use crate::compression::{FRAMES_PER_PACKET, PACKET_LEN, decode_packet, is_valid_packet};
 use crate::header::Encoding;
 use crate::sample::{AiffSample, bytes_per_sample};
 use crate::{Compression, Header, HeaderError};
@@ -216,9 +215,11 @@ fn decode_packets<S: Sample>(
         let len = (FRAMES_PER_PACKET - skipped_frames) * channel_count;
         let (first, rest) = samples.split_at_mut(len.min(samples.len()));
         for (channel, packet) in packets.iter().enumerate() {
-            let decoded = &decode_packet(packet)[skipped_frames..];
+            let Some(decoded) = decode_packet(packet) else {
+                continue; // All packets are valid.
+            };
             let samples = first.iter_mut().skip(channel).step_by(channel_count);
-            for (sample, decoded) in samples.zip(decoded) {
+            for (sample, decoded) in samples.zip(&decoded[skipped_frames..]) {
                 *sample = decoded.convert_to();
             }
         }

@@ -3,9 +3,8 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::picture::{PictureSource, URI_MEDIA_TYPE};
 use crate::tags::ID3V2_HEADER_LEN;
-use crate::{Id3v2Contents, Id3v2Frame, Picture, PictureKind};
+use crate::{Id3v2Contents, Id3v2Frame, Picture, PictureKind, PictureSource};
 
 /// The identifiers of earlier versions that version 2.4 replaced by others.
 const REPLACED_IDS: [&[u8; 4]; 9] = [
@@ -57,7 +56,7 @@ pub enum MetadataError {
     IconNotPng(String),
     /// A picture has the kind [`Reserved`](PictureKind::Reserved) with this number.
     #[error("a picture of the kind `Reserved({0})` cannot be encoded")]
-    ReservedPictureKind(u8),
+    ReservedPictureKind(u32),
     /// There are several icons of this kind.
     #[error("there are several pictures of the kind {0:?}")]
     RepeatedIcon(PictureKind),
@@ -236,23 +235,21 @@ fn encode_contents(frame: &Id3v2Frame) -> Result<Vec<u8>, MetadataError> {
 }
 
 fn push_picture(bytes: &mut Vec<u8>, picture: &Picture) -> Result<(), MetadataError> {
-    let kind = picture.kind.to_number()?;
-    let media_type = match &picture.source {
-        PictureSource::Image { media_type, .. } => {
-            let is_printable = media_type.bytes().all(|byte| matches!(byte, b' '..=b'~'));
-            if !is_printable || media_type == URI_MEDIA_TYPE {
-                return Err(MetadataError::InvalidMediaType(media_type.clone()));
-            }
-            if picture.kind == PictureKind::PngFileIcon && media_type != "image/png" {
-                return Err(MetadataError::IconNotPng(media_type.clone()));
-            }
-            media_type
+    if let PictureKind::Reserved(number) = picture.kind {
+        return Err(MetadataError::ReservedPictureKind(number));
+    }
+    if let PictureSource::Image { media_type, .. } = &picture.source {
+        let is_printable = media_type.bytes().all(|byte| matches!(byte, b' '..=b'~'));
+        if !is_printable || media_type == PictureSource::URI_MEDIA_TYPE {
+            return Err(MetadataError::InvalidMediaType(media_type.clone()));
         }
-        PictureSource::Uri(_) => URI_MEDIA_TYPE,
-    };
+        if picture.kind == PictureKind::PngFileIcon && media_type != "image/png" {
+            return Err(MetadataError::IconNotPng(media_type.clone()));
+        }
+    }
     push_encoding(bytes, picture.description.is_ascii());
-    bytes.extend_from_slice(media_type.as_bytes());
-    bytes.extend_from_slice(&[0, kind]);
+    bytes.extend_from_slice(picture.source.media_type().as_bytes());
+    bytes.extend_from_slice(&[0, u32::from(picture.kind) as u8]);
     push_terminated(bytes, &picture.description)?;
     match &picture.source {
         PictureSource::Image { data, .. } => bytes.extend_from_slice(data),

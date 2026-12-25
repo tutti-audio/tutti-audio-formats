@@ -17,9 +17,11 @@ workspace = true
 [features]
 default = ["std"]
 # Reading from and writing to `std::io`.
-std = []
+std = ["tutti-audio-file/std"]
 
 [dependencies]
+# What the formats of audio files have in common.
+tutti-audio-file.workspace = true
 # The checksum of the samples, which is stored in the header.
 md-5.workspace = true
 # The sample formats, the channel map and the buffers a file is encoded from.

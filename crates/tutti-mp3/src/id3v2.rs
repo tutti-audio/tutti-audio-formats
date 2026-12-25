@@ -5,8 +5,8 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::picture::{Picture, PictureKind, PictureSource, URI_MEDIA_TYPE};
 use crate::tags::ID3V2_HEADER_LEN;
+use crate::{Picture, PictureKind, PictureSource};
 
 /// The identifiers of version 2.2, and those of version 2.3 with the same meaning.
 const SHORT_IDS: &[(&[u8; 3], &[u8; 4])] = &[
@@ -373,9 +373,9 @@ impl Id3v2Contents {
             reader.bytes.split_off_first()?;
             media_type
         };
-        let kind = PictureKind::from_number(*reader.bytes.split_off_first()?);
+        let kind = PictureKind::from(u32::from(*reader.bytes.split_off_first()?));
         let description = reader.terminated()?;
-        let source = if media_type == URI_MEDIA_TYPE {
+        let source = if media_type == PictureSource::URI_MEDIA_TYPE {
             PictureSource::Uri(latin1_until_null(reader.bytes))
         } else {
             PictureSource::Image {

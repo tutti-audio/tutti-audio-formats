@@ -8,7 +8,6 @@ use std::io::{Seek, Write};
 use tutti_buffers::{AudioBuf, SignalSpec};
 
 use crate::metadata::SPEAKER_MASK_FIELD;
-use crate::picture::URI_MEDIA_TYPE;
 use crate::vorbis_comment::is_valid_name;
 use crate::{
     CommentField, CompressionLevel, CueSheet, EncodeError, Encoder, FlacSample, Picture,
@@ -196,42 +195,36 @@ impl EncoderOptions {
     /// unchanged.
     pub fn picture(&mut self, picture: &Picture) -> Result<&mut Self, MetadataError> {
         let kind = picture.kind;
-        let number = kind.to_number()?;
-        let (media_type, data) = match &picture.source {
+        if let PictureKind::Reserved(number) = kind {
+            return Err(MetadataError::ReservedPictureKind(number));
+        }
+        let data = match &picture.source {
             PictureSource::Image { media_type, data } => {
                 let is_valid = media_type.bytes().all(|byte| matches!(byte, b' '..=b'~'));
-                if !is_valid || media_type.is_empty() || media_type == URI_MEDIA_TYPE {
+                if !is_valid || media_type.is_empty() || media_type == PictureSource::URI_MEDIA_TYPE
+                {
                     return Err(MetadataError::InvalidMediaType(media_type.clone()));
                 }
                 if kind == PictureKind::PngFileIcon && !media_type.eq_ignore_ascii_case("image/png")
                 {
                     return Err(MetadataError::IconNotPng(media_type.clone()));
                 }
-                (media_type.as_str(), data.as_slice())
+                data.as_slice()
             }
-            PictureSource::Uri(uri) => (URI_MEDIA_TYPE, uri.as_bytes()),
+            PictureSource::Uri(uri) => uri.as_bytes(),
         };
         let is_icon = matches!(kind, PictureKind::PngFileIcon | PictureKind::FileIcon);
         if self.icons.contains(&kind) {
             return Err(MetadataError::RepeatedIcon(kind));
         }
-        // The type, the properties, and three lengths.
-        let len = 8 * 4 + media_type.len() + picture.description.len() + data.len();
+        // The kind, the properties, and three lengths.
+        let len =
+            8 * 4 + picture.source.media_type().len() + picture.description.len() + data.len();
         check_len(len, MAX_BLOCK_LEN)?;
-
-        let mut encoded = Vec::with_capacity(len);
-        encoded.extend_from_slice(&number.to_be_bytes());
-        push_with_len(&mut encoded, media_type.as_bytes());
-        push_with_len(&mut encoded, picture.description.as_bytes());
-        for property in [
-            picture.width,
-            picture.height,
-            picture.color_depth,
-            picture.color_count,
-        ] {
-            encoded.extend_from_slice(&property.to_be_bytes());
-        }
-        push_with_len(&mut encoded, data);
+        let encoded = picture.to_block(data).ok_or(MetadataError::TooLong {
+            len,
+            max_len: MAX_BLOCK_LEN,
+        })?;
         self.metadata.pictures.push(encoded);
         if is_icon {
             self.icons.push(kind);
@@ -279,9 +272,4 @@ fn check_len(len: usize, max_len: usize) -> Result<(), MetadataError> {
         return Err(MetadataError::TooLong { len, max_len });
     }
     Ok(())
-}
-
-fn push_with_len(encoded: &mut Vec<u8>, bytes: &[u8]) {
-    encoded.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
-    encoded.extend_from_slice(bytes);
 }

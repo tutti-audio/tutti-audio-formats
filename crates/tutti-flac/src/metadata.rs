@@ -1,5 +1,6 @@
 //! Parsing of the metadata before the first frame of a FLAC file (RFC 9639, section 8).
 
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use tutti_buffers::{ChannelCount, SignalSpec};
@@ -8,9 +9,9 @@ use tutti_units::SampleRate;
 use crate::byte_reader::ByteReader;
 use crate::channel_layout::ChannelLayout;
 use crate::frame_decoder::{FrameHeader, FramePosition};
-use crate::io::{self, Read, Seek};
 use crate::vorbis_comment::find_speaker_mask;
 use crate::{ApplicationBlock, CueSheet, DecodeError, Picture, VorbisComment};
+use tutti_audio_file::io::{self, Read, Seek};
 
 /// The bytes that every FLAC file starts with.
 pub(crate) const SIGNATURE: &[u8; 4] = b"fLaC";
@@ -285,7 +286,8 @@ pub(crate) fn read_pictures(
 ) -> Result<Vec<Picture>, DecodeError> {
     let mut pictures = Vec::new();
     read_blocks(reader, PICTURE, |contents| {
-        pictures.push(Picture::parse(contents)?);
+        let picture = Picture::parse(contents, |uri| String::from_utf8_lossy(uri).into_owned());
+        pictures.push(picture.ok_or(DecodeError::InvalidData("a picture is incomplete"))?);
         Ok(true)
     })?;
     Ok(pictures)

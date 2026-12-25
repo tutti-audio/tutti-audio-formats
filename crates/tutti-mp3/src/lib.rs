@@ -7,9 +7,6 @@ extern crate alloc;
 #[cfg(feature = "std")]
 extern crate std;
 
-#[cfg(feature = "std")]
-use std::io;
-
 mod allocation;
 mod analysis;
 mod bands;
@@ -17,7 +14,6 @@ mod bit_rate;
 mod bit_reader;
 mod bit_writer;
 mod block_plan;
-mod byte_reader;
 mod checksum;
 mod decoder;
 mod encoder;
@@ -37,8 +33,6 @@ mod huffman_encoder;
 mod id3v1;
 mod id3v2;
 mod id3v2_writer;
-#[cfg(not(feature = "std"))]
-mod io;
 mod masking;
 mod picture;
 mod quantizer;
@@ -46,7 +40,6 @@ mod rate_control;
 mod scale_factor_encoder;
 mod scale_factors;
 mod side_info;
-mod slice_reader;
 mod stereo;
 mod subbands;
 mod synthesis;
@@ -64,8 +57,8 @@ pub use file::decode;
 pub use id3v1::Id3v1Tag;
 pub use id3v2::{Id3v2Contents, Id3v2Fault, Id3v2Frame, Id3v2Tag};
 pub use id3v2_writer::MetadataError;
-pub use picture::{Picture, PictureKind, PictureSource};
-pub use slice_reader::SliceReader;
+pub use picture::Picture;
+pub use tutti_audio_file::{PictureKind, PictureSource, SliceReader};
 #[cfg(feature = "std")]
 #[cfg_attr(docsrs, doc(cfg(feature = "std")))]
 pub use writer::{WriteError, Writer};

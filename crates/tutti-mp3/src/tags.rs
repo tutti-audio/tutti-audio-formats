@@ -2,10 +2,10 @@
 
 use core::ops::Range;
 
-use crate::byte_reader::ByteReader;
 use crate::id3v1::ID3V1_LEN;
 use crate::id3v2::synchsafe;
-use crate::io::{self, Read, Seek};
+use tutti_audio_file::ByteReader;
+use tutti_audio_file::io::{self, Read, Seek};
 
 /// The size of the header and of the footer of an ID3v2 tag.
 pub(crate) const ID3V2_HEADER_LEN: usize = 10;

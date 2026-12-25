@@ -20,6 +20,8 @@ default = ["std"]
 std = []
 
 [dependencies]
+# What the formats of audio files have in common.
+tutti-audio-file.workspace = true
 # The sample formats, the channel map and the buffers a file is read from and into.
 tutti-buffers.workspace = true
 # `Frame`, `Samples` and `SampleRate`.

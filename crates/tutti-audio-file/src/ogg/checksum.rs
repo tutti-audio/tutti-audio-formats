@@ -26,7 +26,8 @@ static TABLES: [[u32; 256]; CHUNK_LEN] = {
 };
 
 /// Returns the checksum of `bytes`, continuing from the checksum of the previous bytes.
-pub(crate) fn crc32(crc: u32, bytes: &[u8]) -> u32 {
+#[must_use]
+pub fn crc32(crc: u32, bytes: &[u8]) -> u32 {
     let (chunks, rest) = bytes.as_chunks::<CHUNK_LEN>();
     let crc = chunks.iter().fold(crc, |crc, chunk| {
         let mut chunk = *chunk;
@@ -49,6 +50,12 @@ mod tests {
     use alloc::vec::Vec;
 
     use super::*;
+
+    /// The checksum of "123456789" is the standard check value of CRC-32/CKSUM, which inverts it.
+    #[test]
+    fn check_value() {
+        assert_eq!(!crc32(0, b"123456789"), 0x765E_7680);
+    }
 
     /// Compares the checksum with the division of the bytes, one bit at a time.
     #[test]

@@ -225,7 +225,7 @@ fn sample_rate_is_exact() {
         f64::MAX,
     ] {
         let mut spec = spec(ChannelMap::MONO);
-        spec.rate = SampleRate::new(rate).unwrap();
+        spec.sample_rate = SampleRate::new(rate).unwrap();
         let file = encode(&test_audio::<i16>(spec, 1)).unwrap();
         assert_eq!(Header::parse(&file).unwrap().spec(), spec);
     }
