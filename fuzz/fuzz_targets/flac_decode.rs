@@ -22,6 +22,24 @@ fn check(file: &[u8]) {
     compare_with_claxon(file);
     check_application_blocks(file);
     check_metadata(file);
+    check_checksum(file);
+}
+
+/// Checks that verifying the checksum does not change the next samples.
+fn check_checksum(file: &[u8]) {
+    let Ok(mut decoder) = Decoder::new(Cursor::new(file)) else {
+        return;
+    };
+    let mut expected = decoder.with_reader(Cursor::new(file)).unwrap();
+    for frames in [10, 5000] {
+        _ = decoder.verify_checksum();
+        assert_eq!(decoder.position(), expected.position());
+        let samples = decode_integers(&mut decoder, frames);
+        assert!(samples == decode_integers(&mut expected, frames));
+        if samples.is_err() {
+            return;
+        }
+    }
 }
 
 /// Checks that reading the application blocks does not change the next samples, and that the blocks
@@ -72,6 +90,7 @@ fn check_metadata(file: &[u8]) {
     let comment = decoder.vorbis_comment().unwrap();
     assert_eq!(comment.map_or(Vec::new(), |comment| comment.fields), fields);
     assert_eq!(decoder.pictures().unwrap(), pictures);
+    decoder.verify_checksum().unwrap();
 }
 
 /// Checks that the samples are the same as those of another decoder, up to the first error of one.

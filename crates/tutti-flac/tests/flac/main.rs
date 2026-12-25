@@ -2,6 +2,7 @@
 
 mod application_blocks;
 mod channel_layout;
+mod checksum;
 mod decode_blocks;
 mod decode_encoded;
 mod decode_frames;

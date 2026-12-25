@@ -4,6 +4,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::ops::Range;
 
+use md5::{Digest, Md5};
 use tutti_buffers::{ChannelCount, InterleavedMut, Sample, SampleFormat, SignalSpec};
 use tutti_units::{Frame, Samples};
 
@@ -58,6 +59,12 @@ pub enum DecodeError {
         /// The number of frames that could be decoded.
         found: Frame,
     },
+    /// The file does not store a checksum of its samples.
+    #[error("the file has no checksum of its samples")]
+    MissingChecksum,
+    /// The decoded samples are not the ones that were encoded.
+    #[error("the checksum of the samples does not match")]
+    ChecksumMismatch,
     /// The block and the file have different sample formats.
     #[error("the block has {expected:?} samples, but the file has {found:?} samples")]
     SampleFormatMismatch {
@@ -128,6 +135,8 @@ impl From<io::Error> for DecodeError {
 pub struct Decoder<R> {
     reader: ByteReader<R>,
     metadata: Metadata,
+    /// The position of the first frame of the file, or of the stream in an Ogg file.
+    first_frame: FrameBoundary,
     /// The format of this part of the file.
     format: StreamFormat,
     /// The position of the first frame of this part.
@@ -274,6 +283,7 @@ impl<R: Read + Seek> Decoder<R> {
             reader,
             format: metadata.format,
             metadata,
+            first_frame: start,
             part_start: start,
             checked: start,
             has_next_part: false,
@@ -359,6 +369,7 @@ impl<R: Read + Seek> Decoder<R> {
         Ok(Decoder {
             reader,
             metadata: self.metadata,
+            first_frame: self.first_frame,
             format: self.format,
             part_start: self.part_start,
             checked: self.checked,
@@ -587,6 +598,7 @@ impl<R: Read + Seek> Decoder<R> {
         match contents {
             Ok(contents) => {
                 self.metadata = contents.metadata;
+                self.first_frame = contents.start;
                 self.format = contents.metadata.format;
                 self.fixed_block_size = contents.fixed_block_size;
                 self.min_second_start = contents.min_second_start;
@@ -666,6 +678,83 @@ impl<R: Read + Seek> Decoder<R> {
             }
         };
         !self.has_next_part
+    }
+
+    /// Decodes the whole file, and compares the samples with the MD5 checksum that the file stores.
+    ///
+    /// Each frame also has its own checksum, which [`decode`](Self::decode) always checks. This one
+    /// additionally shows errors of the encoder, and frames that were replaced by others.
+    ///
+    /// The [`position`](Self::position) stays the same. All parts of the file are checked, or those of
+    /// the current stream in an Ogg file. If the file states its length, data after the last frame is
+    /// ignored.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DecodeError::ChecksumMismatch`] if the samples are different, or
+    /// [`DecodeError::MissingChecksum`] if the file stores no checksum, which is optional. Returns
+    /// another error if a frame is missing or invalid, or if the file cannot be read. Positions in the
+    /// error count from the start of the file, and not from that of the part.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::AudioBuf;
+    /// use tutti_flac::{Decoder, SliceReader};
+    /// use tutti_units::SampleRate;
+    ///
+    /// let audio = AudioBuf::from_mono(SampleRate::HZ_48000, &[1i16, 2, 3]);
+    /// let file = tutti_flac::encode(&audio)?;
+    /// Decoder::new(SliceReader::new(&file))?.verify_checksum()?;
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn verify_checksum(&mut self) -> Result<(), DecodeError> {
+        let expected = self.metadata.checksum.ok_or(DecodeError::MissingChecksum)?;
+        let offset = self.reader.offset();
+        let (part_start, next_start) = (self.part_start, self.next_start);
+        // The positions in errors are then those in the file.
+        self.part_start = self.first_frame;
+        self.next_start = self.first_frame.start;
+        self.reader.seek(self.first_frame.offset);
+        // Decoding continues with the samples in this one.
+        let frame_decoder = core::mem::take(&mut self.frame_decoder);
+        let checksum = self.compute_checksum();
+        self.frame_decoder = frame_decoder;
+        self.reader.seek(offset);
+        self.part_start = part_start;
+        self.next_start = next_start;
+        if checksum? != expected {
+            return Err(DecodeError::ChecksumMismatch);
+        }
+        Ok(())
+    }
+
+    /// Returns the checksum of the samples from the next frame to the last one.
+    fn compute_checksum(&mut self) -> Result<[u8; 16], DecodeError> {
+        let mut checksum = Md5::new();
+        let mut bytes = Vec::new();
+        while self
+            .metadata
+            .frames
+            .is_none_or(|frames| self.next_start < frames)
+            && let Some(frame) = self.read_next_frame()?
+        {
+            // The samples are interleaved and little-endian, with as few bytes as possible.
+            let bytes_per_sample = frame.format.bits_per_sample.div_ceil(8) as usize;
+            let bytes_per_frame = bytes_per_sample * frame.format.channel_count.count();
+            bytes.resize((frame.end - frame.start) as usize * bytes_per_frame, 0);
+            for (channel, values) in self.frame_decoder.channels().enumerate() {
+                let samples = bytes[channel * bytes_per_sample..].chunks_mut(bytes_per_frame);
+                for (sample, value) in samples.zip(values) {
+                    let value = (*value as i32).to_le_bytes();
+                    sample[..bytes_per_sample].copy_from_slice(&value[..bytes_per_sample]);
+                }
+            }
+            checksum.update(&bytes);
+            self.reader.consume(frame.len);
+            self.next_start = frame.end;
+        }
+        Ok(checksum.finalize().into())
     }
 
     /// Reads the application blocks of the file, in their order.
@@ -810,47 +899,17 @@ impl<R: Read + Seek> Decoder<R> {
             if self.is_at_part_end() {
                 return Err(DecodeError::PartEnd);
             }
-            if self.reader.fill(1)?.is_empty() {
-                // Without a container, nothing shows whether the end is missing.
-                let is_missing = self
-                    .reader
-                    .stream()
-                    .is_some_and(|stream| stream.error.is_some());
-                if self.metadata.frames.is_some() || is_missing {
-                    return Err(self.unexpected_end());
-                }
+            let Some(frame) = self.read_next_frame()? else {
                 break;
-            }
-            let (start, end) = match self.read_frame(MAX_FRAME_LEN)? {
-                Ok(frame) if frame.start != self.next_start => {
-                    return Err(DecodeError::InvalidData("a frame has the wrong position"));
-                }
-                Ok(frame)
-                    if self
-                        .metadata
-                        .frames
-                        .is_some_and(|frames| frame.end > frames) =>
-                {
-                    return Err(DecodeError::InvalidData(
-                        "a frame ends after the length of the file",
-                    ));
-                }
-                Ok(frame) => {
-                    if frame.offset == self.checked.offset {
-                        self.check_format(&frame);
-                    }
-                    if frame.format != self.format {
-                        return Err(DecodeError::PartEnd);
-                    }
-                    self.reader.consume(frame.len);
-                    (frame.start, frame.end)
-                }
-                Err(FrameError::Incomplete) if self.reader.fill(0)?.len() >= MAX_FRAME_LEN => {
-                    return Err(DecodeError::InvalidData("a frame is too large"));
-                }
-                Err(FrameError::Incomplete) => return Err(self.unexpected_end()),
-                Err(FrameError::Invalid(reason)) => return Err(DecodeError::InvalidData(reason)),
             };
+            if frame.offset == self.checked.offset {
+                self.check_format(&frame);
+            }
+            if frame.format != self.format {
+                return Err(DecodeError::PartEnd);
+            }
+            self.reader.consume(frame.len);
+            let FrameLocation { start, end, .. } = frame;
             self.next_start = end;
             if self.metadata.frames.is_some_and(|frames| end >= frames) {
                 self.last_frame_end = Some(self.reader.offset());
@@ -865,6 +924,44 @@ impl<R: Read + Seek> Decoder<R> {
             return Err(DecodeError::PartEnd);
         }
         Ok(false)
+    }
+
+    /// Decodes the frame that starts at `next_start`, without moving the reader.
+    ///
+    /// Returns `None` at the end of a file that does not state its length.
+    fn read_next_frame(&mut self) -> Result<Option<FrameLocation>, DecodeError> {
+        if self.reader.fill(1)?.is_empty() {
+            // Without a container, nothing shows whether the end is missing.
+            let is_missing = self
+                .reader
+                .stream()
+                .is_some_and(|stream| stream.error.is_some());
+            if self.metadata.frames.is_some() || is_missing {
+                return Err(self.unexpected_end());
+            }
+            return Ok(None);
+        }
+        match self.read_frame(MAX_FRAME_LEN)? {
+            Ok(frame) if frame.start != self.next_start => {
+                Err(DecodeError::InvalidData("a frame has the wrong position"))
+            }
+            Ok(frame)
+                if self
+                    .metadata
+                    .frames
+                    .is_some_and(|frames| frame.end > frames) =>
+            {
+                Err(DecodeError::InvalidData(
+                    "a frame ends after the length of the file",
+                ))
+            }
+            Ok(frame) => Ok(Some(frame)),
+            Err(FrameError::Incomplete) if self.reader.fill(0)?.len() >= MAX_FRAME_LEN => {
+                Err(DecodeError::InvalidData("a frame is too large"))
+            }
+            Err(FrameError::Incomplete) => Err(self.unexpected_end()),
+            Err(FrameError::Invalid(reason)) => Err(DecodeError::InvalidData(reason)),
+        }
     }
 
     /// Returns an error if there is audio after the last frame, which ends at `end`.

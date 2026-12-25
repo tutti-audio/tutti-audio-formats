@@ -56,6 +56,8 @@ pub(crate) struct Metadata {
     pub(crate) max_block_size: u64,
     /// The number of samples per channel, if it is known.
     pub(crate) frames: Option<u64>,
+    /// The MD5 checksum of the samples, if it is known.
+    pub(crate) checksum: Option<[u8; 16]>,
     /// The position of the first frame in bytes.
     pub(crate) data_start: u64,
 }
@@ -121,6 +123,7 @@ impl Metadata {
         let channel_count = ChannelCount::from((packed >> 41 & 0x7) as u16 + 1);
         let bits_per_sample = (packed >> 36 & 0x1F) as u32 + 1;
         let frames = packed & ((1 << 36) - 1);
+        let checksum = stream_info.last_chunk().copied();
 
         if bits_per_sample < 4 {
             return Err(DecodeError::InvalidData("a sample has fewer than 4 bits"));
@@ -139,6 +142,7 @@ impl Metadata {
             min_block_size: min_block_size.into(),
             max_block_size: max_block_size.into(),
             frames: (frames != 0).then_some(frames),
+            checksum: checksum.filter(|checksum| *checksum != [0; 16]),
             data_start,
         })
     }
