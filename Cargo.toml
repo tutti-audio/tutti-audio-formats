@@ -35,9 +35,7 @@ tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "a67f6
 libm = "0.2.15"
 # `no_std`: the `Error` derive of the crates' error types, with core's `Error`.
 thiserror = { version = "2", default-features = false }
-# The compression of FLAC frames. The default features add threads, logging and `serde`.
-flacenc = { version = "0.5.1", default-features = false }
-# The version that `flacenc` uses.
+# The checksum of the samples in a FLAC file.
 md-5 = { version = "0.10.6", default-features = false }
 # A Vorbis decoder, for compatibility tests.
 lewton = "0.10.2"

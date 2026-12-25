@@ -145,7 +145,6 @@ impl PictureKind {
     }
 
     /// Returns the number of a kind that the specification defines.
-    #[cfg(feature = "std")]
     pub(crate) fn to_number(self) -> Result<u32, crate::MetadataError> {
         if let Self::Reserved(number) = self {
             return Err(crate::MetadataError::ReservedPictureKind(number));

@@ -1,6 +1,5 @@
 //! Encoding and decoding of whole files in memory.
 
-#[cfg(feature = "std")]
 use alloc::vec;
 use alloc::vec::Vec;
 use tutti_buffers::{
@@ -8,9 +7,7 @@ use tutti_buffers::{
     SampleFormat,
 };
 
-use crate::{DecodeError, Decoder, SliceReader};
-#[cfg(feature = "std")]
-use crate::{EncodeError, Encoder, FlacSample};
+use crate::{DecodeError, Decoder, EncodeError, Encoder, FlacSample, SliceReader};
 
 /// The number of frames to convert at a time.
 const FRAMES_PER_BLOCK: usize = 4096;
@@ -36,13 +33,11 @@ const MAX_RESERVED_SAMPLES: usize = 1 << 20;
 /// assert!(file.starts_with(b"fLaC"));
 /// # Ok::<(), tutti_flac::EncodeError>(())
 /// ```
-#[cfg(feature = "std")]
 pub fn encode<S: FlacSample>(audio: &AudioBuf<S>) -> Result<Vec<u8>, EncodeError> {
     encode_with(Encoder::new(audio.spec())?, audio)
 }
 
 /// Encodes a buffer with an encoder that has not encoded anything.
-#[cfg(feature = "std")]
 pub(crate) fn encode_with<S: FlacSample>(
     mut encoder: Encoder<S>,
     audio: &AudioBuf<S>,

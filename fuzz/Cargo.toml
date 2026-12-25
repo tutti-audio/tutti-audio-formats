@@ -24,15 +24,9 @@ debug-assertions = true
 overflow-checks = true
 debug = 1
 
-# The overflows of these crates are not errors of this repository. `cargo fuzz` enables debug
+# The overflows of this crate are not errors of this repository. `cargo fuzz` enables debug
 # assertions, and with them the checks. Cargo only disables the checks if the two values differ.
 [profile.release.package.claxon]
-debug-assertions = true
-overflow-checks = false
-
-# Version 0.5.1 subtracts one from zero for a prediction error of -2^31, and expects 2^32 - 1,
-# which it gets without the check. It then does not write the prediction, because it is too large.
-[profile.release.package.flacenc]
 debug-assertions = true
 overflow-checks = false
 

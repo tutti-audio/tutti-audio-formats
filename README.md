@@ -11,7 +11,7 @@ Encoders and decoders for audio file formats, with one crate per format.
 | Crate | Description |
 |---|---|
 | [`tutti-aiff`](crates/tutti-aiff) | Encoding and decoding of AIFF and AIFF-C files. Supports `no_std`. |
-| [`tutti-flac`](crates/tutti-flac) | Encoding and decoding of FLAC files. Decoding supports `no_std`. |
+| [`tutti-flac`](crates/tutti-flac) | Encoding and decoding of FLAC files. Supports `no_std`. |
 | [`tutti-mp3`](crates/tutti-mp3) | Decoding of MP3 files and of MPEG Audio Layers I and II, and reading of ID3 tags. Supports `no_std`. |
 | [`tutti-vorbis`](crates/tutti-vorbis) | Encoding and decoding of Ogg Vorbis files. Supports `no_std`. |
 | [`tutti-wav`](crates/tutti-wav) | Encoding and decoding of WAV files. Supports `no_std`. |

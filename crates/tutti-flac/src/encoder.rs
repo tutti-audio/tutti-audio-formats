@@ -65,10 +65,10 @@ pub enum EncodeError {
 
 /// Encodes blocks of samples as the bytes of a FLAC file.
 ///
-/// The encoder performs no I/O, and [`Writer`](crate::Writer) writes to a file directly. A file consists of the [`header`](Self::header), followed by the
-/// bytes from each call to [`encode`](Self::encode), followed by the bytes from
-/// [`finish`](Self::finish). Splitting the samples into different blocks does not change the
-/// bytes of the file.
+/// The encoder performs no I/O. With the feature `std`, `Writer` writes to a file directly. A file
+/// consists of the [`header`](Self::header), followed by the bytes from each call to
+/// [`encode`](Self::encode), followed by the bytes from [`finish`](Self::finish). Splitting the
+/// samples into different blocks does not change the bytes of the file.
 ///
 /// The header stores the length and the checksum of the samples, which are not known until the
 /// end. Write the initial header first, then overwrite it with the one that `finish` returns. A

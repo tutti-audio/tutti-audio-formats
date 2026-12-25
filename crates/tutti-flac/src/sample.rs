@@ -13,8 +13,8 @@ pub(crate) use sealed::Sealed;
 
 /// A sample format that this crate can encode without conversion.
 ///
-/// This trait is sealed, and implemented for `i8`, `i16` and [`I24`]. FLAC cannot store floats or
-/// unsigned integers, so other formats must first be converted with
+/// This trait is sealed, and implemented for `i8`, `i16`, [`I24`] and `i32`. FLAC cannot store
+/// floats or unsigned integers, so other formats must first be converted with
 /// [`convert`](tutti_buffers::convert).
 pub trait FlacSample: Sample + Sealed {}
 
@@ -36,6 +36,13 @@ impl Sealed for I24 {
     }
 }
 
+impl Sealed for i32 {
+    fn to_integer(self) -> i32 {
+        self
+    }
+}
+
 impl FlacSample for i8 {}
 impl FlacSample for i16 {}
 impl FlacSample for I24 {}
+impl FlacSample for i32 {}
