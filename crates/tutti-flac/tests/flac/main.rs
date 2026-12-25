@@ -3,6 +3,7 @@
 mod application_blocks;
 mod channel_layout;
 mod checksum;
+mod cue_sheets;
 mod decode_blocks;
 mod decode_encoded;
 mod decode_frames;

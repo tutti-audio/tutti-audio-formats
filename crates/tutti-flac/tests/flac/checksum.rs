@@ -19,13 +19,14 @@ fn decoder(file: &[u8]) -> Decoder<SliceReader<'_>> {
 /// The files were created with `flac`.
 #[test]
 fn files_of_flac() {
-    let files: [&[u8]; 6] = [
+    let files: [&[u8]; 7] = [
         include_bytes!("../data/i8.flac"),
         include_bytes!("../data/i12.flac"),
         include_bytes!("../data/i16.flac"),
         include_bytes!("../data/i24.flac"),
         include_bytes!("../data/i32.flac"),
         include_bytes!("../data/ogg_i8.ogg"),
+        include_bytes!("../data/cue_sheet.flac"),
     ];
     for file in files {
         decoder(file).verify_checksum().unwrap();

@@ -10,7 +10,7 @@ use crate::channel_layout::ChannelLayout;
 use crate::frame_decoder::{FrameHeader, FramePosition};
 use crate::io::{self, Read, Seek};
 use crate::vorbis_comment::find_speaker_mask;
-use crate::{ApplicationBlock, DecodeError, Picture, VorbisComment};
+use crate::{ApplicationBlock, CueSheet, DecodeError, Picture, VorbisComment};
 
 /// The bytes that every FLAC file starts with.
 pub(crate) const SIGNATURE: &[u8; 4] = b"fLaC";
@@ -20,6 +20,8 @@ pub(crate) const STREAM_INFO: u8 = 0;
 const APPLICATION: u8 = 2;
 /// The metadata block type of a Vorbis comment.
 pub(crate) const VORBIS_COMMENT: u8 = 4;
+/// The metadata block type of a cue sheet.
+pub(crate) const CUE_SHEET: u8 = 5;
 /// The metadata block type of a picture.
 pub(crate) const PICTURE: u8 = 6;
 /// The size of the stream information in bytes.
@@ -263,6 +265,18 @@ pub(crate) fn read_vorbis_comment(
         Ok(false)
     })?;
     Ok(comment)
+}
+
+/// Reads the cue sheets of a file whose metadata is valid.
+pub(crate) fn read_cue_sheets(
+    reader: &mut ByteReader<impl Read + Seek>,
+) -> Result<Vec<CueSheet>, DecodeError> {
+    let mut cue_sheets = Vec::new();
+    read_blocks(reader, CUE_SHEET, |contents| {
+        cue_sheets.push(CueSheet::parse(contents)?);
+        Ok(true)
+    })?;
+    Ok(cue_sheets)
 }
 
 /// Reads the pictures of a file whose metadata is valid.

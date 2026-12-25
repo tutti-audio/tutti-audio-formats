@@ -4,7 +4,7 @@ use crate::channel_layout::ChannelLayout;
 use crate::encoder_options::EncodedMetadata;
 use crate::frame_encoder::BLOCK_SIZE;
 use crate::metadata::{
-    PICTURE, SIGNATURE, SPEAKER_MASK_FIELD, STREAM_INFO, STREAM_INFO_LEN, VORBIS_COMMENT,
+    CUE_SHEET, PICTURE, SIGNATURE, SPEAKER_MASK_FIELD, STREAM_INFO, STREAM_INFO_LEN, VORBIS_COMMENT,
 };
 use alloc::format;
 use alloc::vec::Vec;
@@ -65,9 +65,11 @@ pub(crate) struct Totals {
 pub(crate) fn encode(format: Format, totals: Totals, metadata: &EncodedMetadata) -> HeaderBytes {
     let vorbis_comment = vorbis_comment(format.channel_layout, metadata);
     let pictures = metadata.pictures.iter().map(|picture| (PICTURE, picture));
+    let cue_sheets = metadata.cue_sheets.iter().map(|sheet| (CUE_SHEET, sheet));
     let mut blocks = vorbis_comment
         .iter()
         .map(|comment| (VORBIS_COMMENT, comment))
+        .chain(cue_sheets)
         .chain(pictures)
         .peekable();
 

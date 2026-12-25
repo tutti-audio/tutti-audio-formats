@@ -16,6 +16,7 @@ mod bit_writer;
 mod byte_reader;
 mod channel_layout;
 mod checksum;
+mod cue_sheet;
 mod decoder;
 mod encoder;
 mod encoder_options;
@@ -38,6 +39,7 @@ mod vorbis_comment;
 mod writer;
 
 pub use application_block::ApplicationBlock;
+pub use cue_sheet::{CueSheet, CueTrack, IndexPoint};
 pub use decoder::{DecodeError, Decoder};
 pub use encoder::{EncodeError, Encoder, SpecError};
 pub use encoder_options::{EncoderOptions, MetadataError};
