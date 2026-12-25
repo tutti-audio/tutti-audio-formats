@@ -27,6 +27,79 @@ Each crate converts between samples and the bytes of one file format, and guaran
 
 The crates do not open files or convert samples. Use [tutti-dsp](https://github.com/tutti-audio/tutti-dsp) for dither, resampling and channel conversion. The sample, channel map and buffer types are from [tutti-buffers](https://github.com/tutti-audio/tutti-buffers).
 
+## Supported features
+
+✅ supported, ❌ not supported. *Raw* means that the crate returns the bytes, and does not parse them. The README of each crate has the details.
+
+### WAV
+
+| Feature | Read | Write |
+|---|---|---|
+| Integers of 8, 16, 24 and 32 bits, floats of 32 and 64 bits | ✅ | ✅ |
+| Other numbers of bits, as the next larger integer | ✅ | ❌ |
+| A-law, µ-law, Microsoft ADPCM and IMA ADPCM | ✅ | ❌ |
+| Other compressed formats | ❌ | ❌ |
+| Speakers, and Furse-Malham ambisonics up to the third order | ✅ | ✅ |
+| RF64, for files over 4 GiB | ✅ | ✅ |
+| BW64 | ✅ | ❌ |
+| Wave lists (`wavl`) | ✅ | ❌ |
+| Markers and regions (`cue `, `labl`, `note`, `r64m`) | ✅ | ✅ |
+| Loops (`smpl`), texts (`INFO`) and broadcast information (`bext`) | ✅ | ✅ |
+| Playlists (`plst`), instruments (`inst`), iXML, and the object audio of BW64 | Raw | ❌ |
+
+### AIFF and AIFF-C
+
+| Feature | Read | Write |
+|---|---|---|
+| Integers of 8, 16, 24 and 32 bits, floats of 32 and 64 bits | ✅ | ✅ |
+| Other numbers of bits, as the next larger integer | ✅ | ❌ |
+| Little-endian samples (`sowt`) | ✅ | ❌ |
+| A-law, µ-law and IMA ADPCM (`ima4`) | ✅ | ❌ |
+| Other compressed formats, such as MACE | ❌ | ❌ |
+| Channel layouts (`CHAN`), with ambisonics of the first order | ✅ | ✅ |
+| Markers with their comments, instruments with loops, and texts | ✅ | ✅ |
+| Comments about the whole file (`COMT`) | Raw | ❌ |
+| MIDI data, AES channel status, and data of applications | Raw | ❌ |
+
+### FLAC
+
+| Feature | Read | Write |
+|---|---|---|
+| Bits per sample | 4 to 32 | 8, 16, 24, 32 |
+| Block sizes | Fixed and variable | Fixed |
+| Up to 8 channels, with speakers | ✅ | ✅ |
+| Comments, pictures and cue sheets | ✅ | ✅ |
+| Data of applications | Raw | ❌ |
+| Seek tables | Ignored, and not necessary for seeking | ❌ |
+| Checksums of the frames and of all samples | ✅ | ✅ |
+| FLAC in Ogg | ✅ | ❌ |
+| Ogg files with several streams at the same time | ❌ | ❌ |
+
+### Ogg Vorbis
+
+| Feature | Read | Write |
+|---|---|---|
+| Audio coding | Everything in the specification | Floor 1 and residue 1, with a variable bit rate |
+| 1 to 255 channels | ✅ | ✅ |
+| Comments and pictures | ✅ | ✅ |
+| Several files that were appended to each other | ✅ | ❌ |
+| Ogg files with several streams at the same time | ❌ | ❌ |
+
+### MP3
+
+| Feature | Read | Write |
+|---|---|---|
+| Layers I and II of MPEG-1 and 2 | ✅ | ❌ |
+| Layer III of MPEG-1, 2 and 2.5 | ✅ | ❌ |
+| Constant, variable and free bit rates | ✅ | ❌ |
+| Joint stereo | ✅ | ❌ |
+| ID3v1 and ID3v2.2 to 2.4, with pictures | ✅ | ❌ |
+| Compressed or encrypted ID3 frames | ❌ | ❌ |
+| Length in `Xing` and `Info` frames | ✅ | ❌ |
+| `VBRI` frames, APE and Lyrics3 tags | Skipped | ❌ |
+| Emphasis | Ignored | ❌ |
+| MPEG-2 multichannel | Only the stereo part | ❌ |
+
 ## Tests
 
 The tests of each crate compare it with the specification and with other decoders. [`fuzz`](fuzz) checks the guarantees above with random files, every day.
