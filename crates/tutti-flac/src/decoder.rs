@@ -154,6 +154,10 @@ pub struct Decoder<R> {
     next_stream: Option<u64>,
     /// The end of the last frame that the metadata states, once it was decoded.
     last_frame_end: Option<u64>,
+    /// Whether an error for the data after the last frame was returned.
+    is_rest_reported: bool,
+    /// The end of the last frame, once it is known that no audio follows it.
+    audio_end: Option<u64>,
 }
 
 /// A position between two frames.
@@ -282,6 +286,8 @@ impl<R: Read + Seek> Decoder<R> {
             needs_seek: false,
             next_stream,
             last_frame_end: None,
+            is_rest_reported: false,
+            audio_end: None,
         })
     }
 
@@ -366,6 +372,8 @@ impl<R: Read + Seek> Decoder<R> {
             needs_seek: false,
             next_stream: self.reader.stream().and_then(|stream| stream.next_stream),
             last_frame_end: self.last_frame_end,
+            is_rest_reported: false,
+            audio_end: self.audio_end,
         })
     }
 
@@ -413,6 +421,9 @@ impl<R: Read + Seek> Decoder<R> {
     }
 
     /// Decodes the next frames into `block`, and returns the number of frames.
+    ///
+    /// If the file has more audio after the number of frames that it states, such as another FLAC file
+    /// that was appended, this is an error once all of those frames are decoded.
     ///
     /// The returned number is only less than the length of `block` at the end of the file. At the end
     /// of a part that another one follows, this method returns [`DecodeError::PartEnd`] instead. The
@@ -505,13 +516,13 @@ impl<R: Read + Seek> Decoder<R> {
     ///
     /// This method can be called at any position. It decodes the frames of this part that were not
     /// decoded before, because the file does not state where the next part starts. Damaged frames
-    /// are left out. So are the first frames of another FLAC file that was appended, which the format
-    /// does not allow, because their positions are those of frames in this part.
+    /// are left out.
     ///
     /// # Errors
     ///
-    /// Returns an error if the file cannot be read, or if the next stream of an Ogg file is not a
-    /// valid FLAC stream. The decoder is then still in the same part, at the same position. The next
+    /// Returns an error if the file cannot be read, if the next stream of an Ogg file is not a valid
+    /// FLAC stream, or if there is more audio after the last frame and [`decode`](Self::decode) did
+    /// not return that error before. The decoder is then still in the same part, at the same position. The next
     /// call continues with the next stream whose first page is valid, and so skips one that has a
     /// different format. If the file could not be read, the next call tries the same part again.
     ///
@@ -546,6 +557,13 @@ impl<R: Read + Seek> Decoder<R> {
         self.needs_seek = true;
         self.pending = 0..0;
         let Some(first) = self.find_next_part()? else {
+            let has_all_frames = self
+                .metadata
+                .frames
+                .is_some_and(|frames| self.checked.start >= frames);
+            if has_all_frames && !self.is_rest_reported {
+                self.check_rest(self.checked.offset)?;
+            }
             return self.select_next_stream();
         };
         self.format = first.format;
@@ -574,6 +592,7 @@ impl<R: Read + Seek> Decoder<R> {
                 self.min_second_start = contents.min_second_start;
                 self.next_stream = contents.next_stream;
                 self.last_frame_end = None;
+                self.is_rest_reported = false;
                 self.start_part(contents.start);
                 Ok(true)
             }
@@ -841,7 +860,16 @@ impl<R: Read + Seek> Decoder<R> {
                 return Ok(true);
             }
         }
-        match self.reader.stream() {
+        self.check_rest(self.last_frame_end.unwrap_or(self.reader.len()))?;
+        if self.next_stream.is_some() {
+            return Err(DecodeError::PartEnd);
+        }
+        Ok(false)
+    }
+
+    /// Returns an error if there is audio after the last frame, which ends at `end`.
+    fn check_rest(&mut self, end: u64) -> Result<(), DecodeError> {
+        let error = match self.reader.stream() {
             // The pages after this error can contain audio.
             Some(stream)
                 if matches!(
@@ -849,21 +877,33 @@ impl<R: Read + Seek> Decoder<R> {
                     Some(StreamError::SeveralStreams | StreamError::Invalid(_))
                 ) =>
             {
-                Err(self.unexpected_end())
+                self.unexpected_end()
             }
             // The pages show that the data after the last frame belongs to this stream.
-            Some(_)
-                if self
-                    .last_frame_end
-                    .is_some_and(|end| end < self.reader.len()) =>
-            {
-                Err(DecodeError::InvalidData(
-                    "the Ogg stream has more frames than its metadata states",
-                ))
+            Some(_) if end < self.reader.len() => {
+                DecodeError::InvalidData("the Ogg stream has more frames than its metadata states")
             }
-            _ if self.next_stream.is_some() => Err(DecodeError::PartEnd),
-            _ => Ok(false),
-        }
+            Some(_) => return Ok(()),
+            None if end >= self.reader.len() || self.audio_end == Some(end) => return Ok(()),
+            // Other data, such as a tag, can follow the last frame.
+            None => {
+                self.reader.seek(end);
+                let has_frame = self.read_frame(MAX_FRAME_LEN)?.is_ok();
+                let has_file_start = metadata::has_file_start(&mut self.reader)?;
+                self.reader.seek(end);
+                if has_file_start {
+                    DecodeError::InvalidData("another FLAC file follows the last frame")
+                } else if has_frame {
+                    DecodeError::InvalidData("the file has more frames than its metadata states")
+                } else {
+                    // The rest is not read again.
+                    self.audio_end = Some(end);
+                    return Ok(());
+                }
+            }
+        };
+        self.is_rest_reported = true;
+        Err(error)
     }
 
     /// Returns the reason why the next frame is not in the file or in the stream.

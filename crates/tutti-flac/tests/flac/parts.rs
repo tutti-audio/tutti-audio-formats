@@ -315,6 +315,84 @@ fn seek_before_appended_file() {
     }
 }
 
+/// The format does not allow audio after the number of frames that the file states.
+#[test]
+fn audio_after_the_last_frame() {
+    const FILE: &str = "the file is invalid: another FLAC file follows the last frame";
+    const FRAMES: &str = "the file is invalid: the file has more frames than its metadata states";
+    let first = fixed_file(&[FIRST]);
+    let expected = FIRST.expected();
+    let mut id3v1 = [0; 128];
+    id3v1[..3].copy_from_slice(b"TAG");
+    let id3v2 = *b"ID3\x04\0\0\0\0\0\x05abcde";
+    for (rest, message) in [
+        (first.clone(), Some(FILE)),
+        (fixed_file(&[OTHERS[1]]), Some(FILE)),
+        ([&id3v2[..], &first].concat(), Some(FILE)),
+        ([&id3v1[..], &first].concat(), Some(FILE)),
+        ([&id3v2[..], &id3v1, &id3v2, &first].concat(), Some(FILE)),
+        ([b"junk", &first[..]].concat(), Some(FILE)),
+        (
+            [&[0; 30_000][..], &fixed_file(&[OTHERS[1]])].concat(),
+            Some(FILE),
+        ),
+        (fixed_frames(&[FIRST]).concat(), Some(FRAMES)),
+        (Vec::new(), None),
+        (id3v1.to_vec(), None),
+        (id3v2.to_vec(), None),
+        (b"fLaC".to_vec(), None),
+        (b"junk".to_vec(), None),
+        (vec![0; 30_000], None),
+    ] {
+        let file = [&first[..], &rest].concat();
+        let check = |result: Result<bool, DecodeError>| match message {
+            Some(message) => assert_eq!(result.unwrap_err().to_string(), message),
+            None => assert!(!result.unwrap()),
+        };
+        let mut decoder = Decoder::new(SliceReader::new(&file)).unwrap();
+        // All frames can be decoded, and then there is an error each time.
+        let (samples, result) = decode_block::<i8>(&mut decoder, expected.len());
+        assert!(result.is_ok());
+        assert_eq!(samples, expected);
+        for _ in 0..2 {
+            let (samples, result) = decode_block::<i8>(&mut decoder, 1);
+            assert!(samples.is_empty());
+            check(result.map(|_| false));
+        }
+        // The same error is not returned again.
+        assert!(!decoder.next_part().unwrap());
+
+        // The error is also returned if the end was not decoded.
+        let mut decoder = decoder.with_reader(SliceReader::new(&file)).unwrap();
+        check(decoder.next_part());
+        assert!(!decoder.next_part().unwrap());
+        assert_eq!(decoder.position(), Frame::ZERO);
+        let (samples, result) = decode_block::<i8>(&mut decoder, expected.len());
+        assert!(result.is_ok());
+        assert_eq!(samples, expected);
+        assert_eq!(
+            tutti_flac::decode(&file)
+                .map_err(|error| error.to_string())
+                .err()
+                .as_deref(),
+            message
+        );
+    }
+}
+
+/// The second file is found wherever it starts, also at the end of the buffer of the reader.
+#[test]
+fn appended_file_after_padding() {
+    let first = fixed_file(&[FIRST]);
+    for padding in (0..100).chain(32_600..32_800).chain(65_300..65_600) {
+        let file = [&first[..], &vec![0; padding], &first].concat();
+        let mut decoder = Decoder::new(SliceReader::new(&file)).unwrap();
+        let error = decoder.next_part().unwrap_err();
+        let message = "the file is invalid: another FLAC file follows the last frame";
+        assert_eq!(error.to_string(), message, "{padding} bytes");
+    }
+}
+
 /// Decodes a part from its start.
 fn decode_until_end(decoder: &mut Decoder<SliceReader<'_>>) {
     decoder.seek(Frame::ZERO).unwrap();

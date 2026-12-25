@@ -150,3 +150,22 @@ fn file_is_not_read_again() {
     decoder.with_reader(reader).unwrap();
     assert_eq!(read_len.get(), 0);
 }
+
+/// Data after the last frame is only searched for audio once.
+#[test]
+fn reads_at_the_end() {
+    let file = [fixed_file(&[FIRST]), vec![0; 200_000]].concat();
+    let read_len = Cell::new(0);
+    let mut decoder = Decoder::new(CountingReader {
+        file: Cursor::new(&file[..]),
+        read_len: &read_len,
+    })
+    .unwrap();
+    assert_eq!(decode_block::<i8>(&mut decoder, 100).unwrap().len(), 32);
+    assert!(read_len.get() >= 200_000);
+    read_len.set(0);
+    for _ in 0..10 {
+        assert!(decode_block::<i8>(&mut decoder, 100).unwrap().is_empty());
+    }
+    assert_eq!(read_len.get(), 0);
+}
