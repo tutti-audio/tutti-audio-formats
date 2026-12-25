@@ -447,7 +447,7 @@ pub fn check_mp3_round_trip(input: &[u8]) {
         8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 192, 224, 256, 320,
     ];
     // Few inputs have a valid sample rate, so it is chosen with the number.
-    let number = input.spec.rate.get() as usize;
+    let number = input.spec.sample_rate.get() as usize;
     let spec = SignalSpec::new(
         if number.is_multiple_of(2) {
             ChannelMap::MONO

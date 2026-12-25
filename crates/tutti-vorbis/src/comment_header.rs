@@ -4,7 +4,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::picture::PICTURE_FIELD;
-use crate::{DecodeError, Picture};
+use crate::{DecodeError, Picture, picture};
 
 /// The bytes that the comment header starts with.
 pub(crate) const START: &[u8; 7] = b"\x03vorbis";
@@ -77,7 +77,7 @@ impl CommentHeader {
     /// The item is [`DecodeError::InvalidData`] for a field that does not contain a complete
     /// picture. The others can still be used.
     pub fn pictures(&self) -> impl Iterator<Item = Result<Picture, DecodeError>> {
-        self.get_all(PICTURE_FIELD).map(Picture::parse)
+        self.get_all(PICTURE_FIELD).map(picture::parse)
     }
 
     /// Parses a packet.

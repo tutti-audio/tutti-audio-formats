@@ -22,7 +22,7 @@ cargo deny check
 ## Scope
 
 - A crate follows its format's published specification, which its README names. What another codec or an earlier version of this one did is no reason for a choice.
-- One crate per format, named for it. No crate depends on another here, and there is no shared crate: the types formats have in common are `tutti-buffers`'. A trait over formats waits for a second generic user.
+- One crate per format, named for it. A format crate depends on no other one. What several formats have in common is written once, in `tutti-audio-file`, and what samples have in common is in `tutti-buffers`. A trait over formats waits for a second generic user.
 - An encoder takes samples in the file's own format and never converts, dithers, resamples or reorders them.
 - Encoding works without I/O: an `Encoder` appends bytes and hands back the header. A `Writer` over `std::io` is a thin layer on it, behind the feature `std`. Nothing names a path.
 - What a format cannot state is an error, never a file that says something else.

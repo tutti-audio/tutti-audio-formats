@@ -8,19 +8,20 @@ use tutti_units::{Frame, SampleRate, Samples};
 
 use crate::channel_layout::channel_map;
 use crate::comment_header::{self, CommentHeader};
-use crate::io::{self, Read, Seek};
 use crate::packet_decoder::PacketDecoder;
 use crate::packet_reader::{PacketReader, ReadError};
 use crate::setup::{Identification, Setup};
 use crate::stream_index::{StreamError, StreamIndex};
+use tutti_audio_file::io::{self, Read, Seek};
 
 /// An error returned when an Ogg Vorbis file cannot be decoded.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum DecodeError {
     /// Reading the file failed.
+    ///
+    /// This cannot occur if no crate of the build enables the feature `std`.
     #[error("reading the file failed")]
-    #[cfg(feature = "std")]
     Io(#[from] io::Error),
     /// The file is not an Ogg Vorbis file.
     #[error("not an Ogg Vorbis file")]
@@ -59,27 +60,15 @@ pub enum DecodeError {
 impl DecodeError {
     /// Returns whether reading the file failed, and not the decoding of its contents.
     fn is_reader_failure(&self) -> bool {
-        #[cfg(feature = "std")]
-        let is_reader_failure = matches!(self, Self::Io(_));
-        // Reading from memory does not fail.
-        #[cfg(not(feature = "std"))]
-        let is_reader_failure = false;
-        is_reader_failure
-    }
-}
-
-#[cfg(not(feature = "std"))]
-impl From<io::Error> for DecodeError {
-    fn from(error: io::Error) -> Self {
-        match error {}
+        matches!(self, Self::Io(_))
     }
 }
 
 /// Decodes an Ogg Vorbis file in blocks.
 ///
 /// The decoder reads from any seekable reader, such as a [`File`] or a
-/// [`SliceReader`](crate::SliceReader). Without the `std` feature, it only reads from a
-/// [`SliceReader`](crate::SliceReader). Buffering is not necessary. The decoder starts at the first
+/// [`SliceReader`](crate::SliceReader). If no crate of the build enables the `std` feature, it only
+/// reads from a [`SliceReader`](crate::SliceReader). Buffering is not necessary. The decoder starts at the first
 /// frame, and each call to [`decode`](Self::decode) continues after the previous one.
 ///
 /// # Examples

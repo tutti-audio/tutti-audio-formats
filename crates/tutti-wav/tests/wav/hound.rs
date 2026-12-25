@@ -67,7 +67,7 @@ fn check_compatibility<S: HoundSample>() {
         writer.finalize().unwrap();
         let read = decode(file.get_ref()).unwrap();
         assert_eq!(read.format(), S::FORMAT);
-        assert_eq!(read.spec().rate, spec(map).rate);
+        assert_eq!(read.spec().sample_rate, spec(map).sample_rate);
         let mut got = samples.clone();
         got.fill(S::SILENCE);
         let read = read.into_audio_buf::<S>();

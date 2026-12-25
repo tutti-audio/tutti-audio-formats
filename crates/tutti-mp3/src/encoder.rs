@@ -219,12 +219,12 @@ impl Encoder {
         if !is_mono && spec.channels != ChannelMap::STEREO {
             return Err(SpecError::UnsupportedChannelMap);
         }
-        let format = FrameFormat::new(spec.rate.get(), is_mono)
-            .ok_or(SpecError::UnsupportedSampleRate(spec.rate))?;
+        let format = FrameFormat::new(spec.sample_rate.get(), is_mono)
+            .ok_or(SpecError::UnsupportedSampleRate(spec.sample_rate))?;
         let rate =
             Rate::new(bit_rate, &format).map_err(|bit_rate| SpecError::UnsupportedBitRate {
                 bit_rate,
-                sample_rate: spec.rate,
+                sample_rate: spec.sample_rate,
             })?;
         let first_header = format.header(0, false, false);
         let channel_count = spec.channels.channels();

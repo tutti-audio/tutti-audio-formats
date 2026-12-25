@@ -17,9 +17,11 @@ workspace = true
 [features]
 default = ["std"]
 # Reading from and writing to `std::io`, and the mathematical functions of `std`.
-std = []
+std = ["tutti-audio-file/std"]
 
 [dependencies]
+# What the formats of audio files have in common.
+tutti-audio-file.workspace = true
 # The mathematical functions without `std`.
 libm.workspace = true
 # The channel map and the buffers of the samples.

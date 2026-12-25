@@ -1,60 +1,77 @@
-//! Parsing of Ogg pages (RFC 3533, section 6).
+//! The pages of Ogg files (RFC 3533, section 6).
 
-use crate::checksum::crc32;
 use alloc::vec::Vec;
 
+mod checksum;
+
+pub use checksum::crc32;
+
 /// The bytes at the start of every page.
-pub(crate) const CAPTURE_PATTERN: &[u8; 4] = b"OggS";
+pub const CAPTURE_PATTERN: &[u8; 4] = b"OggS";
 /// The size of a header without its segment table.
-const FIXED_HEADER_LEN: usize = 27;
+pub const FIXED_HEADER_LEN: usize = 27;
 /// The maximum size of a page in bytes.
-pub(crate) const MAX_PAGE_LEN: usize = FIXED_HEADER_LEN + 255 + 255 * 255;
+pub const MAX_PAGE_LEN: usize = FIXED_HEADER_LEN + 255 + 255 * 255;
 
 /// The number of bytes that tell a page from other data.
-pub(crate) const PAGE_START_LEN: usize = 6;
+pub const PAGE_START_LEN: usize = 6;
 
-pub(crate) const CONTINUED: u8 = 0x01;
-pub(crate) const FIRST_PAGE: u8 = 0x02;
-pub(crate) const LAST_PAGE: u8 = 0x04;
+/// The flag of a page that starts with the rest of a packet from the previous page.
+pub const CONTINUED: u8 = 0x01;
+/// The flag of the first page of a stream.
+pub const FIRST_PAGE: u8 = 0x02;
+/// The flag of the last page of a stream.
+pub const LAST_PAGE: u8 = 0x04;
 
 /// The properties of a page with a valid checksum.
 #[derive(Clone, Debug)]
-pub(crate) struct Page {
+#[non_exhaustive]
+pub struct Page {
     /// The position in the file in bytes.
-    pub(crate) offset: u64,
+    pub offset: u64,
     /// The size in bytes, including the header.
-    pub(crate) len: usize,
+    pub len: usize,
     /// Whether the page starts with the rest of a packet from the previous page.
-    pub(crate) is_continued: bool,
+    pub is_continued: bool,
     /// Whether this is the first page of a stream.
-    pub(crate) is_first: bool,
+    pub is_first: bool,
     /// Whether this is the last page of a stream.
-    pub(crate) is_last: bool,
+    pub is_last: bool,
     /// The position after the last sample of the last packet that ends in the page, or `None` if
     /// no packet does.
-    pub(crate) end: Option<i64>,
+    pub end: Option<i64>,
     /// The number that identifies the stream.
-    pub(crate) serial: u32,
+    pub serial: u32,
     /// The number of the page in the stream.
-    pub(crate) sequence: u32,
+    pub sequence: u32,
     /// The size of each segment. A packet ends with the first segment of less than 255 bytes.
-    pub(crate) segments: Vec<u8>,
+    pub segments: Vec<u8>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PageError {
-    /// More bytes are needed.
+/// The reason why a page cannot be parsed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[expect(clippy::exhaustive_enums, reason = "decoders handle each case")]
+pub enum PageError {
+    /// The bytes end before the page does.
+    #[error("an Ogg page is incomplete")]
     Incomplete,
-    /// The bytes are not a valid page.
+    /// The bytes are not a valid page, for this reason.
+    #[error("{0}")]
     Invalid(&'static str),
 }
 
 impl Page {
     /// Parses the page at the start of `bytes`, which are at `offset` in the file.
-    pub(crate) fn parse(bytes: &[u8], offset: u64) -> Result<Self, PageError> {
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PageError::Incomplete`] if `bytes` are only the start of a page, and
+    /// [`PageError::Invalid`] if they are not a page or its checksum does not match.
+    #[expect(clippy::missing_panics_doc, reason = "the header is long enough")]
+    pub fn parse(bytes: &[u8], offset: u64) -> Result<Self, PageError> {
         let pattern_len = bytes.len().min(CAPTURE_PATTERN.len());
         if bytes[..pattern_len] != CAPTURE_PATTERN[..pattern_len] {
-            return Err(PageError::Invalid("a page is missing or damaged"));
+            return Err(PageError::Invalid("an Ogg page is missing or damaged"));
         }
         let header = bytes
             .first_chunk::<FIXED_HEADER_LEN>()
@@ -83,10 +100,12 @@ impl Page {
         // The checksum is calculated with zeros in its place.
         let checksum = crc32(crc32(crc32(0, &page[..22]), &[0; 4]), &page[26..]);
         if checksum != read_u32(22) {
-            return Err(PageError::Invalid("the checksum of a page does not match"));
+            return Err(PageError::Invalid(
+                "the checksum of an Ogg page does not match",
+            ));
         }
         if version != 0 {
-            return Err(PageError::Invalid("a page has an unknown version"));
+            return Err(PageError::Invalid("an Ogg page has an unknown version"));
         }
         let ends_packet = segments.iter().any(|&segment| segment < 255);
         Ok(Self {
@@ -103,17 +122,20 @@ impl Page {
     }
 
     /// Returns whether `bytes` are probably the start of a page.
-    pub(crate) fn is_start(bytes: &[u8]) -> bool {
+    #[must_use]
+    pub fn is_start(bytes: &[u8]) -> bool {
         matches!(bytes, [b'O', b'g', b'g', b'S', 0, 0..8, ..])
     }
 
     /// Returns whether `bytes` are probably the start of the first page of a stream.
-    pub(crate) fn is_stream_start(bytes: &[u8]) -> bool {
+    #[must_use]
+    pub fn is_stream_start(bytes: &[u8]) -> bool {
         Self::is_start(bytes) && bytes[5] & FIRST_PAGE != 0
     }
 
     /// Returns the number of packets that end in the page.
-    pub(crate) fn packet_count(&self) -> usize {
+    #[must_use]
+    pub fn packet_count(&self) -> usize {
         self.segments
             .iter()
             .filter(|&&segment| segment < 255)
@@ -121,7 +143,8 @@ impl Page {
     }
 
     /// Returns the size of the header in bytes.
-    pub(crate) fn header_len(&self) -> usize {
+    #[must_use]
+    pub fn header_len(&self) -> usize {
         FIXED_HEADER_LEN + self.segments.len()
     }
 }

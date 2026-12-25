@@ -3,10 +3,10 @@
 use core::marker::PhantomData;
 use core::ops::Range;
 
-use tutti_buffers::{ChannelCount, InterleavedMut, Sample, SampleFormat};
+use tutti_audio_file::companding::{A_LAW, MU_LAW, decode_codes};
+use tutti_buffers::{ChannelCount, InterleavedMut, SampleFormat};
 use tutti_units::Frame;
 
-use crate::compression::{A_LAW, MU_LAW};
 use crate::header::Encoding;
 use crate::sample::{WavSample, bytes_per_sample};
 use crate::{Header, HeaderError};
@@ -215,12 +215,5 @@ impl<S: WavSample> Decoder<S> {
             }
         }
         Ok(())
-    }
-}
-
-/// Decodes each of `codes` with a table.
-fn decode_codes<S: WavSample>(codes: &[u8], table: &[i16; 256], samples: &mut [S]) {
-    for (sample, code) in samples.iter_mut().zip(codes) {
-        *sample = table[usize::from(*code)].convert_to();
     }
 }

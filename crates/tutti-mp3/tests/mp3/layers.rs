@@ -300,7 +300,7 @@ fn files_of_encoders() {
         (LOW_RATE_FILE, 24_000.0, 1, 13, 5e-3),
     ] {
         let decoder = Decoder::new(SliceReader::new(file)).unwrap();
-        assert_eq!(decoder.spec().rate.get(), sample_rate);
+        assert_eq!(decoder.spec().sample_rate.get(), sample_rate);
         let channels = decoder.spec().channels.channels();
         assert_eq!(channels, ChannelCount::from_count(channel_count));
         assert_eq!(decoder.frames(), Some(Frame::new(mp3_frames * 1152)));

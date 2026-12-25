@@ -6,13 +6,13 @@ use core::ops::Range;
 use tutti_buffers::{ChannelCount, ChannelMap, InterleavedMut, SignalSpec};
 use tutti_units::{Frame, SampleRate, Samples};
 
-use crate::byte_reader::ByteReader;
 use crate::frame_decoder::{FrameDecoder, MAX_RESERVOIR_LEN};
 use crate::frame_index::{FrameIndex, IndexError, StartError};
 use crate::header::{Header, Layer};
 use crate::id3v1::ID3V1_LEN;
-use crate::io::{self, Read, Seek};
 use crate::{Id3v1Tag, Id3v2Tag};
+use tutti_audio_file::ByteReader;
+use tutti_audio_file::io::{self, Read, Seek};
 
 /// The number of samples to decode before a position, which affect the samples there.
 ///
@@ -25,8 +25,9 @@ const PREVIOUS_SAMPLES: u64 = 1152;
 #[non_exhaustive]
 pub enum DecodeError {
     /// Reading the file failed.
+    ///
+    /// This cannot occur if no crate of the build enables the feature `std`.
     #[error("reading the file failed")]
-    #[cfg(feature = "std")]
     Io(#[from] io::Error),
     /// The file is not a file of MPEG Audio Layer III (MP3), II or I.
     #[error("not an MP3 file")]
@@ -59,18 +60,11 @@ pub enum DecodeError {
     },
 }
 
-#[cfg(not(feature = "std"))]
-impl From<io::Error> for DecodeError {
-    fn from(error: io::Error) -> Self {
-        match error {}
-    }
-}
-
 /// Decodes an MP3 file in blocks.
 ///
 /// The decoder reads from any seekable reader, such as a [`File`] or a
-/// [`SliceReader`](crate::SliceReader). Without the `std` feature, it only reads from a
-/// [`SliceReader`](crate::SliceReader). Buffering is not necessary. The decoder starts at the first
+/// [`SliceReader`](crate::SliceReader). If no crate of the build enables the `std` feature, it only
+/// reads from a [`SliceReader`](crate::SliceReader). Buffering is not necessary. The decoder starts at the first
 /// frame, and each call to [`decode`](Self::decode) continues after the previous one.
 ///
 /// In this documentation, a frame is one sample of each channel. The frames of the MP3 format,

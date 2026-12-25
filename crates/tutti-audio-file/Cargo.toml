@@ -1,0 +1,29 @@
+[package]
+name = "tutti-audio-file"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "What the formats of audio files have in common"
+readme = "README.md"
+license.workspace = true
+repository.workspace = true
+keywords = ["audio", "file", "ogg", "picture", "no_std"]
+categories = ["multimedia::audio", "no-std"]
+exclude = ["tests/"]
+
+[lints]
+workspace = true
+
+[features]
+default = ["std"]
+# Reading from `std::io`.
+std = []
+
+[dependencies]
+# The conversion of decoded samples.
+tutti-buffers.workspace = true
+thiserror.workspace = true
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]

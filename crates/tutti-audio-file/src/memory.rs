@@ -1,4 +1,4 @@
-//! The parts of `std::io` that the decoder uses, for builds without `std`.
+//! The parts of `std::io` that decoders use, for builds without `std`.
 //!
 //! `alloc::io` can replace this module once it is stable.
 
@@ -8,25 +8,37 @@ use alloc::vec::Vec;
 const READ_LEN: usize = 1 << 15;
 
 /// An error that cannot occur, because reading from memory cannot fail.
-#[derive(Debug)]
-pub enum Error {}
+#[derive(Debug, thiserror::Error)]
+#[error("reading from memory failed")]
+pub struct Error(core::convert::Infallible);
 
-pub(crate) type Result<T> = core::result::Result<T, Error>;
+/// The result of reading.
+pub type Result<T> = core::result::Result<T, Error>;
 
 /// A position in a file.
 #[derive(Debug)]
+#[expect(clippy::exhaustive_enums, reason = "`Seek` has only these")]
 pub enum SeekFrom {
+    /// This many bytes after the start.
     Start(u64),
+    /// This many bytes after the end.
     End(i64),
 }
 
-pub trait Read {
+/// The part of [`std::io::Read`](https://doc.rust-lang.org/std/io/trait.Read.html) that decoders use.
+///
+/// It is implemented only for [`SliceReader`](crate::SliceReader).
+pub trait Read: sealed::Sealed {
+    /// Reads bytes into `buffer`, and returns how many.
+    #[expect(clippy::missing_errors_doc, reason = "there are no errors")]
     fn read(&mut self, buffer: &mut [u8]) -> Result<usize>;
 
+    /// Returns a reader that borrows this one.
     fn by_ref(&mut self) -> &mut Self {
         self
     }
 
+    /// Returns a reader of the next `limit` bytes.
     fn take(self, limit: u64) -> Take<Self>
     where
         Self: Sized,
@@ -44,9 +56,16 @@ impl<R: Read> Read for &mut R {
     }
 }
 
-pub trait Seek {
+/// The part of [`std::io::Seek`](https://doc.rust-lang.org/std/io/trait.Seek.html) that decoders use.
+///
+/// It is implemented only for [`SliceReader`](crate::SliceReader).
+pub trait Seek: sealed::Sealed {
+    /// Moves to `position`, and returns it in bytes from the start.
+    #[expect(clippy::missing_errors_doc, reason = "there are no errors")]
     fn seek(&mut self, position: SeekFrom) -> Result<u64>;
 
+    /// Moves to the start.
+    #[expect(clippy::missing_errors_doc, reason = "there are no errors")]
     fn rewind(&mut self) -> Result<()> {
         self.seek(SeekFrom::Start(0))?;
         Ok(())
@@ -61,8 +80,9 @@ pub struct Take<R> {
 }
 
 impl<R: Read> Take<R> {
-    /// Appends all bytes to `buffer`.
-    pub(crate) fn read_to_end(mut self, buffer: &mut Vec<u8>) -> Result<usize> {
+    /// Appends all bytes to `buffer`, and returns how many.
+    #[expect(clippy::missing_errors_doc, reason = "there are no errors")]
+    pub fn read_to_end(mut self, buffer: &mut Vec<u8>) -> Result<usize> {
         let start = buffer.len();
         loop {
             let len = buffer.len();
@@ -112,4 +132,12 @@ impl<T: AsRef<[u8]>> Seek for Cursor<T> {
         };
         Ok(self.position)
     }
+}
+
+mod sealed {
+    pub trait Sealed {}
+
+    impl<R: Sealed> Sealed for &mut R {}
+    impl<T> Sealed for super::Cursor<T> {}
+    impl Sealed for crate::SliceReader<'_> {}
 }

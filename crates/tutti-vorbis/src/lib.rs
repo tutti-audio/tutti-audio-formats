@@ -7,16 +7,11 @@ extern crate alloc;
 #[cfg(feature = "std")]
 extern crate std;
 
-#[cfg(feature = "std")]
-use std::io;
-
 mod base64;
 mod bit_reader;
 mod bit_writer;
 mod block_plan;
-mod byte_reader;
 mod channel_layout;
-mod checksum;
 mod codebook;
 mod codebook_builder;
 mod comment_header;
@@ -29,19 +24,15 @@ mod file;
 mod float;
 mod floor;
 mod floor_builder;
-#[cfg(not(feature = "std"))]
-mod io;
 mod masking;
 mod packet_decoder;
 mod packet_reader;
-mod page;
 mod page_writer;
 mod picture;
 mod residue;
 mod residue_builder;
 mod sample_history;
 mod setup;
-mod slice_reader;
 mod stream_builder;
 mod stream_index;
 mod transform;
@@ -53,8 +44,7 @@ pub use decoder::{DecodeError, Decoder};
 pub use encoder::{EncodeError, Encoder, Quality, SpecError, encode};
 pub use encoder_options::{EncoderOptions, MetadataError};
 pub use file::decode;
-pub use picture::{Picture, PictureKind, PictureSource};
-pub use slice_reader::SliceReader;
+pub use tutti_audio_file::{Picture, PictureKind, PictureSource, SliceReader};
 #[cfg(feature = "std")]
 #[cfg_attr(docsrs, doc(cfg(feature = "std")))]
 pub use writer::{WriteError, Writer};

@@ -10,10 +10,11 @@ use tutti_units::{Frame, Samples};
 
 use crate::byte_reader::ByteReader;
 use crate::frame_decoder::{FrameDecoder, FrameError, FrameHeader, MAX_HEADER_LEN};
-use crate::io::{self, Read, Seek};
 use crate::metadata::{self, Metadata, StreamFormat};
-use crate::ogg::{self, CAPTURE_PATTERN, OggStream, StreamError};
+use crate::ogg::{self, OggStream, StreamError};
 use crate::{ApplicationBlock, CueSheet, Picture, VorbisComment};
+use tutti_audio_file::io::{self, Read, Seek};
+use tutti_audio_file::ogg::CAPTURE_PATTERN;
 
 /// The maximum size of a frame in bytes, which is several times the size of the largest
 /// uncompressed frame.
@@ -30,8 +31,9 @@ const SEVERAL_STREAMS: DecodeError =
 #[non_exhaustive]
 pub enum DecodeError {
     /// Reading the file failed.
+    ///
+    /// This cannot occur if no crate of the build enables the feature `std`.
     #[error("reading the file failed")]
-    #[cfg(feature = "std")]
     Io(#[from] io::Error),
     /// The file is not a FLAC file.
     #[error("not a FLAC file")]
@@ -86,19 +88,7 @@ pub enum DecodeError {
 impl DecodeError {
     /// Returns whether reading the file failed, and not the decoding of its contents.
     fn is_reader_failure(&self) -> bool {
-        #[cfg(feature = "std")]
-        let is_reader_failure = matches!(self, Self::Io(_));
-        // Reading from memory does not fail.
-        #[cfg(not(feature = "std"))]
-        let is_reader_failure = false;
-        is_reader_failure
-    }
-}
-
-#[cfg(not(feature = "std"))]
-impl From<io::Error> for DecodeError {
-    fn from(error: io::Error) -> Self {
-        match error {}
+        matches!(self, Self::Io(_))
     }
 }
 
@@ -107,8 +97,8 @@ impl From<io::Error> for DecodeError {
 /// The file can also be an Ogg file with FLAC streams (RFC 9639, section 10.1).
 ///
 /// The decoder reads from any seekable reader, such as a [`File`] or a
-/// [`SliceReader`](crate::SliceReader). Without the `std` feature, it only reads from a
-/// [`SliceReader`](crate::SliceReader). Buffering is not necessary. The decoder starts at the first
+/// [`SliceReader`](crate::SliceReader). If no crate of the build enables the `std` feature, it only
+/// reads from a [`SliceReader`](crate::SliceReader). Buffering is not necessary. The decoder starts at the first
 /// frame, and each call to [`decode`](Self::decode) continues after the previous one.
 ///
 /// # Examples

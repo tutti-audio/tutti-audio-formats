@@ -151,11 +151,11 @@ impl<S: FlacSample> Encoder<S> {
             1..=MAX_CHANNELS => {}
             _ => return Err(SpecError::TooManyChannels(channel_count)),
         }
-        let sample_rate = spec.rate.get() as u32;
+        let sample_rate = spec.sample_rate.get() as u32;
         if !(1..=MAX_SAMPLE_RATE).contains(&sample_rate)
-            || f64::from(sample_rate) != spec.rate.get()
+            || f64::from(sample_rate) != spec.sample_rate.get()
         {
-            return Err(SpecError::InvalidSampleRate(spec.rate));
+            return Err(SpecError::InvalidSampleRate(spec.sample_rate));
         }
         let format = Format {
             sample_rate,

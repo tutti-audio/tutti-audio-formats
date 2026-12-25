@@ -4,13 +4,13 @@ use alloc::vec::Vec;
 
 use crate::bit_reader::bit_width;
 use crate::bit_writer::BitWriter;
-use crate::checksum::crc32;
 use crate::codebook_builder::CodebookBuilder;
 use crate::encoder_options::EncodedFields;
 use crate::floor_builder::FloorBuilder;
 use crate::page_writer::PageWriter;
 use crate::residue_builder::{ResidueBuilder, Weights};
 use crate::setup::{COMMENT, IDENTIFICATION, SETUP};
+use tutti_audio_file::ogg::crc32;
 
 /// The number of elements in a partition of a residue.
 pub(crate) const PARTITION_LEN: usize = 16;

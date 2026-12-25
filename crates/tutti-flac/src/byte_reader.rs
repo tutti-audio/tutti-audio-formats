@@ -3,8 +3,8 @@
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use crate::io::{self, Read, Seek, SeekFrom};
 use crate::ogg::OggStream;
+use tutti_audio_file::io::{self, Read, Seek, SeekFrom};
 
 /// The minimum number of bytes to read at a time.
 const READ_LEN: usize = 1 << 15;

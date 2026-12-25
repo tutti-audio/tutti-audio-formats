@@ -2,10 +2,10 @@
 
 use alloc::vec::Vec;
 
-use crate::io::{self, Read, Seek};
 use crate::packet_decoder::PacketDecoder;
 use crate::packet_reader::{PacketPosition, PacketReader, ReadError};
-use crate::page::Page;
+use tutti_audio_file::io::{self, Read, Seek};
+use tutti_audio_file::ogg::Page;
 
 /// The audio packets of a stream, whose positions were checked.
 ///

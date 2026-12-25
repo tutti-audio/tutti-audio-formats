@@ -257,9 +257,9 @@ impl Encoder {
         quality: Quality,
         fields: EncodedFields,
     ) -> Result<Self, SpecError> {
-        let sample_rate = spec.rate.get() as u32;
-        if f64::from(sample_rate) != spec.rate.get() || sample_rate == 0 {
-            return Err(SpecError::InvalidSampleRate(spec.rate));
+        let sample_rate = spec.sample_rate.get() as u32;
+        if f64::from(sample_rate) != spec.sample_rate.get() || sample_rate == 0 {
+            return Err(SpecError::InvalidSampleRate(spec.sample_rate));
         }
         let channel_count = spec.channels.channels();
         let channel_number = u8::try_from(channel_count.count())

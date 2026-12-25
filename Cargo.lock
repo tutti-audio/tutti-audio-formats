@@ -208,14 +208,23 @@ version = "0.1.0"
 dependencies = [
  "aifc",
  "thiserror",
+ "tutti-audio-file",
  "tutti-buffers",
  "tutti-units",
 ]
 
 [[package]]
+name = "tutti-audio-file"
+version = "0.1.0"
+dependencies = [
+ "thiserror",
+ "tutti-buffers",
+]
+
+[[package]]
 name = "tutti-buffers"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-buffers?rev=c41f15fc54440f0c5390f7c7eb515ca1f0e08aca#c41f15fc54440f0c5390f7c7eb515ca1f0e08aca"
+source = "git+https://github.com/tutti-audio/tutti-buffers?rev=e91ac530d42c2286be0233c668fae4545e8a8fd7#e91ac530d42c2286be0233c668fae4545e8a8fd7"
 dependencies = [
  "bytemuck",
  "libm",
@@ -230,6 +239,7 @@ dependencies = [
  "claxon",
  "md-5",
  "thiserror",
+ "tutti-audio-file",
  "tutti-buffers",
  "tutti-units",
 ]
@@ -240,6 +250,7 @@ version = "0.1.0"
 dependencies = [
  "libm",
  "thiserror",
+ "tutti-audio-file",
  "tutti-buffers",
  "tutti-units",
 ]
@@ -247,7 +258,7 @@ dependencies = [
 [[package]]
 name = "tutti-units"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-units?rev=b7752d4a40076f8052e7917121231ea7e8094245#b7752d4a40076f8052e7917121231ea7e8094245"
+source = "git+https://github.com/tutti-audio/tutti-units?rev=f2076fa3cf12ca5d5a5b256f21d6e78bcefbc343#f2076fa3cf12ca5d5a5b256f21d6e78bcefbc343"
 dependencies = [
  "bytemuck",
  "libm",
@@ -258,7 +269,7 @@ dependencies = [
 [[package]]
 name = "tutti-units-derive"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-units?rev=b7752d4a40076f8052e7917121231ea7e8094245#b7752d4a40076f8052e7917121231ea7e8094245"
+source = "git+https://github.com/tutti-audio/tutti-units?rev=f2076fa3cf12ca5d5a5b256f21d6e78bcefbc343#f2076fa3cf12ca5d5a5b256f21d6e78bcefbc343"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -272,6 +283,7 @@ dependencies = [
  "lewton",
  "libm",
  "thiserror",
+ "tutti-audio-file",
  "tutti-buffers",
  "tutti-units",
 ]
@@ -282,6 +294,7 @@ version = "0.1.0"
 dependencies = [
  "hound",
  "thiserror",
+ "tutti-audio-file",
  "tutti-buffers",
  "tutti-units",
 ]

@@ -209,10 +209,10 @@ fn compare_samples(file: &[u8]) -> CompareResult {
         );
         return Ok(Outcome::Different(text));
     }
-    if f64::from(reference.sample_rate()) != spec.rate.get() {
+    if f64::from(reference.sample_rate()) != spec.sample_rate.get() {
         let text = format!(
             "{:?}, but {} Hz with FFmpeg",
-            spec.rate,
+            spec.sample_rate,
             reference.sample_rate()
         );
         return Ok(Outcome::Different(text));

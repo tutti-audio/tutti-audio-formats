@@ -162,8 +162,8 @@ impl<S: AiffSample> Encoder<S> {
             1..=0x7FFF => {}
             _ => return Err(SpecError::TooManyChannels(channel_count)),
         }
-        let sample_rate =
-            extended::encode(spec.rate.get()).ok_or(SpecError::InvalidSampleRate(spec.rate))?;
+        let sample_rate = extended::encode(spec.sample_rate.get())
+            .ok_or(SpecError::InvalidSampleRate(spec.sample_rate))?;
         let channel_layout = if spec.channels == channel_layout::default_channel_map(channel_count)
         {
             None

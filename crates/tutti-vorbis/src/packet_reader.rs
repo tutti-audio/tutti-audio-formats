@@ -2,10 +2,10 @@
 
 use alloc::vec::Vec;
 
-use crate::byte_reader::ByteReader;
-use crate::io::{self, Read, Seek};
-use crate::page::{MAX_PAGE_LEN, PAGE_START_LEN, Page, PageError};
 use crate::stream_index::StreamError;
+use tutti_audio_file::ByteReader;
+use tutti_audio_file::io::{self, Read, Seek};
+use tutti_audio_file::ogg::{MAX_PAGE_LEN, PAGE_START_LEN, Page, PageError};
 
 /// A position between two packets.
 #[derive(Clone, Copy, Debug)]

@@ -21,10 +21,10 @@ fn channel_count_limits() {
 fn sample_rate_limits() {
     for rate in [0.5, 44_100.5, 1_048_576.0, 1e12] {
         let mut spec = spec(ChannelMap::MONO);
-        spec.rate = SampleRate::new(rate).unwrap();
+        spec.sample_rate = SampleRate::new(rate).unwrap();
         assert_eq!(
             Encoder::<i16>::new(spec).err(),
-            Some(SpecError::InvalidSampleRate(spec.rate))
+            Some(SpecError::InvalidSampleRate(spec.sample_rate))
         );
     }
 }
