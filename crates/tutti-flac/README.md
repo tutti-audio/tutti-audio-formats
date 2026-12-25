@@ -23,6 +23,8 @@ Use `Writer` to write a file in blocks or to choose a `CompressionLevel`, `Encod
 
 `Decoder::vorbis_comment` returns the title, artist and other texts that describe the audio, and `Decoder::pictures` the cover and other pictures. `EncoderOptions` stores them in a new file.
 
+`Decoder::verify_checksum` compares all samples with the checksum that the encoder stored.
+
 ## Without `std`
 
 The feature `std` is enabled by default. Without it, the crate needs only `alloc`, and encodes and decodes files in memory. Only `Writer` needs `std`:

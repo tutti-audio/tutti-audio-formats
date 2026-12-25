@@ -1,6 +1,7 @@
 //! Tests of FLAC in Ogg files (RFC 9639, section 10.1).
 
-use tutti_flac::{DecodeError, Decoder, SliceReader, decode};
+use tutti_buffers::ChannelMap;
+use tutti_flac::{CommentField, DecodeError, Decoder, EncoderOptions, SliceReader, decode};
 use tutti_units::Frame;
 
 use crate::decode_frames::{FrameFields, file, frame, write_verbatim};
@@ -168,6 +169,26 @@ fn several_parts() {
         assert_eq!(decoder.next_part().unwrap(), index < 4);
     }
     assert_eq!(decoder.position(), Frame::new(3));
+}
+
+/// Each stream has its own checksum, and its first frame can have another position.
+#[test]
+fn verify_checksum_of_streams() {
+    let first = crate::test_audio::<i16>(crate::spec(ChannelMap::MONO), 100);
+    let second = crate::test_audio::<i16>(crate::spec(ChannelMap::STEREO), 5000);
+    let mut options = EncoderOptions::new();
+    options
+        .comment_fields(&[CommentField::new("TITLE", "Second")])
+        .unwrap();
+    let mut file = to_pages(&tutti_flac::encode(&first).unwrap(), 1, 1).concat();
+    file.extend(to_pages(&options.encode(&second).unwrap(), 2, 1).concat());
+    let mut decoder = decoder(&file);
+    decoder.verify_checksum().unwrap();
+    assert!(decoder.next_part().unwrap());
+    decoder.verify_checksum().unwrap();
+    let mut other = decoder.with_reader(SliceReader::new(&file)).unwrap();
+    other.verify_checksum().unwrap();
+    assert!(!decoder.next_part().unwrap());
 }
 
 /// Returns a file whose metadata does not state the number of frames.
