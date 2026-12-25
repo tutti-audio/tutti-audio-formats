@@ -290,9 +290,16 @@ fn check_blocks_and_seeking<'a, D: FileDecoder<UnreliableReader<'a>>>(
                 // The next part can also have its own number.
                 assert!(frames == stated || D::COUNTS_NEXT_PARTS && frames < stated);
             }
-            // The pages of an Ogg file can have an error after the last sample.
+            // There can be more audio after the last sample, or an invalid page of an Ogg file.
             (Some(error), Some(stated))
-                if error.contains("several streams") || error.contains("Ogg") =>
+                if [
+                    "several streams",
+                    "Ogg",
+                    "more frames",
+                    "follows the last frame",
+                ]
+                .iter()
+                .any(|reason| error.contains(reason)) =>
             {
                 assert!(frames <= stated);
             }

@@ -140,11 +140,7 @@ fn compare_with_ogg(file: &[u8]) {
     assert_eq!(decoder.pictures().ok(), expected.pictures().ok());
     for frames in [1, 5000, 100, 9000] {
         let samples = decode_integers(&mut decoder, frames);
-        // Only the pages of an Ogg stream show that these frames belong to it.
-        if samples
-            .as_ref()
-            .is_err_and(|error| error.contains("more frames"))
-        {
+        if samples.as_ref().is_err_and(is_rest_error) {
             return;
         }
         assert!(samples.ok() == decode_integers(&mut expected, frames).ok());
@@ -153,10 +149,24 @@ fn compare_with_ogg(file: &[u8]) {
     let position = Frame::new(file.len() as u64 % 5000);
     decoder.seek(position).unwrap();
     expected.seek(position).unwrap();
-    let samples = decode_integers(&mut decoder, 50).ok();
-    assert!(samples == decode_integers(&mut expected, 50).ok());
-    assert_eq!(decoder.next_part().ok(), expected.next_part().ok());
+    let samples = decode_integers(&mut decoder, 50);
+    if samples.as_ref().is_err_and(is_rest_error) {
+        return;
+    }
+    assert!(samples.ok() == decode_integers(&mut expected, 50).ok());
+    let has_next_part = decoder.next_part().map_err(|error| error.to_string());
+    if has_next_part.as_ref().is_err_and(is_rest_error) {
+        return;
+    }
+    assert_eq!(has_next_part.ok(), expected.next_part().ok());
     assert_eq!(decoder.spec(), expected.spec());
+}
+
+/// Returns whether an Ogg stream has data after the last frame.
+///
+/// In a file without a container, only audio is an error, because other data can be a tag.
+fn is_rest_error(error: &String) -> bool {
+    error.contains("more frames")
 }
 
 /// Decodes a block, or returns the text of the error.

@@ -281,6 +281,29 @@ pub(crate) const NO_FRAME: &str = "the file ends before the first frame";
 
 const INCOMPLETE: DecodeError = DecodeError::InvalidData(NO_FRAME);
 
+/// Returns whether another file starts after the position of the reader.
+///
+/// There can be tags or padding before it, so all bytes are searched.
+pub(crate) fn has_file_start(reader: &mut ByteReader<impl Read + Seek>) -> io::Result<bool> {
+    // The signature, and the header of the stream information, which may be the last block.
+    const STARTS: [[u8; 8]; 2] = [*b"fLaC\0\0\0\x22", *b"fLaC\x80\0\0\x22"];
+    loop {
+        let bytes = reader.fill(8)?;
+        if bytes
+            .windows(8)
+            .any(|bytes| STARTS.iter().any(|start| start == bytes))
+        {
+            return Ok(true);
+        }
+        if bytes.len() < 8 {
+            return Ok(false);
+        }
+        // A start can have up to 7 bytes at the end of the buffer.
+        let len = bytes.len() - 7;
+        reader.consume(len);
+    }
+}
+
 /// Moves the reader to the end of an ID3v2 tag, and returns the position.
 ///
 /// The tag is not part of the FLAC format, but some software adds one to the start of a file.

@@ -325,7 +325,8 @@ fn contradictory_files() {
     let second = FrameFields { number: 1, ..first };
     assert_eq!(error_of([first, second], 32), None);
     assert_eq!(error_of([first, second], 0), None, "an unknown length");
-    assert_eq!(error_of([first, second], 16), None, "data after the end");
+    let error = error_of([first, second], 16).unwrap();
+    assert_eq!(error, "the file has more frames than its metadata states");
     let error = error_of([first, second], 31).unwrap();
     assert_eq!(error, "a frame ends after the length of the file");
     let missing = FrameFields { number: 2, ..first };
