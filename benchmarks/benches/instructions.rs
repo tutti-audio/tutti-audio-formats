@@ -101,6 +101,12 @@ fn encode_vorbis(audio: AudioBuf<f32>) -> Vec<u8> {
 }
 
 #[library_benchmark]
+#[bench::audio(float_audio())]
+fn encode_mp3(audio: AudioBuf<f32>) -> Vec<u8> {
+    tutti_mp3::encode(black_box(&audio)).unwrap()
+}
+
+#[library_benchmark]
 #[bench::audio(audio())]
 fn encode_wav(audio: AudioBuf<i16>) -> Vec<u8> {
     tutti_wav::encode(black_box(&audio)).unwrap()
@@ -134,6 +140,7 @@ library_benchmark_group!(
         seek,
         encode_flac,
         encode_vorbis,
+        encode_mp3,
         encode_wav,
         encode_aiff,
         decode_wav,
