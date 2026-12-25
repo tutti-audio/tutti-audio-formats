@@ -19,7 +19,13 @@ const MAX_CODE_VALUE: u16 = 15;
 const MAX_PAIR_BITS: u32 = 19 + 2;
 
 /// The number of additional bits of the tables from 16, all of which use one of two codes.
-const EXTRA_BITS: [u32; 16] = [1, 2, 3, 4, 6, 8, 10, 13, 4, 5, 6, 7, 8, 9, 11, 13];
+pub(crate) const EXTRA_BITS: [u32; 16] = [1, 2, 3, 4, 6, 8, 10, 13, 4, 5, 6, 7, 8, 9, 11, 13];
+
+/// The different codes of pairs.
+pub(crate) const PAIR_CODES: [Codes; 15] = [
+    CODES_1, CODES_2, CODES_3, CODES_5, CODES_6, CODES_7, CODES_8, CODES_9, CODES_10, CODES_11,
+    CODES_12, CODES_13, CODES_15, CODES_16, CODES_24,
+];
 
 /// A Huffman code.
 #[derive(Debug)]
@@ -79,12 +85,8 @@ pub(crate) struct HuffmanDecoder {
 
 impl HuffmanDecoder {
     pub(crate) fn new() -> Self {
-        let codes = [
-            CODES_1, CODES_2, CODES_3, CODES_5, CODES_6, CODES_7, CODES_8, CODES_9, CODES_10,
-            CODES_11, CODES_12, CODES_13, CODES_15, CODES_16, CODES_24,
-        ];
         Self {
-            pair_tables: codes.into_iter().map(CodeTable::new).collect(),
+            pair_tables: PAIR_CODES.into_iter().map(CodeTable::new).collect(),
             quad_tables: [QUADS_0, QUADS_1].map(CodeTable::new),
         }
     }

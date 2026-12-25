@@ -43,7 +43,102 @@ pub(crate) struct Header {
     pub(crate) has_intensity: bool,
 }
 
+/// Returns the standard bit rates in kilobits per second, by the index in the header minus 1.
+fn bit_rates(version: Version, layer: Layer) -> &'static [u32; 14] {
+    match (version, layer) {
+        (Version::Mpeg1, Layer::First) => &[
+            32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448,
+        ],
+        (Version::Mpeg1, Layer::Second) => &[
+            32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384,
+        ],
+        (Version::Mpeg1, Layer::Third) => &[
+            32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320,
+        ],
+        (Version::Mpeg2 | Version::Mpeg25, Layer::First) => &[
+            32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256,
+        ],
+        (Version::Mpeg2 | Version::Mpeg25, _) => {
+            &[8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160]
+        }
+    }
+}
+
+/// Returns the sample rate in hertz with an index from 0 to 2.
+fn sample_rate(version: Version, index: usize) -> u32 {
+    let divisor = match version {
+        Version::Mpeg1 => 1,
+        Version::Mpeg2 => 2,
+        Version::Mpeg25 => 4,
+    };
+    [44_100, 48_000, 32_000][index] / divisor
+}
+
+/// The properties of the frames of Layer III that an encoder writes.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FrameFormat {
+    version: Version,
+    rate_index: usize,
+    is_mono: bool,
+}
+
+impl FrameFormat {
+    /// Returns the parsed header of a frame, with the arguments of [`encode`](Self::encode).
+    pub(crate) fn header(&self, bit_rate: usize, has_padding: bool, has_mid_side: bool) -> Header {
+        Header::parse(&self.encode(bit_rate, has_padding, has_mid_side))
+            .expect("the encoded header is valid")
+    }
+
+    /// Returns the format for a sample rate in hertz, or `None` if there is none.
+    pub(crate) fn new(rate: f64, is_mono: bool) -> Option<Self> {
+        [Version::Mpeg1, Version::Mpeg2, Version::Mpeg25]
+            .into_iter()
+            .flat_map(|version| (0..3).map(move |rate_index| (version, rate_index)))
+            .find(|&(version, rate_index)| f64::from(sample_rate(version, rate_index)) == rate)
+            .map(|(version, rate_index)| Self {
+                version,
+                rate_index,
+                is_mono,
+            })
+    }
+
+    /// Returns the bit rates in kilobits per second, in ascending order.
+    pub(crate) fn bit_rates(&self) -> &'static [u32; 14] {
+        bit_rates(self.version, Layer::Third)
+    }
+
+    /// Encodes the header of a frame, whose bit rate has the index `bit_rate` in
+    /// [`bit_rates`](Self::bit_rates).
+    pub(crate) fn encode(
+        &self,
+        bit_rate: usize,
+        has_padding: bool,
+        has_mid_side: bool,
+    ) -> [u8; HEADER_LEN] {
+        let version = match self.version {
+            Version::Mpeg1 => 3,
+            Version::Mpeg2 => 2,
+            Version::Mpeg25 => 0,
+        };
+        let mode = if self.is_mono { 3 } else { 1 };
+        [
+            0xFF,
+            // Layer III, without a checksum.
+            0xE0 | version << 3 | 1 << 1 | 1,
+            (bit_rate as u8 + 1) << 4 | (self.rate_index as u8) << 2 | u8::from(has_padding) << 1,
+            // The file is marked as an original, because it is not known to be a copy.
+            mode << 6 | u8::from(has_mid_side) << 5 | 1 << 2,
+        ]
+    }
+}
+
 impl Header {
+    /// Returns the number of bytes for scale factors and spectra in a frame of an encoder.
+    pub(crate) fn payload_len(&self) -> usize {
+        self.frame_len()
+            .map_or(0, |len| len.saturating_sub(self.data_start()))
+    }
+
     /// Parses the header at the start of `bytes`, or returns `None` if there is none.
     pub(crate) fn parse(bytes: &[u8]) -> Option<Self> {
         let &[first, second, third, fourth] = bytes.first_chunk()?;
@@ -67,37 +162,18 @@ impl Header {
         if bit_rate_index == 15 || rate_index == 3 {
             return None;
         }
-        let bit_rates: &[u32; 14] = match (version, layer) {
-            (Version::Mpeg1, Layer::First) => &[
-                32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448,
-            ],
-            (Version::Mpeg1, Layer::Second) => &[
-                32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384,
-            ],
-            (Version::Mpeg1, Layer::Third) => &[
-                32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320,
-            ],
-            // The extension only has Layer III.
-            (Version::Mpeg25, Layer::First | Layer::Second) => return None,
-            (Version::Mpeg2, Layer::First) => &[
-                32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256,
-            ],
-            (Version::Mpeg2 | Version::Mpeg25, _) => {
-                &[8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160]
-            }
-        };
-        let divisor = match version {
-            Version::Mpeg1 => 1,
-            Version::Mpeg2 => 2,
-            Version::Mpeg25 => 4,
-        };
+        // The extension only has Layer III.
+        if version == Version::Mpeg25 && layer != Layer::Third {
+            return None;
+        }
+        let bit_rates = bit_rates(version, layer);
         let mode = fourth >> 6;
         let is_joint = mode == 1;
         Some(Self {
             version,
             layer,
             rate_index,
-            sample_rate: [44_100, 48_000, 32_000][rate_index] / divisor,
+            sample_rate: sample_rate(version, rate_index),
             has_checksum: second & 1 == 0,
             bit_rate: bit_rate_index
                 .checked_sub(1)

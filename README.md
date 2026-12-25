@@ -12,7 +12,7 @@ Encoders and decoders for audio file formats, with one crate per format.
 |---|---|
 | [`tutti-aiff`](crates/tutti-aiff) | Encoding and decoding of AIFF and AIFF-C files. Supports `no_std`. |
 | [`tutti-flac`](crates/tutti-flac) | Encoding and decoding of FLAC files. Supports `no_std`. |
-| [`tutti-mp3`](crates/tutti-mp3) | Decoding of MP3 files and of MPEG Audio Layers I and II, and reading of ID3 tags. Supports `no_std`. |
+| [`tutti-mp3`](crates/tutti-mp3) | Encoding and decoding of MP3 files, decoding of MPEG Audio Layers I and II, and ID3 tags. Supports `no_std`. |
 | [`tutti-vorbis`](crates/tutti-vorbis) | Encoding and decoding of Ogg Vorbis files. Supports `no_std`. |
 | [`tutti-wav`](crates/tutti-wav) | Encoding and decoding of WAV files. Supports `no_std`. |
 
@@ -90,12 +90,16 @@ The crates do not open files or convert samples. Use [tutti-dsp](https://github.
 | Feature | Read | Write |
 |---|---|---|
 | Layers I and II of MPEG-1 and 2 | ✅ | ❌ |
-| Layer III of MPEG-1, 2 and 2.5 | ✅ | ❌ |
-| Constant, variable and free bit rates | ✅ | ❌ |
-| Joint stereo | ✅ | ❌ |
-| ID3v1 and ID3v2.2 to 2.4, with pictures | ✅ | ❌ |
+| Layer III of MPEG-1, 2 and 2.5 | ✅ | ✅ |
+| Constant and variable bit rates | ✅ | ✅ |
+| Free bit rates, which the headers do not state | ✅ | ❌ |
+| Sum and difference of the channels (mid/side stereo) | ✅ | ✅ |
+| Intensity stereo | ✅ | ❌ |
+| Checksums of the frames | ✅ | ❌ |
+| ID3v2.4, with pictures | ✅ | ✅ |
+| ID3v1, ID3v2.2 and ID3v2.3 | ✅ | ❌ |
 | Compressed or encrypted ID3 frames | ❌ | ❌ |
-| Length in `Xing` and `Info` frames | ✅ | ❌ |
+| Exact length, in `Xing` and `Info` frames | ✅ | ✅ |
 | `VBRI` frames, APE and Lyrics3 tags | Skipped | ❌ |
 | Emphasis | Ignored | ❌ |
 | MPEG-2 multichannel | Only the stereo part | ❌ |

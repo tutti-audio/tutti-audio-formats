@@ -13,7 +13,7 @@ pub(crate) const SUBBAND_COUNT: usize = 32;
 pub(crate) const SUBBAND_LEN: usize = 18;
 
 /// The factors that reduce the aliasing between adjacent subbands.
-const ALIASING: [f64; 8] = [
+pub(crate) const ALIASING: [f64; 8] = [
     -0.6, -0.535, -0.33, -0.185, -0.095, -0.041, -0.0142, -0.0037,
 ];
 
@@ -33,27 +33,20 @@ pub(crate) struct Transform {
 
 impl Transform {
     pub(crate) fn new() -> Self {
-        // The window of a block of `len` samples.
-        let sine = |index: usize, len: usize| (PI / len as f64 * (index as f64 + 0.5)).sin();
-        let start = |index| match index {
-            0..18 => sine(index, 36),
-            18..24 => 1.0,
-            24..30 => sine(index - 18, 12),
-            _ => 0.0,
-        };
         let long_windows = [
-            core::array::from_fn(|index| sine(index, 36) as f32),
-            core::array::from_fn(|index| start(index) as f32),
-            [0.0; 36],
-            core::array::from_fn(|index| start(35 - index) as f32),
-        ];
+            BlockType::Long,
+            BlockType::Start,
+            BlockType::Short,
+            BlockType::Stop,
+        ]
+        .map(|block_type| core::array::from_fn(|index| long_window(block_type, index) as f32));
         Self {
             aliasing: ALIASING.map(|factor| {
                 let scale = (1.0 + factor * factor).sqrt();
                 [(1.0 / scale) as f32, (factor / scale) as f32]
             }),
             long_windows,
-            short_window: core::array::from_fn(|index| sine(index, 12) as f32),
+            short_window: core::array::from_fn(|index| sine_window(index, 12) as f32),
             long_cosines: cosines(),
             short_cosines: cosines(),
         }
@@ -155,6 +148,23 @@ impl Transform {
         }
         output.copy_from_slice(&samples[..SUBBAND_LEN]);
         overlap.copy_from_slice(&samples[SUBBAND_LEN..]);
+    }
+}
+
+/// Returns the value of the window of a block of `len` samples.
+fn sine_window(index: usize, len: usize) -> f64 {
+    (PI / len as f64 * (index as f64 + 0.5)).sin()
+}
+
+/// Returns the value of the window of a long block, or zero for `BlockType::Short`.
+pub(crate) fn long_window(block_type: BlockType, index: usize) -> f64 {
+    match (block_type, index) {
+        (BlockType::Long, _) => sine_window(index, 36),
+        (BlockType::Start, 0..18) => sine_window(index, 36),
+        (BlockType::Start, 18..24) => 1.0,
+        (BlockType::Start, 24..30) => sine_window(index - 18, 12),
+        (BlockType::Stop, _) => long_window(BlockType::Start, 35 - index),
+        (BlockType::Start | BlockType::Short, _) => 0.0,
     }
 }
 

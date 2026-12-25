@@ -1,0 +1,57 @@
+//! The size of a file.
+
+/// How similar a file with a variable bit rate is to the original, from 0 to 1.
+///
+/// A higher quality makes the file larger. The [default](Self::default) is 0.5.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_mp3::Quality;
+///
+/// let quality = Quality::new(0.8).unwrap();
+/// assert!(quality > Quality::default());
+/// assert_eq!(Quality::new(1.1), None);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
+pub struct Quality(f32);
+
+impl Quality {
+    /// The quality of the smallest files, 0.
+    pub const MIN: Self = Self(0.0);
+    /// The highest quality, 1.
+    pub const MAX: Self = Self(1.0);
+
+    /// Creates a quality, or returns `None` if `value` is not from 0 to 1.
+    #[must_use]
+    pub fn new(value: f32) -> Option<Self> {
+        (0.0..=1.0).contains(&value).then_some(Self(value))
+    }
+
+    /// Returns the value from 0 to 1.
+    #[must_use]
+    pub fn get(self) -> f32 {
+        self.0
+    }
+}
+
+impl Default for Quality {
+    fn default() -> Self {
+        Self(0.5)
+    }
+}
+
+/// The size of an MP3 file for each second of audio.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum BitRate {
+    /// Every second has this number of bits, such as 256000.
+    ///
+    /// Files with a sample rate of 32 kHz or more can have 32000, 40000, 48000, 56000, 64000, 80000,
+    /// 96000, 112000, 128000, 160000, 192000, 224000, 256000 or 320000 bits. Those with a lower one
+    /// can have 8000, 16000, 24000, 32000, 40000, 48000, 56000, 64000, 80000, 96000, 112000, 128000,
+    /// 144000 or 160000 bits.
+    Constant(u32),
+    /// Every part of the audio has the number of bits that it needs for a quality.
+    Variable(Quality),
+}

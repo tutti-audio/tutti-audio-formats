@@ -3,6 +3,8 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use crate::MetadataError;
+
 /// The media type of a frame that contains a URI instead of an image.
 pub(crate) const URI_MEDIA_TYPE: &str = "-->";
 
@@ -127,5 +129,30 @@ impl PictureKind {
             .get(usize::from(number))
             .copied()
             .unwrap_or(Self::Reserved(number))
+    }
+
+    /// Returns the number of a kind that the specification defines.
+    pub(crate) fn to_number(self) -> Result<u8, MetadataError> {
+        if let Self::Reserved(number) = self {
+            return Err(MetadataError::ReservedPictureKind(number));
+        }
+        Ok(KINDS.iter().take_while(|&&kind| kind != self).count() as u8)
+    }
+}
+
+impl Picture {
+    /// Creates a picture from an image file, without a description.
+    ///
+    /// `media_type` is the type of the image, such as `image/png`.
+    #[must_use]
+    pub fn new(kind: PictureKind, media_type: impl Into<String>, data: impl Into<Vec<u8>>) -> Self {
+        Self {
+            kind,
+            description: String::new(),
+            source: PictureSource::Image {
+                media_type: media_type.into(),
+                data: data.into(),
+            },
+        }
     }
 }
