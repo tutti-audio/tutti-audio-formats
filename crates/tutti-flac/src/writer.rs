@@ -59,6 +59,7 @@ impl From<SpecError> for WriteError {
 ///     writer.encode(Interleaved::new(&block, ChannelCount::STEREO)?)?;
 /// }
 /// let file = writer.finish()?.into_inner();
+/// assert_eq!(tutti_flac::decode(&file)?.frames().get(), 4);
 /// assert!(file.starts_with(b"fLaC"));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```

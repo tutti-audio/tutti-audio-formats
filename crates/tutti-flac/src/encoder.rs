@@ -104,6 +104,7 @@ pub enum EncodeError {
 /// file.write_all(&bytes)?;
 /// file.rewind()?;
 /// file.write_all(header.as_bytes())?;
+/// assert_eq!(tutti_flac::decode(file.get_ref())?.frames().get(), 4);
 /// assert!(file.get_ref().starts_with(b"fLaC"));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```

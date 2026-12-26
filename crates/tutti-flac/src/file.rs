@@ -33,8 +33,9 @@ const MAX_RESERVED_SAMPLES: usize = 1 << 20;
 ///
 /// let audio = AudioBuf::from_mono(SampleRate::HZ_44100, &[100i16, -200]);
 /// let file = tutti_flac::encode(&audio)?;
-/// assert!(file.starts_with(b"fLaC"));
-/// # Ok::<(), tutti_flac::EncodeError>(())
+/// assert_eq!(tutti_flac::decode(&file)?, audio.into());
+/// assert!(file.starts_with(b"fLaC")); // every FLAC file starts so
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 ///
 /// A sample rate that is not a whole number of hertz is refused:
