@@ -66,7 +66,7 @@
 //! - [`Instrument`]: the note, the loops and other settings for a sampler.
 //! - [`Markers`]: named positions.
 //! - [`TextChunks`]: the name, author, copyright and annotations.
-//! - [`chunks`]: every chunk, also those that this crate does not parse.
+//! - [`chunks`](fn@chunks): every chunk, also those that this crate does not parse.
 //!
 //! [`Encoder`] and `Writer` can also store the first three, after the samples.
 //!
