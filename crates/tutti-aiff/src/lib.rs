@@ -4,52 +4,42 @@
 //! A *frame* is one sample for each channel, such as left and right. The *sample rate* is the
 //! number of frames per second, and the *bit depth* is the number of bits of a sample: 16 on a CD.
 //!
-//! Inside, the file is a list of *chunks*. Each chunk has a name of four characters, a size, and
-//! that many bytes of data. AIFF-C is a variant of AIFF that can also store floating-point and
-//! compressed samples, and this crate reads both.
+//! AIFF-C is a variant of AIFF that can also store floating-point and compressed samples, and this
+//! crate reads both.
 //!
 //! # Examples
 //!
-//! A small file in memory, written out chunk by chunk, with two samples of one channel:
+//! Writing a short recording of one channel, and reading it back:
+//!
+//! ```
+//! use tutti_buffers::{AnyAudioBuf, AudioBuf};
+//! use tutti_units::SampleRate;
+//!
+//! let audio = AudioBuf::from_mono(SampleRate::HZ_48000, &[1000i16, -1000]);
+//! let file: Vec<u8> = tutti_aiff::encode(&audio)?; // then `std::fs::write("a.aiff", &file)`
+//!
+//! // Decoding returns the samples, in the sample format of the file.
+//! let AnyAudioBuf::I16(read) = tutti_aiff::decode(&file)? else {
+//!     return Err("not a 16-bit file".into());
+//! };
+//! assert_eq!(read.as_planes().plane(0), [1000, -1000]);
+//! assert_eq!(read, audio);
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+//!
+//! Looking at a file before decoding it:
 //!
 //! ```
 //! use tutti_aiff::Header;
-//! use tutti_buffers::{AnyAudioBuf, AudioBuf, ChannelMap, SampleFormat};
+//! use tutti_buffers::{AudioBuf, ChannelMap, SampleFormat};
 //! use tutti_units::{Frame, SampleRate};
 //!
-//! // The file starts with its size and type.
-//! let mut file = b"FORM\0\0\0\x32AIFF".to_vec();
-//! // The `COMM` chunk: 1 channel, 2 frames, 16 bits per sample, and 48000 frames per second as an
-//! // 80-bit float.
-//! file.extend_from_slice(b"COMM\0\0\0\x12\0\x01\0\0\0\x02\0\x10\x40\x0E\xBB\x80\0\0\0\0\0\0");
-//! // The `SSND` chunk: 8 bytes that are zero in most files, then the samples 1000 and -1000.
-//! file.extend_from_slice(b"SSND\0\0\0\x0C\0\0\0\0\0\0\0\0\x03\xE8\xFC\x18");
-//!
-//! // The header says what is in the file, without decoding any samples.
+//! # let file = tutti_aiff::encode(&AudioBuf::from_mono(SampleRate::HZ_48000, &[1000i16, -1000]))?;
 //! let header = Header::parse(&file)?;
 //! assert_eq!(header.spec().sample_rate, SampleRate::HZ_48000);
 //! assert_eq!(header.spec().channels, ChannelMap::MONO);
 //! assert_eq!(header.sample_format(), SampleFormat::I16);
 //! assert_eq!(header.frames(), Frame::new(2)); // the length
-//!
-//! // Decoding returns the samples, in the sample format of the file.
-//! let AnyAudioBuf::I16(audio) = tutti_aiff::decode(&file)? else {
-//!     return Err("not a 16-bit file".into());
-//! };
-//! assert_eq!(audio.as_planes().plane(0), [1000, -1000]);
-//! # Ok::<(), Box<dyn std::error::Error>>(())
-//! ```
-//!
-//! Writing those two samples:
-//!
-//! ```
-//! use tutti_buffers::AudioBuf;
-//! use tutti_units::SampleRate;
-//!
-//! let audio = AudioBuf::from_mono(SampleRate::HZ_48000, &[1000i16, -1000]);
-//! let file = tutti_aiff::encode(&audio)?; // then `std::fs::write("a.aiff", &file)`
-//! assert_eq!(file.len(), 54 + 2 * 2); // 54 bytes come before the samples
-//! assert!(file.ends_with(b"\x03\xE8\xFC\x18")); // the larger byte of each sample comes first
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
@@ -88,6 +78,30 @@
 //! - **Compressed formats:** those of [`Compression`] are decoded as `i16`, but not encoded.
 //! - **Sample rates:** any positive number, also with a fraction.
 //! - **File size:** up to 2 GiB when encoding, because AIFF stores sizes as signed 32-bit integers.
+//!
+//! # What is inside a file?
+//!
+//! Inside, the file is a list of *chunks*. Each chunk has a name of four characters, a size, and
+//! that many bytes of data.
+//!
+//! This is the file of the first example, written out chunk by chunk:
+//!
+//! ```
+//! use tutti_buffers::AudioBuf;
+//! use tutti_units::SampleRate;
+//!
+//! // The file starts with its size and type.
+//! let mut file = b"FORM\0\0\0\x32AIFF".to_vec();
+//! // The `COMM` chunk: 1 channel, 2 frames, 16 bits per sample, and 48000 frames per second as an
+//! // 80-bit float.
+//! file.extend_from_slice(b"COMM\0\0\0\x12\0\x01\0\0\0\x02\0\x10\x40\x0E\xBB\x80\0\0\0\0\0\0");
+//! // The `SSND` chunk: 8 bytes that are zero in most files, then the samples 1000 and -1000.
+//! file.extend_from_slice(b"SSND\0\0\0\x0C\0\0\0\0\0\0\0\0\x03\xE8\xFC\x18");
+//!
+//! let audio = AudioBuf::from_mono(SampleRate::HZ_48000, &[1000i16, -1000]);
+//! assert_eq!(tutti_aiff::encode(&audio)?, file);
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
 //!
 //! # Channels and speakers
 //!

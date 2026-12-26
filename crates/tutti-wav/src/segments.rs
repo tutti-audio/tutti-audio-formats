@@ -43,9 +43,9 @@ pub struct Segments<'a> {
 
 /// Returns an iterator over the parts of a WAV file with samples and silence.
 ///
-/// `file` is the whole file. Most files have one part with all samples, for which
-/// [`Header::parse`] is enough. A file can have a wave list instead (`wavl`), which has any number of
-/// `data` chunks with samples, and `slnt` chunks with the length of silence.
+/// `file` is the whole file. Most files have one part with all samples, for which [`Header::parse`]
+/// is enough. A file can have a wave list instead (`wavl`), which has any number of `data` chunks
+/// with samples, and `slnt` chunks with the length of silence.
 ///
 /// The sum of all lengths can be much greater than the file, because silence takes no space. Limit
 /// it before allocating memory for a file that is not trusted.

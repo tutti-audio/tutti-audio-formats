@@ -4,51 +4,39 @@
 //! *frame* is one sample for each channel, such as left and right. The *sample rate* is the number
 //! of frames per second, and the *bit depth* is the number of bits of a sample: 16 on a CD.
 //!
-//! Inside, a WAV file is a list of *chunks*. Each chunk has a name of four characters, a size, and
-//! that many bytes of data.
-//!
 //! # Examples
 //!
-//! A small file in memory, written out chunk by chunk, with two samples of one channel:
+//! Writing a short recording of one channel, and reading it back:
 //!
 //! ```
-//! use tutti_buffers::{AnyAudioBuf, AudioBuf, ChannelMap, SampleFormat};
+//! use tutti_buffers::{AnyAudioBuf, AudioBuf};
+//! use tutti_units::SampleRate;
+//!
+//! let audio = AudioBuf::from_mono(SampleRate::HZ_48000, &[1000i16, -1000]);
+//! let file: Vec<u8> = tutti_wav::encode(&audio)?; // then `std::fs::write("a.wav", &file)`
+//!
+//! // Decoding returns the samples, in the sample format of the file.
+//! let AnyAudioBuf::I16(read) = tutti_wav::decode(&file)? else {
+//!     return Err("not a 16-bit file".into());
+//! };
+//! assert_eq!(read.as_planes().plane(0), [1000, -1000]);
+//! assert_eq!(read, audio);
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+//!
+//! Looking at a file before decoding it:
+//!
+//! ```
+//! use tutti_buffers::{AudioBuf, ChannelMap, SampleFormat};
 //! use tutti_units::{Frame, SampleRate};
 //! use tutti_wav::Header;
 //!
-//! // The file starts with its size and type.
-//! let mut file = b"RIFF\x28\0\0\0WAVE".to_vec();
-//! // The `fmt ` chunk: integers, 1 channel, 48000 frames and 96000 bytes per second,
-//! // 2 bytes per frame and 16 bits per sample.
-//! file.extend_from_slice(b"fmt \x10\0\0\0\x01\0\x01\0\x80\xBB\0\0\0\x77\x01\0\x02\0\x10\0");
-//! // The `data` chunk: the samples 1000 and -1000.
-//! file.extend_from_slice(b"data\x04\0\0\0\xE8\x03\x18\xFC");
-//!
-//! // The header says what is in the file, without decoding any samples.
+//! # let file = tutti_wav::encode(&AudioBuf::from_mono(SampleRate::HZ_48000, &[1000i16, -1000]))?;
 //! let header = Header::parse(&file)?;
 //! assert_eq!(header.spec().sample_rate, SampleRate::HZ_48000);
 //! assert_eq!(header.spec().channels, ChannelMap::MONO);
 //! assert_eq!(header.sample_format(), SampleFormat::I16);
 //! assert_eq!(header.frames(), Frame::new(2)); // the length
-//!
-//! // Decoding returns the samples, in the sample format of the file.
-//! let AnyAudioBuf::I16(audio) = tutti_wav::decode(&file)? else {
-//!     return Err("not a 16-bit file".into());
-//! };
-//! assert_eq!(audio.as_planes().plane(0), [1000, -1000]);
-//! # Ok::<(), Box<dyn std::error::Error>>(())
-//! ```
-//!
-//! Writing those two samples gives the same bytes:
-//!
-//! ```
-//! use tutti_buffers::AudioBuf;
-//! use tutti_units::SampleRate;
-//!
-//! let audio = AudioBuf::from_mono(SampleRate::HZ_48000, &[1000i16, -1000]);
-//! let file = tutti_wav::encode(&audio)?; // then `std::fs::write("a.wav", &file)`
-//! assert_eq!(file.len(), 44 + 2 * 2); // 44 bytes come before the samples
-//! assert!(file.ends_with(b"data\x04\0\0\0\xE8\x03\x18\xFC"));
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
@@ -91,6 +79,30 @@
 //! - **Sample rates:** whole numbers of hertz.
 //! - **File size:** up to 4 GiB. Larger files use the RF64 variant of the format, which
 //!   [`Encoder::new_rf64`] writes. BW64 files can be decoded.
+//!
+//! # What is inside a file?
+//!
+//! Inside, a WAV file is a list of *chunks*. Each chunk has a name of four characters, a size, and
+//! that many bytes of data.
+//!
+//! This is the file of the first example, written out chunk by chunk:
+//!
+//! ```
+//! use tutti_buffers::AudioBuf;
+//! use tutti_units::SampleRate;
+//!
+//! // The file starts with its size and type.
+//! let mut file = b"RIFF\x28\0\0\0WAVE".to_vec();
+//! // The `fmt ` chunk: integers, 1 channel, 48000 frames and 96000 bytes per second,
+//! // 2 bytes per frame and 16 bits per sample.
+//! file.extend_from_slice(b"fmt \x10\0\0\0\x01\0\x01\0\x80\xBB\0\0\0\x77\x01\0\x02\0\x10\0");
+//! // The `data` chunk: the samples 1000 and -1000.
+//! file.extend_from_slice(b"data\x04\0\0\0\xE8\x03\x18\xFC");
+//!
+//! let audio = AudioBuf::from_mono(SampleRate::HZ_48000, &[1000i16, -1000]);
+//! assert_eq!(tutti_wav::encode(&audio)?, file);
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
 //!
 //! # Channels and speakers
 //!

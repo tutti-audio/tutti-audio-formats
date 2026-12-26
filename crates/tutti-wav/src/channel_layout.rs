@@ -100,8 +100,8 @@ pub(crate) fn default_channel_map(channel_count: ChannelCount) -> ChannelMap {
 
 /// Returns the Furse-Malham format with `channel_count` channels.
 ///
-/// Returns `None` if there is none. Two channels are `W` and `Y`, which [`AmbisonicFormat`] does not
-/// have.
+/// Returns `None` if there is none. Two channels are `W` and `Y`, which [`AmbisonicFormat`] does
+/// not have.
 fn ambisonic_format(channel_count: ChannelCount) -> Option<AmbisonicFormat> {
     let orders = || (0..=AmbisonicOrder::FUMA_MAX.get()).filter_map(AmbisonicOrder::new);
     // No two of these formats have the same channel count.

@@ -207,7 +207,8 @@ impl<'a> ChunkReader<'a> {
             .saturating_add(HEADER_LEN)
     }
 
-    /// Returns the number of frames that the file states, where `stored` is that in the `fact` chunk.
+    /// Returns the number of frames that the file states, where `stored` is that in the `fact`
+    /// chunk.
     pub(crate) fn stated_frames(&self, stored: u32) -> u64 {
         self.size(stored, |sizes| Some(sizes.frames))
     }

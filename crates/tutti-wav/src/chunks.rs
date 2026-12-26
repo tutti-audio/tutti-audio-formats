@@ -34,9 +34,9 @@ pub struct Chunks<'a> {
 /// `file` is the whole file. RF64 and BW64 files are supported, and also return their `ds64` chunk.
 ///
 /// The chunks are read up to the end of `file`, even if the header states another size: some
-/// programs append chunks without updating it. After the stated end, the iterator stops at data that
-/// is not a complete chunk with a printable identifier, such as padding. Other data there, such as
-/// an ID3 tag, can still look like a chunk and be returned.
+/// programs append chunks without updating it. After the stated end, the iterator stops at data
+/// that is not a complete chunk with a printable identifier, such as padding. Other data there,
+/// such as an ID3 tag, can still look like a chunk and be returned.
 ///
 /// # Errors
 ///

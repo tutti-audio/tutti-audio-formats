@@ -15,7 +15,8 @@ impl ChunkRange {
     /// The position of the first chunk in the file.
     pub(crate) const FIRST: u64 = 12;
 
-    /// Parses the header of the chunk at `offset`, or returns `None` if `bytes` ends before it does.
+    /// Parses the header of the chunk at `offset`, or returns `None` if `bytes` ends before it
+    /// does.
     pub(crate) fn parse(bytes: &[u8], offset: u64) -> Option<Self> {
         let header: &[u8; 8] = bytes.get(usize::try_from(offset).ok()?..)?.first_chunk()?;
         let [id @ .., len_0, len_1, len_2, len_3] = *header;
