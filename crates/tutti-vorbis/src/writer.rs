@@ -26,7 +26,10 @@ impl From<SpecError> for WriteError {
     }
 }
 
-/// Writes an Ogg Vorbis file in blocks.
+/// Writes an Ogg Vorbis file block by block.
+///
+/// Use it while recording, or when the audio is too long to hold in memory. For a whole buffer,
+/// [`encode`](crate::encode) is simpler.
 ///
 /// The bytes are written in order, so the writer does not have to be seekable.
 ///
@@ -34,6 +37,8 @@ impl From<SpecError> for WriteError {
 /// it if the file is short: nothing is written until the [`Encoder`] can make the codebooks.
 ///
 /// # Examples
+///
+/// Writing two blocks of stereo, then finishing:
 ///
 /// ```
 /// use tutti_buffers::{ChannelCount, ChannelMap, Interleaved, SignalSpec};
@@ -47,6 +52,7 @@ impl From<SpecError> for WriteError {
 ///     writer.encode(Interleaved::new(&block, ChannelCount::STEREO)?)?;
 /// }
 /// let file = writer.finish()?;
+/// assert_eq!(tutti_vorbis::decode(&file)?.frames().get(), 4);
 /// assert!(file.starts_with(b"OggS"));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
@@ -66,6 +72,8 @@ impl<W: Write> Writer<W> {
     /// # Errors
     ///
     /// Returns an error if a Vorbis file cannot represent `spec`.
+    ///
+    /// See [`Writer`](Self#examples) for an example.
     pub fn new(writer: W, spec: SignalSpec, quality: Quality) -> Result<Self, SpecError> {
         Ok(Self::with_encoder(writer, Encoder::new(spec, quality)?))
     }
@@ -82,10 +90,28 @@ impl<W: Write> Writer<W> {
     ///
     /// # Errors
     ///
-    /// Returns [`WriteError::Encode`] if `block` cannot be encoded. It is then not part of the file.
+    /// Returns [`WriteError::Encode`] if `block` cannot be encoded. It is then not part of the
+    /// file.
     ///
-    /// Returns [`WriteError::Io`] if the file cannot be written. The block is then part of the file,
-    /// and the next call tries to write the missing bytes again.
+    /// Returns [`WriteError::Io`] if the file cannot be written. The block is then part of the
+    /// file, and the next call tries to write the missing bytes again.
+    ///
+    /// # Examples
+    ///
+    /// A block with the wrong number of channels is refused, and is not part of the file:
+    ///
+    /// ```
+    /// use tutti_buffers::{ChannelMap, Interleaved, SignalSpec};
+    /// use tutti_units::{Frame, SampleRate};
+    /// use tutti_vorbis::{EncodeError, Quality, WriteError, Writer};
+    ///
+    /// let spec = SignalSpec::new(ChannelMap::STEREO, SampleRate::HZ_48000);
+    /// let mut writer = Writer::new(Vec::new(), spec, Quality::default())?;
+    /// let error = writer.encode(Interleaved::mono(&[0.1, 0.2])).unwrap_err();
+    /// assert!(matches!(error, WriteError::Encode(EncodeError::ChannelCountMismatch { .. })));
+    /// assert_eq!(writer.position(), Frame::new(0));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn encode(&mut self, block: Interleaved<'_, f32>) -> Result<(), WriteError> {
         self.encoder.encode(block, &mut self.buffer)?;
         Ok(write_buffer(&mut self.writer, &mut self.buffer)?)
@@ -97,6 +123,8 @@ impl<W: Write> Writer<W> {
     ///
     /// Returns [`WriteError::Io`] if the file cannot be written. The audio that was not written is
     /// lost, and the file is incomplete.
+    ///
+    /// See [`Writer`](Self#examples) for an example.
     pub fn finish(mut self) -> Result<W, WriteError> {
         self.encoder.finish(&mut self.buffer);
         write_buffer(&mut self.writer, &mut self.buffer)?;

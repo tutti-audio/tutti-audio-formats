@@ -11,22 +11,35 @@ const FRAMES_PER_BLOCK: usize = 4096;
 /// file can have any value.
 const MAX_RESERVED_SAMPLES: usize = 1 << 24;
 
-/// Decodes an Ogg Vorbis file.
+/// Decodes a whole Ogg Vorbis file.
+///
+/// The samples are `f32`, one plane for each channel.
 ///
 /// # Errors
 ///
 /// Returns an error if `file` is not an Ogg Vorbis file, is not supported, or is invalid or
 /// incomplete. Returns [`DecodeError::PartEnd`] if it has several parts, which can have different
-/// channel maps and sample rates. To decode these or the valid part of a file, or to limit the memory
-/// for the samples, use [`Decoder`]. The samples can be millions of times larger than an
-/// invalid file, and running out of memory stops the program.
+/// channel maps and sample rates.
+///
+/// To decode all parts of such a file, or the valid start of a damaged one, use [`Decoder`]. Use it
+/// also to limit the memory for the samples. Those of an invalid file can be millions of times
+/// larger than the file, and running out of memory stops the program.
 ///
 /// # Examples
 ///
-/// ```no_run
-/// let file = std::fs::read("music.ogg")?;
-/// let audio = tutti_vorbis::decode(&file)?;
-/// println!("{} frames", audio.frames().get());
+/// ```
+/// use tutti_buffers::{AudioBuf, ChannelMap};
+/// use tutti_units::SampleRate;
+/// use tutti_vorbis::{DecodeError, Quality};
+///
+/// # let silence = AudioBuf::from_mono(SampleRate::HZ_48000, &[0.0; 4800]);
+/// # let file = tutti_vorbis::encode(&silence, Quality::default())?;
+/// let audio = tutti_vorbis::decode(&file)?; // `file` holds the bytes of an Ogg Vorbis file
+/// assert_eq!(audio.spec().channels, ChannelMap::MONO);
+/// assert_eq!(audio.frames().get(), 4800); // a tenth of a second
+///
+/// let error = tutti_vorbis::decode(b"not audio").unwrap_err();
+/// assert!(matches!(error, DecodeError::NotVorbis));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[expect(

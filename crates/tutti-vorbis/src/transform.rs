@@ -1,7 +1,7 @@
 //! The inverse modified discrete cosine transform.
 //!
-//! The real and the imaginary parts are in separate vectors, and are calculated [`LANES`] at a time,
-//! so that the compiler uses vector instructions.
+//! The real and the imaginary parts are in separate vectors, and are calculated [`LANES`] at a
+//! time, so that the compiler uses vector instructions.
 
 use alloc::vec;
 use alloc::vec::Vec;
@@ -195,8 +195,8 @@ impl Transform {
 /// The discrete Fourier transform of one size, which is a power of two.
 #[derive(Debug)]
 struct Fourier {
-    /// The position of the result of each group of four in the first stage: the reversed bits of its
-    /// index.
+    /// The position of the result of each group of four in the first stage: the reversed bits of
+    /// its index.
     positions: Vec<[u32; LANES]>,
     /// The factors `[w, w², w³]` of each stage that joins four parts, except for the first one.
     stages: Vec<Vec<[Complex; 3]>>,

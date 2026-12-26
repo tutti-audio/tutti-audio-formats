@@ -61,7 +61,8 @@ impl QuantizedBlock {
     }
 }
 
-/// How the blocks of one size are stored. Its index is that of the floor, residue, mapping and mode.
+/// How the blocks of one size are stored. Its index is that of the floor, residue, mapping and
+/// mode.
 #[derive(Debug)]
 struct Format {
     size: usize,
@@ -113,8 +114,8 @@ impl Stream {
 impl StreamBuilder {
     /// Creates a stream with codebooks for `blocks`, which are not written yet.
     ///
-    /// Each block can be written with any of `couplings`. The residues of its channels are magnitudes
-    /// and angles.
+    /// Each block can be written with any of `couplings`. The residues of its channels are
+    /// magnitudes and angles.
     ///
     /// If `allows_others` is `true`, other blocks can be written too.
     pub(crate) fn start(

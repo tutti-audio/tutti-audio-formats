@@ -48,6 +48,15 @@ pub struct CommentField {
 
 impl CommentField {
     /// Creates a field.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_vorbis::CommentField;
+    ///
+    /// let title = CommentField::new("TITLE", "Morning");
+    /// assert_eq!(title.name, "TITLE");
+    /// ```
     #[must_use]
     pub fn new(name: impl Into<String>, contents: impl Into<String>) -> Self {
         Self {
@@ -58,13 +67,29 @@ impl CommentField {
 }
 
 impl CommentHeader {
-    /// Returns the contents of the first field with this name.
+    /// Returns the text of the first field with this name, ignoring upper and lower case.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_vorbis::{CommentField, CommentHeader};
+    ///
+    /// let comments = CommentHeader {
+    ///     vendor: String::new(),
+    ///     fields: vec![CommentField::new("ARTIST", "Ada"), CommentField::new("ARTIST", "Bo")],
+    /// };
+    /// assert_eq!(comments.get("artist"), Some("Ada"));
+    /// assert_eq!(comments.get("title"), None);
+    /// assert!(comments.get_all("artist").eq(["Ada", "Bo"]));
+    /// ```
     #[must_use]
     pub fn get(&self, name: &str) -> Option<&str> {
         self.get_all(name).next()
     }
 
-    /// Returns the contents of every field with this name, in the order of the file.
+    /// Returns the text of every field with this name, in the order of the file.
+    ///
+    /// See [`get`](Self::get) for an example.
     pub fn get_all<'a>(&'a self, name: &str) -> impl Iterator<Item = &'a str> {
         self.fields
             .iter()
@@ -76,6 +101,8 @@ impl CommentHeader {
     ///
     /// The item is [`DecodeError::InvalidData`] for a field that does not contain a complete
     /// picture. The others can still be used.
+    ///
+    /// See [`CommentField::from_picture`] for an example.
     pub fn pictures(&self) -> impl Iterator<Item = Result<Picture, DecodeError>> {
         self.get_all(PICTURE_FIELD).map(picture::parse)
     }

@@ -1,8 +1,8 @@
 //! The noise that the ear does not hear next to the signal.
 //!
-//! The format does not define this. The model is a simple version of the one that is usual for audio
-//! codecs: the energy of each critical band of the ear masks noise in the band and in those around
-//! it, and a tone masks less noise than noise does.
+//! The format does not define this. The model is a simple version of the one that is usual for
+//! audio codecs: the energy of each critical band of the ear masks noise in the band and in those
+//! around it, and a tone masks less noise than noise does.
 
 use alloc::vec;
 use alloc::vec::Vec;
@@ -19,8 +19,8 @@ const SLOPES: [f64; 2] = [27.0, 15.0];
 /// The distance between a tone, and noise, and the noise that they mask, in decibels.
 const TONE_DISTANCE: f32 = 18.0;
 const NOISE_DISTANCE: f32 = 6.0;
-/// The additional distance at the lowest frequency. It decreases to zero at the highest one: accuracy
-/// needs few bits at low frequencies, which have few elements.
+/// The additional distance at the lowest frequency. It decreases to zero at the highest one:
+/// accuracy needs few bits at low frequencies, which have few elements.
 const LOW_DISTANCE: f32 = 18.0;
 /// The lowest level of the noise that is taken into account, in decibels.
 const MIN_LEVEL: f32 = -110.0;

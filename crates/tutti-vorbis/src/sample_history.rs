@@ -60,8 +60,8 @@ impl SampleHistory {
 
     /// Appends the `2 * half` samples around `center` to `block`.
     ///
-    /// The samples before the start and after the end are a mirror image of the others. They are not
-    /// decoded, and this adds fewer frequencies than silence would.
+    /// The samples before the start and after the end are a mirror image of the others. They are
+    /// not decoded, and this adds fewer frequencies than silence would.
     pub(crate) fn read_block(
         &self,
         channel: usize,

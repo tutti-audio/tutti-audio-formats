@@ -13,8 +13,8 @@ use crate::floor::{LineFloor, PointClass};
 const GROUP_LEN: usize = 8;
 /// The factor of the heights, which are stored as 7 bits.
 const MULTIPLIER: i32 = 2;
-/// The number of codebooks: one for the first group of points, which has larger differences, and one
-/// for the others.
+/// The number of codebooks: one for the first group of points, which has larger differences, and
+/// one for the others.
 const CODEBOOK_COUNT: usize = 2;
 
 /// The floors of all blocks of one size.
@@ -86,8 +86,8 @@ impl FloorBuilder {
         heights
     }
 
-    /// Returns the counts for [`count`](Self::count), with all numbers that a codebook can contain if
-    /// `initial` is not 0.
+    /// Returns the counts for [`count`](Self::count), with all numbers that a codebook can contain
+    /// if `initial` is not 0.
     pub(crate) fn initial_counts(initial: u64) -> [Vec<u64>; CODEBOOK_COUNT] {
         let len = if initial == 0 {
             0

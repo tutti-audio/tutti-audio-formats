@@ -52,9 +52,11 @@ pub(crate) struct EncodedFields {
     pub(crate) bytes: Vec<u8>,
 }
 
-/// Options for encoding an Ogg Vorbis file, such as its comments.
+/// Settings for a new Ogg Vorbis file: its quality, and the texts to store beside the audio.
 ///
 /// # Examples
+///
+/// Writing a file with a title and an artist, and reading the title back:
 ///
 /// ```
 /// use tutti_buffers::AudioBuf;
@@ -88,6 +90,15 @@ impl EncoderOptions {
     }
 
     /// Sets the quality.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_vorbis::{EncoderOptions, Quality};
+    ///
+    /// let mut options = EncoderOptions::new();
+    /// options.quality(Quality::MIN); // the smallest files
+    /// ```
     pub fn quality(&mut self, quality: Quality) -> &mut Self {
         self.quality = quality;
         self
@@ -100,8 +111,24 @@ impl EncoderOptions {
     /// # Errors
     ///
     /// Returns an error if a name is invalid, if two pictures have the kind
-    /// [`PngFileIcon`](PictureKind::PngFileIcon) or two have [`FileIcon`](PictureKind::FileIcon), if
-    /// there are 2^32 fields or more, or if a field has 4 GiB or more. The options are then unchanged.
+    /// [`PngFileIcon`](PictureKind::PngFileIcon) or two have [`FileIcon`](PictureKind::FileIcon),
+    /// if there are 2^32 fields or more, or if a field has 4 GiB or more. The options are then
+    /// unchanged.
+    ///
+    /// # Examples
+    ///
+    /// A name cannot contain `=`, which separates it from the text:
+    ///
+    /// ```
+    /// use tutti_vorbis::{CommentField, EncoderOptions, MetadataError};
+    ///
+    /// let mut options = EncoderOptions::new();
+    /// options.comment_fields(&[CommentField::new("TITLE", "A=B")])?; // `=` in the text is fine
+    ///
+    /// let error = options.comment_fields(&[CommentField::new("A=B", "x")]).unwrap_err();
+    /// assert_eq!(error, MetadataError::InvalidFieldName("A=B".into()));
+    /// # Ok::<(), MetadataError>(())
+    /// ```
     pub fn comment_fields(&mut self, fields: &[CommentField]) -> Result<&mut Self, MetadataError> {
         let count = u32::try_from(fields.len()).map_err(|_| MetadataError::TooLong)?;
         let mut bytes = Vec::new();
@@ -135,6 +162,18 @@ impl EncoderOptions {
     /// # Errors
     ///
     /// Returns an error if a Vorbis file cannot represent `spec`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::{ChannelMap, SignalSpec};
+    /// use tutti_units::SampleRate;
+    /// use tutti_vorbis::EncoderOptions;
+    ///
+    /// let spec = SignalSpec::new(ChannelMap::MONO, SampleRate::HZ_48000);
+    /// let encoder = EncoderOptions::new().encoder(spec)?;
+    /// # Ok::<(), tutti_vorbis::SpecError>(())
+    /// ```
     pub fn encoder(&self, spec: SignalSpec) -> Result<Encoder, SpecError> {
         Encoder::with_fields(spec, self.quality, self.fields.clone())
     }
@@ -144,6 +183,21 @@ impl EncoderOptions {
     /// # Errors
     ///
     /// Returns an error if a Vorbis file cannot represent `spec`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::{ChannelMap, SignalSpec};
+    /// use tutti_units::SampleRate;
+    /// use tutti_vorbis::{CommentField, EncoderOptions};
+    ///
+    /// let spec = SignalSpec::new(ChannelMap::MONO, SampleRate::HZ_48000);
+    /// let mut options = EncoderOptions::new();
+    /// options.comment_fields(&[CommentField::new("TITLE", "Morning")])?;
+    /// let file = Vec::new(); // or a `std::fs::File`
+    /// options.writer(file, spec)?.finish()?;
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     #[cfg(feature = "std")]
     #[cfg_attr(docsrs, doc(cfg(feature = "std")))]
     pub fn writer<W: Write>(&self, writer: W, spec: SignalSpec) -> Result<Writer<W>, SpecError> {
@@ -157,8 +211,10 @@ impl EncoderOptions {
     ///
     /// # Errors
     ///
-    /// Returns an error if a Vorbis file cannot represent the channel map or sample rate of `audio`,
-    /// or if a sample is not a number from -1024 to 1024.
+    /// Returns an error if a Vorbis file cannot represent the channel map or sample rate of
+    /// `audio`, or if a sample is not a number from -1024 to 1024.
+    ///
+    /// See [`EncoderOptions`](Self#examples) for an example.
     pub fn encode(&self, audio: &AudioBuf<f32>) -> Result<Vec<u8>, EncodeError> {
         crate::encoder::encode_with(audio, self.quality, self.fields.clone())
     }

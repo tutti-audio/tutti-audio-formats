@@ -77,8 +77,8 @@ impl<R: Read + Seek> PacketReader<R> {
         Ok(reader)
     }
 
-    /// Returns the position of the first page of the stream, and the number that identifies it if the
-    /// page was read.
+    /// Returns the position of the first page of the stream, and the number that identifies it if
+    /// the page was read.
     pub(crate) fn stream(&self) -> (u64, Option<u32>) {
         (self.start, self.serial)
     }

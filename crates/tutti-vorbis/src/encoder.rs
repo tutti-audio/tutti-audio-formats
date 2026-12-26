@@ -33,7 +33,7 @@ const DISTANCE_RANGE: f32 = 32.0;
 /// noise less than a lower accuracy would.
 const ROUNDING: f32 = 0.4;
 
-/// How similar an encoded file is to the original, from 0 to 1.
+/// How close to the original an encoded file should sound, from 0 to 1.
 ///
 /// A higher quality makes the file larger. The [default](Self::default) is 0.5.
 ///
@@ -56,11 +56,26 @@ impl Quality {
     pub const MAX: Self = Self(1.0);
 
     /// Creates a quality, or returns `None` if `value` is not from 0 to 1.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_vorbis::Quality;
+    ///
+    /// assert_eq!(Quality::new(1.0), Some(Quality::MAX));
+    /// assert_eq!(Quality::new(f32::NAN), None);
+    /// ```
     pub fn new(value: f32) -> Option<Self> {
         (0.0..=1.0).contains(&value).then_some(Self(value))
     }
 
     /// Returns the value from 0 to 1.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// assert_eq!(tutti_vorbis::Quality::default().get(), 0.5);
+    /// ```
     pub fn get(self) -> f32 {
         self.0
     }
@@ -130,8 +145,9 @@ pub enum EncodeError {
 
 /// Encodes a buffer as an Ogg Vorbis file.
 ///
-/// Decoding the file returns the same number of frames. The samples are similar but not the same,
-/// and `quality` determines how similar they are.
+/// `quality` chooses between a small file and one that sounds closer to the original.
+///
+/// Decoding the file returns the same number of frames. The samples are similar but not the same.
 ///
 /// The file is the same as that of an [`Encoder`], which encodes audio in blocks.
 /// [`EncoderOptions`](crate::EncoderOptions) also stores comments, such as a title.
@@ -149,9 +165,11 @@ pub enum EncodeError {
 /// use tutti_vorbis::Quality;
 ///
 /// let samples: Vec<f32> = (0..4800).map(|index| (index as f32 * 0.05).sin()).collect();
-/// let audio = AudioBuf::from_mono(SampleRate::HZ_48000, &samples);
+/// let audio = AudioBuf::from_mono(SampleRate::HZ_48000, &samples); // a tone near 382 Hz
 /// let file = tutti_vorbis::encode(&audio, Quality::default())?;
 /// assert_eq!(tutti_vorbis::decode(&file)?.frames(), audio.frames());
+/// // A lower quality gives a smaller file.
+/// assert!(tutti_vorbis::encode(&audio, Quality::MIN)?.len() < file.len());
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub fn encode(audio: &AudioBuf<f32>, quality: Quality) -> Result<Vec<u8>, EncodeError> {
@@ -180,29 +198,32 @@ pub(crate) fn encode_with(
     Ok(file)
 }
 
-/// Encodes an Ogg Vorbis file in blocks.
+/// Encodes an Ogg Vorbis file block by block, as bytes that you write.
 ///
-/// The encoder performs no I/O. With the feature `std`, `Writer` writes to a file directly. The file
-/// consists of the bytes from each call to [`encode`](Self::encode) and those from
-/// [`finish`](Self::finish). The size of the blocks does not change the file.
+/// The encoder reads and writes nothing itself. With the feature `std`, `Writer` writes to a file
+/// for you, which is simpler. The file consists of the bytes from each call to
+/// [`encode`](Self::encode) and those from [`finish`](Self::finish). The size of the blocks does
+/// not change the file.
 ///
 /// # Memory
 ///
-/// The headers of the file contain codebooks, which are made for its audio. So the encoder keeps the
-/// audio until it has 10 to 40 seconds of common stereo music at 44.1 kHz, and returns no bytes
-/// before that. The time is shorter for higher sample rates and more channels, and longer for lower
-/// ones and mono. The encoder then writes the headers, and needs less than a second of audio for the
-/// rest of the file.
+/// The headers of the file contain codebooks (the tables that the compressed audio refers to),
+/// which are made for its audio. So the encoder keeps the audio until it has 10 to 40 seconds of
+/// common stereo music at 44.1 kHz, and returns no bytes before that. The time is shorter for
+/// higher sample rates and more channels, and longer for lower ones and mono. The encoder then
+/// writes the headers, and needs less than a second of audio for the rest of the file.
 ///
 /// Silence does not count, and a quiet hum counts little, because the codebooks would not fit the
-/// audio after it. So the first bytes of quiet or tonal audio can take several minutes, and those of
-/// silence take until the audio starts. The memory for this is small, about 40 MB for an hour of
+/// audio after it. So the first bytes of quiet or tonal audio can take several minutes, and those
+/// of silence take until the audio starts. The memory for this is small, about 40 MB for an hour of
 /// silence at the start of a file.
 ///
 /// Shorter files have the best codebooks for all of their audio, and headers of about two kilobytes
 /// or less. This makes the encoder suitable for the notes of an instrument.
 ///
 /// # Examples
+///
+/// Encoding two blocks of stereo:
 ///
 /// ```
 /// use tutti_buffers::{ChannelCount, ChannelMap, Interleaved, SignalSpec};
@@ -249,8 +270,9 @@ enum Output {
 
 /// The minimum number of elements for the codebooks.
 ///
-/// This is 12 seconds of stereo at 44.1 kHz if all frequencies are audible. High frequencies that are
-/// zero do not count, so a hum before the music is not enough. The inputs of a fuzzer are shorter.
+/// This is 12 seconds of stereo at 44.1 kHz if all frequencies are audible. High frequencies that
+/// are zero do not count, so a hum before the music is not enough. The inputs of a fuzzer are
+/// shorter.
 const MIN_ELEMENTS: usize = if cfg!(fuzzing) { 1 << 10 } else { 1 << 20 };
 /// The number of elements that is enough for the codebooks, also if most of them are 0. It limits
 /// the memory.
@@ -268,6 +290,23 @@ impl Encoder {
     /// # Errors
     ///
     /// Returns an error if a Vorbis file cannot represent `spec`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::{ChannelMap, SignalSpec};
+    /// use tutti_units::SampleRate;
+    /// use tutti_vorbis::{Encoder, Quality, SpecError};
+    ///
+    /// let spec = SignalSpec::new(ChannelMap::STEREO, SampleRate::HZ_48000);
+    /// assert!(Encoder::new(spec, Quality::default()).is_ok());
+    ///
+    /// // The rate must be a whole number of hertz.
+    /// let rate = SampleRate::new(44_100.5).unwrap();
+    /// let spec = SignalSpec::new(ChannelMap::STEREO, rate);
+    /// let error = Encoder::new(spec, Quality::default()).unwrap_err();
+    /// assert_eq!(error, SpecError::InvalidSampleRate(rate));
+    /// ```
     pub fn new(spec: SignalSpec, quality: Quality) -> Result<Self, SpecError> {
         Self::with_fields(spec, quality, EncodedFields::default())
     }
@@ -321,8 +360,31 @@ impl Encoder {
     /// # Errors
     ///
     /// Returns [`EncodeError::ChannelCountMismatch`] if `block` and the file have different channel
-    /// counts, or [`EncodeError::InvalidSample`] if a sample is not a number from -1024 to 1024. If an
-    /// error is returned, `buf` and the encoder are unchanged.
+    /// counts, or [`EncodeError::InvalidSample`] if a sample is not a number from -1024 to 1024. If
+    /// an error is returned, `buf` and the encoder are unchanged.
+    ///
+    /// # Examples
+    ///
+    /// The bytes come later, at the latest from [`finish`](Self::finish):
+    ///
+    /// ```
+    /// use tutti_buffers::{ChannelMap, Interleaved, SignalSpec};
+    /// use tutti_units::{Frame, SampleRate};
+    /// use tutti_vorbis::{Encoder, Quality};
+    ///
+    /// let spec = SignalSpec::new(ChannelMap::MONO, SampleRate::HZ_48000);
+    /// let mut encoder = Encoder::new(spec, Quality::default())?;
+    /// let mut file = Vec::new();
+    ///
+    /// encoder.encode(Interleaved::mono(&[0.0; 4800]), &mut file)?;
+    /// assert!(file.is_empty()); // the codebooks are not made yet
+    /// assert_eq!(encoder.position(), Frame::new(4800));
+    ///
+    /// encoder.finish(&mut file);
+    /// assert!(file.starts_with(b"OggS"));
+    /// assert_eq!(tutti_vorbis::decode(&file)?.frames().get(), 4800);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn encode(
         &mut self,
         block: Interleaved<'_, f32>,
@@ -347,6 +409,8 @@ impl Encoder {
     }
 
     /// Finishes the file, and appends the remaining bytes to `buf`.
+    ///
+    /// See [`encode`](Self::encode) for an example.
     pub fn finish(mut self, buf: &mut Vec<u8>) {
         self.samples.complete();
         self.encode_blocks(buf);
@@ -431,7 +495,8 @@ impl Output {
 }
 
 impl StreamBuilder {
-    /// Creates a stream with `blocks`, which are only used for the codebooks if `has_audio` is `false`.
+    /// Creates a stream with `blocks`, which are only used for the codebooks if `has_audio` is
+    /// `false`.
     ///
     /// If `is_open` is `false`, the last block is that of the stream.
     fn start_best(&self, blocks: &[QuantizedBlock], is_open: bool, has_audio: bool) -> Stream {
@@ -584,8 +649,8 @@ mod tests {
 
     use super::*;
 
-    /// Returns the output after the first blocks that have `count` numbers together, and whether the
-    /// last one ends the file.
+    /// Returns the output after the first blocks that have `count` numbers together, and whether
+    /// the last one ends the file.
     fn output(elements: [i32; 1024], count: usize, is_complete: bool) -> Output {
         let spec = SignalSpec::new(ChannelMap::MONO, SampleRate::HZ_44100);
         let encoder = Encoder::new(spec, Quality::default()).unwrap();
