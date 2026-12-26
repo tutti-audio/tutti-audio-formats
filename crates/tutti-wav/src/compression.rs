@@ -5,7 +5,9 @@ use tutti_buffers::Sample;
 
 /// A compression format, whose samples are decoded as `i16`.
 ///
-/// All of them are lossy.
+/// All of them are *lossy*: the decoded samples are only close to the ones that were recorded.
+/// A-law and µ-law keep more detail for quiet samples. The two ADPCM formats store the
+/// differences between samples.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Compression {

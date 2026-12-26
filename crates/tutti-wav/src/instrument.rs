@@ -100,6 +100,9 @@ pub enum InstrumentFault {
 
 /// How a sampler plays a WAV file as an instrument.
 ///
+/// A *sampler* is an instrument that plays a recording at the pitch of each note. It needs to know
+/// which note the recording is, and which part to *loop* (repeat) while a key is down.
+///
 /// This is the content of the `smpl` chunk. Invalid fields are in [`faults`](Self::faults), and the
 /// others can be used.
 ///
@@ -128,11 +131,11 @@ pub enum InstrumentFault {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Instrument {
-    /// The MIDI note that plays the samples at their original pitch, from 0 to 127.
+    /// The MIDI note number that plays the samples at their original pitch, from 0 to 127.
     ///
     /// Middle C is 60. The note is `None` if it is invalid.
     pub base_note: Option<u8>,
-    /// The interval from the base note up to the pitch of the samples.
+    /// The pitch of the samples above the base note, in cents (hundredths of a semitone).
     ///
     /// It is at least zero and less than a semitone. To play the base note in tune, lower the
     /// samples by this interval. This is the opposite of the detuning in an AIFF file, which is the
@@ -154,9 +157,9 @@ pub struct Loop {
     pub kind: LoopKind,
     /// The frames of the loop, which are never empty.
     ///
-    /// The file stores the position of the last frame, which is part of the loop, so this range ends
-    /// one frame after it. Some programs store the end of the loop instead, and then the range ends
-    /// one frame too late. A range can exceed the frames of the file: limit it to
+    /// The file stores the position of the last frame, which is part of the loop, so this range
+    /// ends one frame after it. Some programs store the end of the loop instead, and then the range
+    /// ends one frame too late. A range can exceed the frames of the file: limit it to
     /// [`Header::frames`](crate::Header::frames).
     pub frames: Range<Frame>,
     /// The fraction of a frame that fine-tunes the loop, from 0 up to but not including 1.
@@ -181,6 +184,8 @@ pub enum LoopKind {
 
 impl Instrument {
     /// Creates an instrument with a base note from 0 to 127, and without loops.
+    ///
+    /// See [`Encoder::set_instrument`](crate::Encoder::set_instrument) for an example.
     #[must_use]
     pub const fn new(base_note: u8) -> Self {
         Self {
@@ -206,7 +211,10 @@ impl Instrument {
     /// # Errors
     ///
     /// Returns an error if `file` is not a WAV file, if it ends before the instrument is found, or
-    /// if the `smpl` chunk is too short. An invalid field is not an error, but one of the [`faults`](Self::faults).
+    /// if the `smpl` chunk is too short. An invalid field is not an error, but one of the
+    /// [`faults`](Self::faults).
+    ///
+    /// See [`Instrument`](Self#examples) for an example.
     pub fn parse(file: &[u8]) -> Result<Option<Self>, InstrumentError> {
         if !is_wav(file) {
             return Err(InstrumentError::NotWav);
@@ -302,6 +310,8 @@ impl Instrument {
 
 impl Loop {
     /// Creates a loop of `frames` that is played forward and without end.
+    ///
+    /// See [`Encoder::set_instrument`](crate::Encoder::set_instrument) for an example.
     #[must_use]
     pub const fn new(frames: Range<Frame>) -> Self {
         Self {

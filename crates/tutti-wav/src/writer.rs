@@ -74,6 +74,8 @@ impl<W: Write + Seek, S: WavSample> Writer<W, S> {
     ///
     /// Returns [`WriteError::Encode`] if a WAV file cannot represent `spec` exactly, or
     /// [`WriteError::Io`] if the header cannot be written.
+    ///
+    /// See [`Writer`](Self#examples) for an example.
     pub fn new(writer: W, spec: SignalSpec) -> Result<Self, WriteError> {
         Self::with_encoder(writer, Encoder::new(spec)?)
     }
@@ -88,6 +90,8 @@ impl<W: Write + Seek, S: WavSample> Writer<W, S> {
     ///
     /// Returns [`WriteError::Encode`] if a WAV file cannot represent `spec` exactly, or
     /// [`WriteError::Io`] if the header cannot be written.
+    ///
+    /// See [`Encoder::new_rf64`] for an example of when the file changes to RF64.
     pub fn new_rf64(writer: W, spec: SignalSpec) -> Result<Self, WriteError> {
         Self::with_encoder(writer, Encoder::new_rf64(spec)?)
     }
@@ -99,13 +103,37 @@ impl<W: Write + Seek, S: WavSample> Writer<W, S> {
     /// stay at the end of the file, so shorten the file to prevent this.
     ///
     /// The file must have been written by this crate, with the same `spec` and sample format, as
-    /// described in [`Encoder::resume`]. This is not checked. Set the instrument, markers, broadcast
-    /// extension and texts again, because they are not kept.
+    /// described in [`Encoder::resume`]. This is not checked. Set the instrument, markers,
+    /// broadcast extension and texts again, because they are not kept.
     ///
     /// # Errors
     ///
     /// Returns [`WriteError::Encode`] if a WAV file cannot represent `spec` exactly or cannot hold
     /// `position` frames, or [`WriteError::Io`] if the header cannot be written.
+    ///
+    /// # Examples
+    ///
+    /// Keeping the first two frames of a file and replacing the third:
+    ///
+    /// ```
+    /// use std::io::Cursor;
+    /// use tutti_buffers::{AnyAudioBuf, AudioBuf, ChannelMap, Interleaved, SignalSpec};
+    /// use tutti_units::{Frame, SampleRate};
+    /// use tutti_wav::Writer;
+    ///
+    /// let spec = SignalSpec::new(ChannelMap::MONO, SampleRate::HZ_48000);
+    /// let mut writer = Writer::<_, i16>::new(Cursor::new(Vec::new()), spec)?;
+    /// writer.encode(Interleaved::mono(&[1, 2, 3]))?;
+    /// let file = writer.finish()?;
+    ///
+    /// let mut writer = Writer::<_, i16>::resume(file, spec, Frame::new(2))?;
+    /// writer.encode(Interleaved::mono(&[9]))?;
+    /// let file = writer.finish()?.into_inner();
+    ///
+    /// let expected = AudioBuf::from_mono(SampleRate::HZ_48000, &[1i16, 2, 9]);
+    /// assert_eq!(tutti_wav::decode(&file)?, AnyAudioBuf::from(expected));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn resume(writer: W, spec: SignalSpec, position: Frame) -> Result<Self, WriteError> {
         Self::with_encoder(writer, Encoder::resume(spec, position)?)
     }
@@ -120,6 +148,8 @@ impl<W: Write + Seek, S: WavSample> Writer<W, S> {
     ///
     /// Returns [`WriteError::Encode`] if a WAV file cannot represent `spec` exactly or cannot hold
     /// `position` frames, or [`WriteError::Io`] if the header cannot be written.
+    ///
+    /// See [`resume`](Self::resume) for an example.
     pub fn resume_rf64(writer: W, spec: SignalSpec, position: Frame) -> Result<Self, WriteError> {
         Self::with_encoder(writer, Encoder::resume_rf64(spec, position)?)
     }
@@ -147,6 +177,8 @@ impl<W: Write + Seek, S: WavSample> Writer<W, S> {
     /// Returns [`WriteError::Io`] if writing fails. The writer then keeps the bytes of `block` in
     /// memory, and the next call of any method that writes tries to write them again. Do not encode
     /// the same block again.
+    ///
+    /// See [`Writer`](Self#examples) for an example.
     pub fn encode(&mut self, block: Interleaved<'_, S>) -> Result<(), WriteError> {
         self.encoder.encode(block, &mut self.output.buffer)?;
         self.output.write_buffer()?;
@@ -162,6 +194,8 @@ impl<W: Write + Seek, S: WavSample> Writer<W, S> {
     ///
     /// Returns an error if a WAV file cannot represent `instrument`, or if the file has not enough
     /// space for it. The writer is then unchanged.
+    ///
+    /// See [`Encoder::set_instrument`] for an example.
     pub fn set_instrument(&mut self, instrument: &Instrument) -> Result<(), MetadataError> {
         self.encoder.set_instrument(instrument)
     }
@@ -175,6 +209,8 @@ impl<W: Write + Seek, S: WavSample> Writer<W, S> {
     ///
     /// Returns an error if a WAV file cannot represent `markers`, or if the file has not enough
     /// space for them. The writer is then unchanged.
+    ///
+    /// See [`Encoder::set_instrument`] for an example, which also sets a marker.
     pub fn set_markers(&mut self, markers: &[Marker]) -> Result<(), MetadataError> {
         self.encoder.set_markers(markers)
     }
@@ -188,6 +224,8 @@ impl<W: Write + Seek, S: WavSample> Writer<W, S> {
     ///
     /// Returns an error if a WAV file cannot represent `extension`, or if the file has not enough
     /// space for it. The writer is then unchanged.
+    ///
+    /// See [`Encoder::set_broadcast_extension`] for an example.
     pub fn set_broadcast_extension(
         &mut self,
         extension: &BroadcastExtension,
@@ -203,6 +241,8 @@ impl<W: Write + Seek, S: WavSample> Writer<W, S> {
     ///
     /// Returns an error if a text contains a null character, if an identifier is not printable
     /// ASCII, or if the file has not enough space for the texts. The writer is then unchanged.
+    ///
+    /// See [`Info`](crate::Info#examples) for an example.
     pub fn set_info(&mut self, texts: &[InfoText]) -> Result<(), MetadataError> {
         self.encoder.set_info(texts)
     }
@@ -222,15 +262,18 @@ impl<W: Write + Seek, S: WavSample> Writer<W, S> {
 
     /// Finishes the file, and returns the writer that contains it.
     ///
-    /// This writes the final header and flushes the file. The position of the returned writer is not
-    /// the end of the file.
+    /// This writes the final header and flushes the file. The position of the returned writer is
+    /// not the end of the file.
     ///
     /// # Errors
     ///
-    /// Returns [`WriteError::Io`] if writing fails. The frames that were not written are lost.
-    /// The others can be recovered with [`resume`](Self::resume). Their number is the
-    /// [`position`](Self::position) before this call, or the number that fits in the size of the file
-    /// if that is less. A larger file also contains metadata, which is not a part of the samples.
+    /// Returns [`WriteError::Io`] if writing fails. The frames that were not written are lost. The
+    /// others can be recovered with [`resume`](Self::resume). Their number is the
+    /// [`position`](Self::position) before this call, or the number that fits in the size of the
+    /// file if that is less. A larger file also contains metadata, which is not a part of the
+    /// samples.
+    ///
+    /// See [`Writer`](Self#examples) for an example.
     pub fn finish(mut self) -> Result<W, WriteError> {
         let header = self.encoder.finish(&mut self.output.buffer);
         self.output.write_buffer()?;

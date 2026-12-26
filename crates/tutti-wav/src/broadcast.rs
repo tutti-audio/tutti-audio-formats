@@ -111,6 +111,8 @@ pub enum LoudnessKind {
 
 /// Information about the origin of a recording, which makes a WAV file a Broadcast Wave file.
 ///
+/// Broadcasters and film crews use it to tell recordings apart and to line them up.
+///
 /// This is the content of the `bext` chunk. The most common use is to place the recording on a
 /// timeline with [`time_reference`](Self::time_reference).
 ///
@@ -201,6 +203,10 @@ pub struct Time {
 
 /// The loudness of a recording, measured as in EBU R 128.
 ///
+/// *LUFS* is the unit of loudness relative to the loudest possible signal, and *LU* that of a
+/// difference in loudness. A *true peak* in dBTP is the highest level of the signal, also between
+/// its samples.
+///
 /// Each value has two decimal places. It is `None` if it is not stated or invalid.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[non_exhaustive]
@@ -250,8 +256,8 @@ impl BroadcastExtension {
 
     /// Parses the broadcast extension of a WAV file.
     ///
-    /// `file` is the whole file, because the extension can follow the samples. Returns `None` if the
-    /// file has no `bext` chunk. Only the first one is used.
+    /// `file` is the whole file, because the extension can follow the samples. Returns `None` if
+    /// the file has no `bext` chunk. Only the first one is used.
     ///
     /// The chunks are read up to the end of `file`, even if the header states another size: some
     /// programs append chunks without updating it. A different size is a
@@ -262,9 +268,11 @@ impl BroadcastExtension {
     ///
     /// # Errors
     ///
-    /// Returns an error if `file` is not a WAV file, if it ends before the extension is found, or if the
-    /// `bext` chunk is too short. An invalid field is not an error, but one of the
+    /// Returns an error if `file` is not a WAV file, if it ends before the extension is found, or
+    /// if the `bext` chunk is too short. An invalid field is not an error, but one of the
     /// [`faults`](Self::faults).
+    ///
+    /// See [`BroadcastExtension`](Self#examples) for an example.
     pub fn parse(file: &[u8]) -> Result<Option<Self>, BroadcastError> {
         if !is_wav(file) {
             return Err(BroadcastError::NotWav);

@@ -109,9 +109,12 @@ pub enum MarkerFault {
 
 /// The named positions in a WAV file.
 ///
+/// A *marker* names one moment of the sound, such as the start of a verse, or a *region* that
+/// starts there.
+///
 /// These are the cue points of the `cue ` chunk, with the texts of the `LIST` chunks of the type
-/// `adtl`. RF64 files can have an `r64m` chunk instead, which can be used after 4 GiB. If a file has
-/// both, the specification says to use only `r64m`.
+/// `adtl`. RF64 files can have an `r64m` chunk instead, which can be used after 4 GiB. If a file
+/// has both, the specification says to use only `r64m`.
 ///
 /// # Examples
 ///
@@ -147,8 +150,8 @@ pub struct Markers {
 /// A named position in the samples.
 ///
 /// The texts are the bytes in the file. Most are ASCII. Others are usually UTF-8, or in a code page
-/// of Windows. Only `r64m` chunks state which of the two it is, and this is not returned. [`String::from_utf8_lossy`](alloc::string::String::from_utf8_lossy)
-/// converts the first two.
+/// of Windows. Only `r64m` chunks state which of the two it is, and this is not returned.
+/// [`String::from_utf8_lossy`](alloc::string::String::from_utf8_lossy) converts the first two.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Marker {
@@ -166,6 +169,8 @@ pub struct Marker {
 
 impl Marker {
     /// Creates a marker for a position, with a name that can be empty.
+    ///
+    /// See [`Encoder::set_instrument`](crate::Encoder::set_instrument) for an example.
     #[must_use]
     pub fn new(position: Frame, name: impl Into<Vec<u8>>) -> Self {
         Self {
@@ -192,15 +197,18 @@ impl Markers {
     /// Incomplete chunks after the stated end are ignored, except those of the markers.
     ///
     /// The position of a cue point is its sample offset, which counts from the first sample. In a
-    /// compressed file, it counts from the start of a block, whose position is also in the cue point.
+    /// compressed file, it counts from the start of a block, whose position is also in the cue
+    /// point.
     ///
-    /// The text and purpose of a region (`ltxt`), files embedded for a marker (`file`), and the order
-    /// in which to play the regions (`plst`) are not returned.
+    /// The text and purpose of a region (`ltxt`), files embedded for a marker (`file`), and the
+    /// order in which to play the regions (`plst`) are not returned.
     ///
     /// # Errors
     ///
     /// Returns an error if `file` is not a WAV file, or if it is incomplete. An invalid marker is
     /// not an error, but one of the [`faults`](Self::faults).
+    ///
+    /// See [`Markers`](Self#examples) for an example.
     pub fn parse(file: &[u8]) -> Result<Option<Self>, MarkerError> {
         if !is_wav(file) {
             return Err(MarkerError::NotWav);

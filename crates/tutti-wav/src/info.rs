@@ -29,6 +29,7 @@ use crate::metadata::{check_text, encode_chunk};
 ///
 /// let info = Info::parse(&file)?.ok_or("the file has no texts")?;
 /// assert_eq!(info.get(InfoId::NAME), Some(&b"Morning"[..]));
+/// assert_eq!(info.get(InfoId::GENRE), None);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,7 +58,8 @@ pub struct InfoText {
     ///
     /// Most texts are ASCII. The specification says that others are in ISO 8859-1, or in the code
     /// page that a `CSET` chunk states, but many programs write UTF-8.
-    /// [`String::from_utf8_lossy`](alloc::string::String::from_utf8_lossy) converts ASCII and UTF-8.
+    /// [`String::from_utf8_lossy`](alloc::string::String::from_utf8_lossy) converts ASCII and
+    /// UTF-8.
     pub text: Vec<u8>,
 }
 
@@ -141,6 +143,8 @@ pub enum InfoFault {
 
 impl InfoText {
     /// Creates a text.
+    ///
+    /// See [`Info`](Info#examples) for an example.
     #[must_use]
     pub fn new(id: InfoId, text: impl Into<Vec<u8>>) -> Self {
         Self {
@@ -153,8 +157,8 @@ impl InfoText {
 impl Info {
     /// Parses the texts that describe a WAV file.
     ///
-    /// `file` is the whole file, because the texts can follow the samples. Returns `None` if the file
-    /// has no `LIST` chunk with the type `INFO`.
+    /// `file` is the whole file, because the texts can follow the samples. Returns `None` if the
+    /// file has no `LIST` chunk with the type `INFO`.
     ///
     /// The chunks are read up to the end of `file`, even if the header states another size: some
     /// programs append chunks without updating it. A different size is a
@@ -167,6 +171,8 @@ impl Info {
     ///
     /// Returns an error if `file` is not a WAV file, or if it ends inside another chunk or a chunk
     /// of the texts.
+    ///
+    /// See [`Info`](Self#examples) for an example.
     pub fn parse(file: &[u8]) -> Result<Option<Self>, ChunkError> {
         if !is_wav(file) {
             return Err(ChunkError::NotWav);
@@ -203,6 +209,8 @@ impl Info {
     }
 
     /// Returns the first text with this identifier.
+    ///
+    /// See [`Info`](Self#examples) for an example.
     #[must_use]
     pub fn get(&self, id: InfoId) -> Option<&[u8]> {
         self.texts

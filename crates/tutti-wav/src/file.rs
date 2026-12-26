@@ -13,7 +13,7 @@ use crate::{DecodeError, EncodeError, Encoder, Header, HeaderError, WavSample};
 /// The number of frames to convert at a time.
 const FRAMES_PER_BLOCK: usize = 1024;
 
-/// Encodes a buffer as a WAV file.
+/// Encodes a buffer as the bytes of a WAV file.
 ///
 /// Decoding the file with [`decode`] returns an equal buffer.
 ///

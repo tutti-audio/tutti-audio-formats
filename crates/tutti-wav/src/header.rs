@@ -152,8 +152,8 @@ impl From<ChunkError> for HeaderError {
 
 /// The parsed header of a WAV file.
 ///
-/// The header describes the samples and where they are in the file. Once it is parsed, frames can be
-/// read in any order with a [`Decoder`].
+/// The header describes the samples and where they are in the file. Once it is parsed, frames can
+/// be read in any order with a [`Decoder`].
 ///
 /// # Examples
 ///
@@ -193,6 +193,21 @@ impl Header {
     /// Returns [`HeaderError::Truncated`] if `bytes` ends before the header does, or
     /// [`HeaderError::WaveList`] if the samples are in a wave list. Returns another error if the
     /// header is invalid or not supported.
+    ///
+    /// # Examples
+    ///
+    /// A file that is cut off inside its header, and data of another format:
+    ///
+    /// ```
+    /// use tutti_buffers::AudioBuf;
+    /// use tutti_units::SampleRate;
+    /// use tutti_wav::{Header, HeaderError};
+    ///
+    /// let file = tutti_wav::encode(&AudioBuf::from_mono(SampleRate::HZ_48000, &[1i16, 2, 3]))?;
+    /// assert!(matches!(Header::parse(&file[..20]), Err(HeaderError::Truncated { .. })));
+    /// assert_eq!(Header::parse(b"OggS"), Err(HeaderError::NotWav));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn parse(bytes: &[u8]) -> Result<Self, HeaderError> {
         // Compare the bytes that are present, so that other files are rejected early.
         let file_id = &bytes[..bytes.len().min(4)];
@@ -252,6 +267,25 @@ impl Header {
     ///
     /// Use this method to read an incomplete file, whose header describes more samples than the
     /// file contains. It cannot add samples: an unfinished RF64 file often states that it has none.
+    ///
+    /// # Examples
+    ///
+    /// Reading a file that lost its last frame:
+    ///
+    /// ```
+    /// use tutti_buffers::AudioBuf;
+    /// use tutti_units::{Frame, SampleRate};
+    /// use tutti_wav::Header;
+    ///
+    /// let file = tutti_wav::encode(&AudioBuf::from_mono(SampleRate::HZ_48000, &[1i16, 2, 3]))?;
+    /// let cut = &file[..file.len() - 2];
+    /// let header = Header::parse(cut)?;
+    /// assert_eq!(header.frames(), Frame::new(3)); // what the header says
+    /// assert!(tutti_wav::decode(cut).is_err());
+    ///
+    /// assert_eq!(header.with_file_len(cut.len() as u64).frames(), Frame::new(2));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     #[must_use]
     pub fn with_file_len(mut self, file_len: u64) -> Self {
         self.data_len = self.data_len.min(file_len.saturating_sub(self.data_start));
@@ -270,8 +304,8 @@ impl Header {
     /// Returns the size of the file that the header states, in bytes.
     ///
     /// This is the size of the `RIFF` chunk with its header. It differs from the size of the actual
-    /// file if the file is incomplete, if a program appended data without updating the header, or if
-    /// the size was not known when the header was written. In the last case it is often 8 or
+    /// file if the file is incomplete, if a program appended data without updating the header, or
+    /// if the size was not known when the header was written. In the last case it is often 8 or
     /// 4,294,967,303 bytes, for a stored size of 0 or `u32::MAX`. RF64 and BW64 files state their
     /// size in a `ds64` chunk.
     #[must_use]
@@ -332,8 +366,8 @@ impl Header {
 
     /// Returns the number of frames that can only be decoded together.
     ///
-    /// This is 1, except for ADPCM. Each block of ADPCM needs to be decoded from its start, so it is
-    /// faster to decode a multiple of this number of frames, starting at a multiple of it. A
+    /// This is 1, except for ADPCM. Each block of ADPCM needs to be decoded from its start, so it
+    /// is faster to decode a multiple of this number of frames, starting at a multiple of it. A
     /// `Reader` is as fast with any number, because it keeps the last block.
     #[must_use]
     pub const fn frames_per_block(&self) -> Samples {
@@ -346,6 +380,20 @@ impl Header {
     ///
     /// Returns [`DecodeError::SampleFormatMismatch`] if `S` is not the
     /// [`sample_format`](Self::sample_format) of the file.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::AudioBuf;
+    /// use tutti_units::SampleRate;
+    /// use tutti_wav::Header;
+    ///
+    /// let file = tutti_wav::encode(&AudioBuf::from_mono(SampleRate::HZ_48000, &[1i16]))?;
+    /// let header = Header::parse(&file)?;
+    /// assert!(header.decoder::<i16>().is_ok());
+    /// assert!(header.decoder::<f32>().is_err()); // nothing converts the samples
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn decoder<S: WavSample>(&self) -> Result<Decoder<S>, DecodeError> {
         Decoder::new(*self)
     }
@@ -360,8 +408,8 @@ impl Header {
         self.data_start + self.data_len
     }
 
-    /// Returns the size in bytes of the [`frames_per_block`](Self::frames_per_block), which is never
-    /// zero.
+    /// Returns the size in bytes of the [`frames_per_block`](Self::frames_per_block), which is
+    /// never zero.
     pub(crate) fn bytes_per_block(&self) -> u64 {
         self.format.bytes_per_block()
     }

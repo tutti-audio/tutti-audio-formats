@@ -6,11 +6,13 @@ mod sealed {
     pub trait Sealed {}
 }
 
-/// A sample format that a WAV file can store without conversion.
+/// A type of sample that a WAV file can store as it is.
 ///
-/// This trait is sealed, and implemented for `u8`, `i16`, [`I24`], `i32`, `f32` and `f64`. WAV
-/// stores 8-bit integers as unsigned and wider integers as signed, so `i8`, `u16` and `u32` must
-/// first be converted with [`convert`](tutti_buffers::convert).
+/// The sample type sets the bit depth of the file: `i16` gives 16 bits. This trait is sealed, and
+/// implemented for `u8`, `i16`, [`I24`], `i32`, `f32` and `f64`.
+///
+/// WAV stores 8-bit integers as unsigned and wider integers as signed. So `i8`, `u16` and `u32`
+/// must first be converted with [`convert`](tutti_buffers::convert).
 pub trait WavSample: Sample + sealed::Sealed {}
 
 macro_rules! impl_wav_sample {

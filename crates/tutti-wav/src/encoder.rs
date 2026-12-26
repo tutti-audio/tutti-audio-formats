@@ -138,10 +138,12 @@ impl AsRef<[u8]> for HeaderBytes {
 
 /// Encodes blocks of samples as the bytes of a WAV file.
 ///
-/// The encoder performs no I/O, and `Writer` writes to a file directly. A file consists of the [`header`](Self::header), followed by the
-/// bytes from each call to [`encode`](Self::encode), followed by the bytes from
-/// [`finish`](Self::finish). Splitting the samples into different blocks does not change the
-/// bytes.
+/// The encoder performs no I/O, and `Writer` writes to a file directly. A file consists of the
+/// [`header`](Self::header), followed by the bytes from each call to [`encode`](Self::encode),
+/// followed by the bytes from [`finish`](Self::finish). Splitting the samples into different blocks
+/// does not change the bytes.
+///
+/// A block is *interleaved*: the samples of one frame follow each other, then those of the next.
 ///
 /// The header stores the size of the file, which is not known until the end. Write the initial
 /// header first, then overwrite it with the one that `finish` returns. To keep an unfinished
@@ -150,8 +152,8 @@ impl AsRef<[u8]> for HeaderBytes {
 /// Mono and stereo files of up to 16 bits use the plain PCM format. All other files use
 /// `WAVE_FORMAT_EXTENSIBLE`.
 ///
-/// The maximum file size is 4 GiB. If a file can become larger, such as a long recording, create the
-/// encoder with [`new_rf64`](Self::new_rf64).
+/// The maximum file size is 4 GiB. If a file can become larger, such as a long recording, create
+/// the encoder with [`new_rf64`](Self::new_rf64).
 ///
 /// # Examples
 ///
@@ -218,6 +220,20 @@ impl<S: WavSample> Encoder<S> {
     /// # Errors
     ///
     /// Returns an error if a WAV file cannot represent `spec` exactly.
+    ///
+    /// See [`Encoder`](Self#examples) for an example.
+    ///
+    /// A sample rate with a fraction is one thing that a WAV file cannot state:
+    ///
+    /// ```
+    /// use tutti_buffers::{ChannelMap, SignalSpec};
+    /// use tutti_units::SampleRate;
+    /// use tutti_wav::{Encoder, SpecError};
+    ///
+    /// let rate = SampleRate::new(44_100.5).unwrap();
+    /// let result = Encoder::<i16>::new(SignalSpec::new(ChannelMap::MONO, rate));
+    /// assert_eq!(result.err(), Some(SpecError::InvalidSampleRate(rate)));
+    /// ```
     pub fn new(spec: SignalSpec) -> Result<Self, SpecError> {
         let channel_count = spec.channels.channels();
         if channel_count.count() == 0 {
@@ -253,8 +269,8 @@ impl<S: WavSample> Encoder<S> {
     /// Creates an encoder for a new file that can become larger than 4 GiB.
     ///
     /// The header reserves 36 bytes for 64-bit sizes. The file is a normal WAV file until it does
-    /// not fit in 4 GiB. From then on, the header is the one of an RF64 file, which programs without
-    /// support for RF64 cannot read. The length of the header stays the same.
+    /// not fit in 4 GiB. From then on, the header is the one of an RF64 file, which programs
+    /// without support for RF64 cannot read. The length of the header stays the same.
     ///
     /// # Errors
     ///
@@ -293,14 +309,41 @@ impl<S: WavSample> Encoder<S> {
     /// [`new_rf64`](Self::new_rf64) created that encoder, use [`resume_rf64`](Self::resume_rf64)
     /// instead: its header is longer, and the file has `JUNK` or `ds64` at byte 12.
     ///
-    /// Write the next block directly after the existing frames, at `position * bytes_per_frame` bytes
-    /// after the header, not at the end of the file: a finished file can end with a padding byte, and
-    /// with chunks such as markers. The encoder does not keep those chunks, so set them again.
+    /// Write the next block directly after the existing frames, at `position * bytes_per_frame`
+    /// bytes after the header, not at the end of the file: a finished file can end with a padding
+    /// byte, and with chunks such as markers. The encoder does not keep those chunks, so set them
+    /// again.
     ///
     /// # Errors
     ///
     /// Returns [`EncodeError::Spec`] if a WAV file cannot represent `spec` exactly, or
     /// [`EncodeError::TooLong`] if the file cannot hold `position` frames.
+    ///
+    /// # Examples
+    ///
+    /// A program stopped before it finished its file. The header still says there are no frames:
+    ///
+    /// ```
+    /// use tutti_buffers::{AnyAudioBuf, AudioBuf, ChannelMap, Interleaved, SignalSpec};
+    /// use tutti_units::{Frame, SampleRate};
+    /// use tutti_wav::{Encoder, Header};
+    ///
+    /// let spec = SignalSpec::new(ChannelMap::MONO, SampleRate::HZ_48000);
+    /// let mut encoder = Encoder::<i16>::new(spec)?;
+    /// let mut file = encoder.header().as_bytes().to_vec();
+    /// encoder.encode(Interleaved::mono(&[1, 2]), &mut file)?;
+    /// assert_eq!(Header::parse(&file)?.frames(), Frame::ZERO);
+    ///
+    /// // Continue after the 2 frames that are there.
+    /// let mut encoder = Encoder::<i16>::resume(spec, Frame::new(2))?;
+    /// encoder.encode(Interleaved::mono(&[3]), &mut file)?;
+    /// let header = encoder.finish(&mut file);
+    /// file[..header.as_bytes().len()].copy_from_slice(header.as_bytes());
+    ///
+    /// let expected = AudioBuf::from_mono(SampleRate::HZ_48000, &[1i16, 2, 3]);
+    /// assert_eq!(tutti_wav::decode(&file)?, AnyAudioBuf::from(expected));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn resume(spec: SignalSpec, position: Frame) -> Result<Self, EncodeError> {
         let mut encoder = Self::new(spec)?;
         encoder.add_frames(position.get())?;
@@ -318,6 +361,8 @@ impl<S: WavSample> Encoder<S> {
     ///
     /// Returns [`EncodeError::Spec`] if a WAV file cannot represent `spec` exactly, or
     /// [`EncodeError::TooLong`] if the file cannot hold `position` frames.
+    ///
+    /// See [`new_rf64`](Self::new_rf64) for an example.
     pub fn resume_rf64(spec: SignalSpec, position: Frame) -> Result<Self, EncodeError> {
         let mut encoder = Self::new_rf64(spec)?;
         encoder.add_frames(position.get())?;
@@ -332,6 +377,27 @@ impl<S: WavSample> Encoder<S> {
     /// counts, or [`EncodeError::TooLong`] if `block` has more than
     /// [`remaining_frames`](Self::remaining_frames) frames. If an error is returned, `buf` and the
     /// encoder are unchanged.
+    ///
+    /// See [`Encoder`](Self#examples) for an example.
+    ///
+    /// A block with the wrong number of channels is refused, and nothing is written:
+    ///
+    /// ```
+    /// use tutti_buffers::{ChannelCount, ChannelMap, Interleaved, SignalSpec};
+    /// use tutti_units::{Frame, SampleRate};
+    /// use tutti_wav::{EncodeError, Encoder};
+    ///
+    /// let spec = SignalSpec::new(ChannelMap::STEREO, SampleRate::HZ_48000);
+    /// let mut encoder = Encoder::<i16>::new(spec)?;
+    /// let mut bytes = Vec::new();
+    /// let result = encoder.encode(Interleaved::mono(&[1, 2]), &mut bytes);
+    /// assert!(matches!(result, Err(EncodeError::ChannelCountMismatch { .. })));
+    /// assert_eq!((bytes.len(), encoder.position()), (0, Frame::ZERO));
+    ///
+    /// encoder.encode(Interleaved::new(&[1, 2], ChannelCount::STEREO)?, &mut bytes)?;
+    /// assert_eq!((bytes.len(), encoder.position()), (4, Frame::new(1)));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn encode(
         &mut self,
         block: Interleaved<'_, S>,
@@ -393,15 +459,17 @@ impl<S: WavSample> Encoder<S> {
 
     /// Sets the markers to store in the file, instead of any previous ones.
     ///
-    /// They keep their order. If there are none, the file has no chunk for them. Encoders
-    /// from [`new_rf64`](Self::new_rf64) and [`resume_rf64`](Self::resume_rf64) can also store markers
+    /// They keep their order. If there are none, the file has no chunk for them. Encoders from
+    /// [`new_rf64`](Self::new_rf64) and [`resume_rf64`](Self::resume_rf64) can also store markers
     /// after the first 2^32 frames. All markers are then in an `r64m` chunk, which few programs can
     /// read.
     ///
     /// # Errors
     ///
-    /// Returns an error if a WAV file cannot represent `markers`, or if the file has not enough space
-    /// for them. The encoder is then unchanged.
+    /// Returns an error if a WAV file cannot represent `markers`, or if the file has not enough
+    /// space for them. The encoder is then unchanged.
+    ///
+    /// See [`set_instrument`](Self::set_instrument) for an example, which also sets a marker.
     pub fn set_markers(&mut self, markers: &[Marker]) -> Result<(), MetadataError> {
         let chunks = encode_markers(markers, self.has_size_chunk)?;
         self.set_metadata(MetadataChunks {
@@ -413,12 +481,36 @@ impl<S: WavSample> Encoder<S> {
     /// Sets the broadcast extension to store in the file, instead of any previous one.
     ///
     /// Its [`faults`](BroadcastExtension::faults) are not stored. The loudness is rounded to two
-    /// decimal places, as the specification requires. Texts should be ASCII, but this is not checked.
+    /// decimal places, as the specification requires. Texts should be ASCII, but this is not
+    /// checked.
     ///
     /// # Errors
     ///
     /// Returns an error if a WAV file cannot represent `extension`, or if the file has not enough
     /// space for it. The encoder is then unchanged.
+    ///
+    /// # Examples
+    ///
+    /// Saying that a recording starts one second after midnight:
+    ///
+    /// ```
+    /// use tutti_buffers::{ChannelMap, Interleaved, SignalSpec};
+    /// use tutti_units::{Frame, SampleRate};
+    /// use tutti_wav::{BroadcastExtension, Encoder};
+    ///
+    /// let mut encoder = Encoder::new(SignalSpec::new(ChannelMap::MONO, SampleRate::HZ_48000))?;
+    /// let mut extension = BroadcastExtension::new();
+    /// extension.description = b"Take 3".to_vec();
+    /// extension.time_reference = Frame::new(48_000);
+    /// encoder.set_broadcast_extension(&extension)?;
+    ///
+    /// let mut file = encoder.header().as_bytes().to_vec();
+    /// encoder.encode(Interleaved::mono(&[0i16; 100]), &mut file)?;
+    /// let header = encoder.finish(&mut file);
+    /// file[..header.as_bytes().len()].copy_from_slice(header.as_bytes());
+    /// assert_eq!(BroadcastExtension::parse(&file)?, Some(extension));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn set_broadcast_extension(
         &mut self,
         extension: &BroadcastExtension,
@@ -441,6 +533,8 @@ impl<S: WavSample> Encoder<S> {
     ///
     /// Returns an error if a text contains a null character, if an identifier is not printable
     /// ASCII, or if the file has not enough space for the texts. The encoder is then unchanged.
+    ///
+    /// See [`Info`](crate::Info#examples) for an example.
     pub fn set_info(&mut self, texts: &[InfoText]) -> Result<(), MetadataError> {
         let chunk = encode_info(texts)?;
         self.set_metadata(MetadataChunks {
@@ -464,6 +558,8 @@ impl<S: WavSample> Encoder<S> {
     ///
     /// The final bytes are a padding byte if the samples occupy an odd number of bytes, followed by
     /// the broadcast extension, texts, markers and instrument. Without any of them, there are none.
+    ///
+    /// See [`Encoder`](Self#examples) for an example.
     pub fn finish(self, buf: &mut Vec<u8>) -> HeaderBytes {
         let padding_len = self.data_len() % 2;
         if padding_len == 1 {

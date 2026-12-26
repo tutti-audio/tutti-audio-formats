@@ -109,8 +109,10 @@ impl<S: WavSample> Decoder<S> {
     ///
     /// The range is limited to the frames in the file, and is empty if there are none in `frames`.
     ///
-    /// Blocks of ADPCM need to be decoded from their start, so the range contains the complete blocks
-    /// with these frames. See [`Header::frames_per_block`].
+    /// Blocks of ADPCM need to be decoded from their start, so the range contains the complete
+    /// blocks with these frames. See [`Header::frames_per_block`].
+    ///
+    /// See [`Decoder`](Self#examples) for an example.
     #[must_use]
     pub fn byte_range(&self, frames: Range<Frame>) -> Range<u64> {
         let end = self.header.frames();
@@ -149,6 +151,8 @@ impl<S: WavSample> Decoder<S> {
     /// counts, [`DecodeError::LengthMismatch`] if `bytes` does not have the size of the frames in
     /// `block`, or [`DecodeError::InvalidBlock`] if a compressed file is damaged. If an error is
     /// returned, `block` is unchanged.
+    ///
+    /// See [`Decoder`](Self#examples) for an example.
     pub fn decode(
         &self,
         start: Frame,
