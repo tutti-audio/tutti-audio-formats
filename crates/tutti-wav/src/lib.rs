@@ -64,7 +64,7 @@
 //! - [`Markers`]: named positions and regions.
 //! - [`BroadcastExtension`]: where a recording comes from, and where it belongs on a timeline.
 //! - [`Info`]: the title, artist and other texts.
-//! - [`chunks`]: every chunk, also those that this crate does not parse.
+//! - [`chunks`](fn@chunks): every chunk, also those that this crate does not parse.
 //!
 //! [`Encoder`] and `Writer` can also store the first four, after the samples.
 //!
@@ -75,7 +75,7 @@
 //! - **Compressed formats:** those of [`Compression`] are decoded as `i16`, but not encoded. ADPCM
 //!   with an extensible header is not supported.
 //! - **Wave lists:** a file with several `data` chunks and silence between them is read with
-//!   [`segments`], not with [`decode`] and `Reader`.
+//!   [`segments`](fn@segments), not with [`decode`] and `Reader`.
 //! - **Sample rates:** whole numbers of hertz.
 //! - **File size:** up to 4 GiB. Larger files use the RF64 variant of the format, which
 //!   [`Encoder::new_rf64`] writes. BW64 files can be decoded.

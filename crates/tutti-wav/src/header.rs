@@ -60,7 +60,7 @@ pub enum HeaderError {
         /// The size of the chunk, in bytes.
         found: u32,
     },
-    /// The samples are in a wave list. Use [`segments`](crate::segments) to decode them.
+    /// The samples are in a wave list. Use [`segments`](fn@crate::segments) to decode them.
     #[error("the samples are in a wave list")]
     WaveList,
     /// A chunk of silence is too short for its length.

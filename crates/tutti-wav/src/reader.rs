@@ -41,7 +41,7 @@ pub enum ReadError {
 /// necessary. The reader starts at the first frame, and each call to [`decode`](Self::decode)
 /// continues after the previous one.
 ///
-/// Use [`Header`] and [`Decoder`](crate::Decoder) to decode bytes that are read in another way.
+/// Use [`Header`] and [`Decoder`] to decode bytes that are read in another way.
 ///
 /// # Examples
 ///
