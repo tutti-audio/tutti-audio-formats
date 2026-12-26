@@ -52,7 +52,12 @@
 //!
 //! To check that a file is intact, use [`Decoder::verify_checksum`].
 //!
+//! To get the data that other programs stored in a file, such as the chunks of the WAV file it was
+//! made from, use [`Decoder::application_blocks`].
+//!
 //! # Supported files
+//!
+//! Samples are never converted. Audio that a FLAC file cannot hold as it is gives an error.
 //!
 //! - **Samples:** `i8`, `i16`, [`I24`](tutti_buffers::I24) and `i32`. Files with 4 to 32 bits per
 //!   sample can be decoded, as the smallest of these integers that holds them. FLAC cannot store
