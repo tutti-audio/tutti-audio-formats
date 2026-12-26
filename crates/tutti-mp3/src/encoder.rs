@@ -75,10 +75,10 @@ pub enum EncodeError {
     TooLong,
 }
 
-/// The encoded start of an MP3 file, which contains every byte before the first frame with audio.
+/// The start of an MP3 file: every byte before the first MP3 frame with audio.
 ///
-/// It stores the length of the audio, which is not known until the end. Its size does not change, so
-/// the final header can overwrite the initial one at the start of the file.
+/// It stores the length of the audio, which is not known until the end. Its size does not change,
+/// so the final header can overwrite the initial one at the start of the file.
 ///
 /// This struct is created by [`Encoder::header`] and [`Encoder::finish`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -98,16 +98,19 @@ impl AsRef<[u8]> for HeaderBytes {
     }
 }
 
-/// Encodes an MP3 file in blocks.
+/// Encodes an MP3 file block by block, as bytes that you write.
+///
+/// The encoder reads and writes nothing itself. With the feature `std`, `Writer` writes to a file
+/// for you, which is simpler.
 ///
 /// The file starts with the bytes of [`header`](Self::header). The ones that
 /// [`encode`](Self::encode) and [`finish`](Self::finish) append follow. At the end, overwrite the
 /// initial header with the one that `finish` returns, which has the same size. Without it, the file
-/// does not state its length.
-///
-/// `Writer` does this for a file, with the feature `std`.
+/// does not state its length, and keeps the encoder's silence at the start.
 ///
 /// # Examples
+///
+/// Encoding two blocks of stereo, then writing the final header:
 ///
 /// ```
 /// use tutti_buffers::{ChannelCount, ChannelMap, Interleaved, SignalSpec};
@@ -206,6 +209,22 @@ impl Encoder {
     /// # Errors
     ///
     /// Returns an error if an MP3 file cannot represent `spec`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::{ChannelMap, SignalSpec};
+    /// use tutti_mp3::{Encoder, SpecError};
+    /// use tutti_units::SampleRate;
+    ///
+    /// let spec = SignalSpec::new(ChannelMap::STEREO, SampleRate::HZ_44100);
+    /// assert!(Encoder::new(spec).is_ok());
+    ///
+    /// // MP3 has no 96 kHz.
+    /// let spec = SignalSpec::new(ChannelMap::STEREO, SampleRate::HZ_96000);
+    /// let error = Encoder::new(spec).unwrap_err();
+    /// assert_eq!(error, SpecError::UnsupportedSampleRate(SampleRate::HZ_96000));
+    /// ```
     pub fn new(spec: SignalSpec) -> Result<Self, SpecError> {
         Self::with_options(spec, None, Vec::new())
     }
@@ -271,15 +290,33 @@ impl Encoder {
 
     /// Encodes `block` and appends the bytes to `buf`.
     ///
-    /// The encoder needs the samples after a frame before it can encode it, so a call may not append
-    /// any bytes.
+    /// `block` holds the channels of each frame side by side (*interleaved*). The encoder needs the
+    /// samples after a frame before it can encode it, so a call may not append any bytes.
     ///
     /// # Errors
     ///
     /// Returns [`EncodeError::ChannelCountMismatch`] if `block` and the file have different channel
     /// counts, [`EncodeError::InvalidSample`] if a sample is not a number from -1024 to 1024, or
-    /// [`EncodeError::TooLong`] if the file would have 2^32 frames of 576 or 1152 samples. If an error
-    /// is returned, `buf` and the encoder are unchanged.
+    /// [`EncodeError::TooLong`] if the file would have 2^32 frames of 576 or 1152 samples. If an
+    /// error is returned, `buf` and the encoder are unchanged.
+    ///
+    /// # Examples
+    ///
+    /// A sample that is not a number is refused, and nothing changes:
+    ///
+    /// ```
+    /// use tutti_buffers::{ChannelMap, Interleaved, SignalSpec};
+    /// use tutti_mp3::{EncodeError, Encoder};
+    /// use tutti_units::{Frame, SampleRate};
+    ///
+    /// let spec = SignalSpec::new(ChannelMap::MONO, SampleRate::HZ_48000);
+    /// let mut encoder = Encoder::new(spec)?;
+    /// let mut bytes = Vec::new();
+    /// let error = encoder.encode(Interleaved::mono(&[0.0, f32::NAN]), &mut bytes);
+    /// assert_eq!(error, Err(EncodeError::InvalidSample));
+    /// assert_eq!(encoder.position(), Frame::new(0));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn encode(
         &mut self,
         block: Interleaved<'_, f32>,
@@ -314,6 +351,9 @@ impl Encoder {
     }
 
     /// Finishes the file, appending the remaining bytes to `buf` and returning the final header.
+    ///
+    /// Write the returned header over the initial one. See [`Encoder`](Self#examples) for an
+    /// example.
     pub fn finish(mut self, buf: &mut Vec<u8>) -> HeaderBytes {
         let frame_len = self.frame_len() as u64;
         let start = u64::from(START_PADDING + DECODER_DELAY);
@@ -577,8 +617,8 @@ struct AnalyzedGranule {
     noise: [Noise; 2],
 }
 
-/// Returns the highest frequency that is stored in hertz, for a number of kilobits per second in each
-/// channel at 44.1 kHz.
+/// Returns the highest frequency that is stored in hertz, for a number of kilobits per second in
+/// each channel at 44.1 kHz.
 fn bandwidth(kilobits: f32) -> f32 {
     const POINTS: [(f32, f32); 9] = [
         (8.0, 3500.0),
@@ -604,7 +644,9 @@ fn bandwidth(kilobits: f32) -> f32 {
     }
 }
 
-/// Encodes a buffer as an MP3 file with a bit rate of 256000, or of 160000 for sample rates below
+/// Encodes a buffer as an MP3 file.
+///
+/// The file has a constant bit rate of 256000 bits per second, or of 160000 for sample rates below
 /// 32 kHz.
 ///
 /// Decoding the file returns the same number of frames. The samples are similar but not the same.
@@ -613,8 +655,8 @@ fn bandwidth(kilobits: f32) -> f32 {
 ///
 /// # Errors
 ///
-/// Returns an error if an MP3 file cannot represent the channel map or sample rate of `audio`, or if a
-/// sample is not a number from -1024 to 1024.
+/// Returns an error if an MP3 file cannot represent the channel map or sample rate of `audio`, or
+/// if a sample is not a number from -1024 to 1024.
 ///
 /// # Examples
 ///
@@ -623,7 +665,7 @@ fn bandwidth(kilobits: f32) -> f32 {
 /// use tutti_units::SampleRate;
 ///
 /// let samples: Vec<f32> = (0..4800).map(|index| (index as f32 * 0.05).sin()).collect();
-/// let audio = AudioBuf::from_mono(SampleRate::HZ_48000, &samples);
+/// let audio = AudioBuf::from_mono(SampleRate::HZ_48000, &samples); // a tone near 382 Hz
 /// let file = tutti_mp3::encode(&audio)?;
 /// assert_eq!(tutti_mp3::decode(&file)?.frames(), audio.frames());
 /// # Ok::<(), Box<dyn std::error::Error>>(())

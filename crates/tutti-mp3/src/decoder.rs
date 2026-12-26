@@ -60,32 +60,40 @@ pub enum DecodeError {
     },
 }
 
-/// Decodes an MP3 file in blocks.
+/// Decodes an MP3 file block by block.
 ///
-/// The decoder reads from any seekable reader, such as a [`File`] or a
-/// [`SliceReader`](crate::SliceReader). If no crate of the build enables the `std` feature, it only
-/// reads from a [`SliceReader`](crate::SliceReader). Buffering is not necessary. The decoder starts at the first
-/// frame, and each call to [`decode`](Self::decode) continues after the previous one.
+/// It starts at the first frame, and each call to [`decode`](Self::decode) continues after the
+/// previous one. Use it for a file that is too long to hold in memory, or to start in the middle.
+/// For a whole short file, [`decode`](crate::decode) is simpler.
 ///
-/// In this documentation, a frame is one sample of each channel. The frames of the MP3 format,
-/// which contain 384, 576 or 1152 of them, are called MP3 frames, also in files of the other layers.
+/// A *frame* is one sample for each channel. The compressed blocks of the file, of 384, 576 or 1152
+/// frames, are called MP3 frames, also in files of Layers I and II.
 ///
 /// # Examples
 ///
-/// ```no_run
-/// use std::fs::File;
+/// Jumping to one second and reading a block from there:
 ///
-/// use tutti_buffers::InterleavedMut;
-/// use tutti_units::Frame;
-/// use tutti_mp3::Decoder;
+/// ```
+/// use tutti_buffers::{AudioBuf, InterleavedMut};
+/// use tutti_mp3::{Decoder, SliceReader};
+/// use tutti_units::{Frame, SampleRate};
 ///
-/// let mut decoder = Decoder::new(File::open("music.mp3")?)?;
+/// # let audio = AudioBuf::from_mono(SampleRate::HZ_48000, &[0.0; 96_000]);
+/// # let file = tutti_mp3::encode(&audio)?;
+/// let mut decoder = Decoder::new(SliceReader::new(&file))?; // two seconds at 48 kHz
 /// decoder.seek(Frame::new(48_000))?;
-/// let channel_count = decoder.spec().channels.channels();
-/// let mut block = vec![0.0; 1024 * channel_count.count()];
-/// let frames = decoder.decode(InterleavedMut::new(&mut block, channel_count)?)?;
+/// let mut block = [0.0; 1024];
+/// let frames = decoder.decode(InterleavedMut::mono(&mut block))?;
+/// assert_eq!(frames.get(), 1024);
+/// assert_eq!(decoder.position(), Frame::new(49_024));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Readers
+///
+/// The decoder reads from any seekable reader, such as a [`File`] or a
+/// [`SliceReader`](crate::SliceReader) over bytes in memory. If no crate of the build enables the
+/// feature `std`, it only reads from a `SliceReader`. Buffering is not necessary.
 ///
 /// [`File`]: https://doc.rust-lang.org/std/fs/struct.File.html
 #[derive(Debug)]
@@ -109,15 +117,38 @@ pub struct Decoder<R> {
 }
 
 impl<R: Read + Seek> Decoder<R> {
-    /// Creates a decoder for the file in `reader`.
+    /// Creates a decoder that starts at the first frame of the file in `reader`.
     ///
-    /// This reads the file to find the MP3 frames, but does not decode them. A file can have several
-    /// parts, and the decoder starts with the first one. See [`next_part`](Self::next_part).
+    /// This reads the file to find the MP3 frames, but does not decode them. A file can have
+    /// several parts, and the decoder starts with the first one. See
+    /// [`next_part`](Self::next_part).
     ///
     /// # Errors
     ///
     /// Returns [`DecodeError::NotMp3`] if the file has a different format, or another error if it
     /// is not supported or cannot be read. Other errors in the file are returned when decoding it.
+    ///
+    /// # Examples
+    ///
+    /// Opening a file and asking what is in it:
+    ///
+    /// ```
+    /// use tutti_buffers::{AudioBuf, ChannelMap};
+    /// use tutti_mp3::{DecodeError, Decoder, SliceReader};
+    /// use tutti_units::{Frame, SampleRate};
+    ///
+    /// let audio = AudioBuf::from_mono(SampleRate::HZ_44100, &[0.0; 44_100]);
+    /// let file = tutti_mp3::encode(&audio)?;
+    ///
+    /// let decoder = Decoder::new(SliceReader::new(&file))?;
+    /// assert_eq!(decoder.spec().channels, ChannelMap::MONO);
+    /// assert_eq!(decoder.spec().sample_rate, SampleRate::HZ_44100);
+    /// assert_eq!(decoder.frames(), Some(Frame::new(44_100))); // one second
+    ///
+    /// let error = Decoder::new(SliceReader::new(b"not audio")).unwrap_err();
+    /// assert!(matches!(error, DecodeError::NotMp3));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn new(reader: R) -> Result<Self, DecodeError> {
         let mut reader = ByteReader::new(reader)?;
         let index = FrameIndex::new(&mut reader)?;
@@ -135,16 +166,16 @@ impl<R: Read + Seek> Decoder<R> {
         })
     }
 
-    /// Creates another decoder for the same part of the same file, which reads from `reader` and
-    /// starts at the first frame.
+    /// Creates a second decoder for the same file, which reads from `reader`.
     ///
-    /// The file is not read again to find the MP3 frames, whose positions are shared.
+    /// It is for the same part of the file, and starts at its first frame. The file is not read
+    /// again to find the MP3 frames, whose positions are shared.
     ///
     /// Each decoder has its own position, so that several threads can decode parts of a file at the
     /// same time. The samples are the same as when decoding the file with one decoder.
     ///
-    /// `reader` must have its own position. Clones of a [`File`] share theirs, so open
-    /// the file again instead. If `reader` contains a different file, the samples are unspecified or
+    /// `reader` must have its own position. Clones of a [`File`] share theirs, so open the file
+    /// again instead. If `reader` contains a different file, the samples are unspecified or
     /// decoding returns an error.
     ///
     /// # Errors
@@ -154,7 +185,9 @@ impl<R: Read + Seek> Decoder<R> {
     ///
     /// # Examples
     ///
-    /// ```no_run
+    /// Decoding the four quarters of a file on four threads:
+    ///
+    /// ```
     /// use std::io::Cursor;
     /// use std::thread;
     ///
@@ -162,7 +195,9 @@ impl<R: Read + Seek> Decoder<R> {
     /// use tutti_mp3::Decoder;
     /// use tutti_units::Frame;
     ///
-    /// let file = std::fs::read("music.mp3")?;
+    /// # let audio = tutti_buffers::AudioBuf::from_mono(
+    /// #     tutti_units::SampleRate::HZ_48000, &[0.0; 10_000]);
+    /// # let file = tutti_mp3::encode(&audio)?;
     /// let decoder = Decoder::new(Cursor::new(&file))?;
     /// let channel_count = decoder.spec().channels.channels();
     /// let frames = decoder.frames().ok_or("the file is not complete")?.get() as usize;
@@ -218,6 +253,8 @@ impl<R: Read + Seek> Decoder<R> {
 
     /// Returns the number of frames in this part of the file, or `None` if it is not complete.
     ///
+    /// The silence that the encoder added is not counted, if the file states it.
+    ///
     /// The contents of the MP3 frames are only checked when decoding them, so that a damaged file
     /// can have a number of frames.
     #[must_use]
@@ -238,18 +275,20 @@ impl<R: Read + Seek> Decoder<R> {
         frames.saturating_sub(u64::from(tag.start_padding) + u64::from(end_padding))
     }
 
-    /// Returns the position of the next frame to decode.
+    /// Returns the position of the next frame to decode, counted from the start of this part.
     #[must_use]
     pub fn position(&self) -> Frame {
         Frame::new(self.position)
     }
 
-    /// Decodes the next frames into `block`, and returns the number of frames.
+    /// Decodes the next frames into `block`, and returns how many it decoded.
     ///
-    /// The returned number is only less than the length of `block` at the end of the file. At the end
-    /// of a part that another one follows, this method returns [`DecodeError::PartEnd`] instead. The
-    /// remaining samples in `block` are then unchanged. The samples can be outside the range from
-    /// -1 to 1.
+    /// `block` holds the channels of each frame side by side (*interleaved*). The samples can be
+    /// outside the range from -1 to 1.
+    ///
+    /// The returned number is only less than the length of `block` at the end of the file, and is 0
+    /// once everything is read. At the end of a part that another one follows, this method returns
+    /// [`DecodeError::PartEnd`] instead. The remaining samples in `block` are then unchanged.
     ///
     /// # Errors
     ///
@@ -257,6 +296,32 @@ impl<R: Read + Seek> Decoder<R> {
     /// another error if the file is invalid, incomplete or cannot be read. The
     /// [`position`](Self::position) is then the first frame that was not decoded, and the frames
     /// before it are in `block`.
+    ///
+    /// # Examples
+    ///
+    /// Reading a file in blocks until nothing is left:
+    ///
+    /// ```
+    /// use tutti_buffers::{AudioBuf, InterleavedMut};
+    /// use tutti_mp3::{Decoder, SliceReader};
+    /// use tutti_units::SampleRate;
+    ///
+    /// let audio = AudioBuf::from_mono(SampleRate::HZ_48000, &[0.0; 2500]);
+    /// let file = tutti_mp3::encode(&audio)?;
+    ///
+    /// let mut decoder = Decoder::new(SliceReader::new(&file))?;
+    /// let mut block = [0.0; 1000];
+    /// let mut counts = Vec::new();
+    /// loop {
+    ///     let frames = decoder.decode(InterleavedMut::mono(&mut block))?.get();
+    ///     counts.push(frames);
+    ///     if frames == 0 {
+    ///         break;
+    ///     }
+    /// }
+    /// assert_eq!(counts, [1000, 1000, 500, 0]);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn decode(&mut self, mut block: InterleavedMut<'_, f32>) -> Result<Samples, DecodeError> {
         let channel_count = self.spec.channels.channels();
         if block.channels() != channel_count {
@@ -293,7 +358,7 @@ impl<R: Read + Seek> Decoder<R> {
         Ok(Samples::new(frames))
     }
 
-    /// Moves the decoder to `position`.
+    /// Moves the decoder to `position`, so that the next [`decode`](Self::decode) starts there.
     ///
     /// The following frames are the same as when decoding from the start. Seeking past the end is
     /// allowed, and there are no frames to decode after it. In a damaged file, seeking past the
@@ -303,6 +368,28 @@ impl<R: Read + Seek> Decoder<R> {
     ///
     /// Returns an error if the file cannot be read. The next call to [`decode`](Self::decode) then
     /// tries to seek to `position` again.
+    ///
+    /// # Examples
+    ///
+    /// Jumping near the end, and past it:
+    ///
+    /// ```
+    /// use tutti_buffers::{AudioBuf, InterleavedMut};
+    /// use tutti_mp3::{Decoder, SliceReader};
+    /// use tutti_units::{Frame, SampleRate};
+    ///
+    /// let audio = AudioBuf::from_mono(SampleRate::HZ_48000, &[0.0; 4800]);
+    /// let file = tutti_mp3::encode(&audio)?;
+    /// let mut decoder = Decoder::new(SliceReader::new(&file))?;
+    /// let mut block = [0.0; 1000];
+    ///
+    /// decoder.seek(Frame::new(4700))?;
+    /// assert_eq!(decoder.decode(InterleavedMut::mono(&mut block))?.get(), 100);
+    ///
+    /// decoder.seek(Frame::new(10_000))?; // allowed, there is just nothing there
+    /// assert_eq!(decoder.decode(InterleavedMut::mono(&mut block))?.get(), 0);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn seek(&mut self, position: Frame) -> Result<(), DecodeError> {
         self.position = position.get();
         self.pending = 0..0;
@@ -315,45 +402,58 @@ impl<R: Read + Seek> Decoder<R> {
         Ok(())
     }
 
-    /// Moves the decoder to the first frame of the next part of the file, and returns `false` if there
-    /// is none.
+    /// Moves the decoder to the next part of the file, and returns `false` if there is none.
     ///
-    /// MP3 files can be joined by appending one to another. A new part also starts where the channel
-    /// count, the sample rate, the layer or the version of the format changes. Each part has its own spec, number
-    /// of frames and tags, and positions count from its start. This method can be called at any
-    /// position. It reads the next part to find the MP3 frames.
+    /// MP3 files can be joined by appending one to another. A new part also starts where the
+    /// channel count, the sample rate, the layer or the version of the format changes. Each part
+    /// has its own spec, number of frames and tags, and positions count from its start. This method
+    /// can be called at any position. It reads the next part to find the MP3 frames.
     ///
     /// After invalid data, the next part starts with the first MP3 frame that is found near it.
     ///
     /// # Errors
     ///
-    /// Returns the same errors as [`new`](Self::new). The decoder is then still in the same part, at
-    /// the same position.
+    /// Returns the same errors as [`new`](Self::new). The decoder is then still in the same part,
+    /// at the same position.
     ///
     /// # Examples
     ///
-    /// ```no_run
-    /// use std::fs::File;
+    /// Reading a file made of two files, one after the other:
     ///
-    /// use tutti_buffers::InterleavedMut;
-    /// use tutti_mp3::{DecodeError, Decoder};
+    /// ```
+    /// use tutti_buffers::{AudioBuf, InterleavedMut};
+    /// use tutti_mp3::{DecodeError, Decoder, SliceReader};
+    /// use tutti_units::SampleRate;
     ///
-    /// let mut decoder = Decoder::new(File::open("music.mp3")?)?;
+    /// let first = AudioBuf::from_mono(SampleRate::HZ_48000, &[0.0; 4800]);
+    /// let second = AudioBuf::from_mono(SampleRate::HZ_44100, &[0.0; 4410]);
+    /// let file = [tutti_mp3::encode(&first)?, tutti_mp3::encode(&second)?].concat();
+    ///
+    /// let mut decoder = Decoder::new(SliceReader::new(&file))?;
+    /// let mut parts = Vec::new();
+    /// let mut block = [0.0; 1024];
     /// loop {
-    ///     let channel_count = decoder.spec().channels.channels();
-    ///     let mut block = vec![0.0; 1024 * channel_count.count()];
     ///     let start = decoder.position().get();
-    ///     let result = decoder.decode(InterleavedMut::new(&mut block, channel_count)?);
-    ///     // There can be frames before the end of the part.
-    ///     let frames = decoder.position().get() - start;
-    ///     println!("{frames} frames with {:?}", decoder.spec());
+    ///     let result = decoder.decode(InterleavedMut::mono(&mut block));
+    ///     // Also at the end of a part, the block can hold some frames.
+    ///     let frames = (decoder.position().get() - start) as usize;
+    ///     let _decoded = &block[..frames]; // use them here
     ///     match result {
-    ///         Ok(_) if frames == 0 => break,
-    ///         Ok(_) => {}
-    ///         Err(DecodeError::PartEnd) => _ = decoder.next_part()?,
+    ///         Ok(_) if frames > 0 => {}
+    ///         Ok(_) | Err(DecodeError::PartEnd) => {
+    ///             // The position is now the length of this part.
+    ///             parts.push((decoder.spec().sample_rate, decoder.position().get()));
+    ///             if !decoder.next_part()? {
+    ///                 break;
+    ///             }
+    ///         }
     ///         Err(error) => return Err(error.into()),
     ///     }
     /// }
+    /// assert_eq!(
+    ///     parts,
+    ///     [(SampleRate::HZ_48000, 4800), (SampleRate::HZ_44100, 4410)],
+    /// );
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn next_part(&mut self) -> Result<bool, DecodeError> {
@@ -373,7 +473,7 @@ impl<R: Read + Seek> Decoder<R> {
         Ok(true)
     }
 
-    /// Reads the ID3v2 tag, which contains the title, the artist, pictures and other information.
+    /// Returns the ID3v2 tag: the title, the artist, pictures and other information.
     ///
     /// Returns `None` if this part of the file has none. If it has several, this is the first one
     /// before the audio, or the last one at the end of the file. Tags of version 2.2 to 2.4 are
@@ -389,22 +489,25 @@ impl<R: Read + Seek> Decoder<R> {
     /// [`DecodeError::InvalidData`] if the reader of [`with_reader`](Self::with_reader) contains a
     /// different file.
     ///
-    /// Invalid data in the tag is not an error. The [`faults`](Id3v2Tag::faults) of the tag list the
-    /// frames that are left out, and [`Id3v2Contents::Other`](crate::Id3v2Contents::Other) has the
-    /// contents of frames that cannot be parsed.
+    /// Invalid data in the tag is not an error. The [`faults`](Id3v2Tag::faults) of the tag list
+    /// the frames that are left out, and [`Id3v2Contents::Other`](crate::Id3v2Contents::Other) has
+    /// the contents of frames that cannot be parsed.
     ///
     /// # Examples
     ///
-    /// ```no_run
-    /// use std::fs::File;
+    /// ```
+    /// use tutti_mp3::{Decoder, SliceReader};
     ///
-    /// use tutti_mp3::Decoder;
-    ///
-    /// let mut decoder = Decoder::new(File::open("music.mp3")?)?;
-    /// if let Some(tag) = decoder.id3v2_tag()? {
-    ///     println!("Title: {}", tag.text(*b"TIT2").unwrap_or("unknown"));
-    ///     println!("Artist: {}", tag.text(*b"TPE1").unwrap_or("unknown"));
-    /// }
+    /// # use tutti_mp3::{EncoderOptions, Id3v2Frame};
+    /// # let audio = tutti_buffers::AudioBuf::from_mono(
+    /// #     tutti_units::SampleRate::HZ_48000, &[0.0]);
+    /// # let file = EncoderOptions::new()
+    /// #     .id3v2_frames(&[Id3v2Frame::text(*b"TIT2", "Morning")])?
+    /// #     .encode(&audio)?;
+    /// let mut decoder = Decoder::new(SliceReader::new(&file))?;
+    /// let tag = decoder.id3v2_tag()?.ok_or("the file has no tag")?;
+    /// assert_eq!(tag.text(*b"TIT2"), Some("Morning")); // the title
+    /// assert_eq!(tag.text(*b"TPE1"), None); // no artist
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn id3v2_tag(&mut self) -> Result<Option<Id3v2Tag>, DecodeError> {
@@ -418,15 +521,38 @@ impl<R: Read + Seek> Decoder<R> {
         Ok(Id3v2Tag::parse(tag))
     }
 
-    /// Reads the ID3v1 tag, which contains the title, the artist and other short texts.
+    /// Returns the ID3v1 tag: the title, the artist and other short texts.
     ///
-    /// Returns `None` if this part of the file has none. The [`position`](Self::position) does not change.
+    /// Returns `None` if this part of the file has none. The [`position`](Self::position) does not
+    /// change.
     ///
     /// # Errors
     ///
     /// Returns `DecodeError::Io` if the file cannot be read. Can return
     /// [`DecodeError::InvalidData`] if the reader of [`with_reader`](Self::with_reader) contains a
     /// different file.
+    ///
+    /// # Examples
+    ///
+    /// The tag is the last 128 bytes of a file, and starts with `TAG`:
+    ///
+    /// ```
+    /// use tutti_buffers::AudioBuf;
+    /// use tutti_mp3::{Decoder, SliceReader};
+    /// use tutti_units::SampleRate;
+    ///
+    /// let audio = AudioBuf::from_mono(SampleRate::HZ_48000, &[0.0; 4800]);
+    /// let mut file = tutti_mp3::encode(&audio)?;
+    /// let mut tag = [0; 128];
+    /// tag[..3].copy_from_slice(b"TAG");
+    /// tag[3..10].copy_from_slice(b"Morning"); // the title has 30 bytes
+    /// file.extend_from_slice(&tag);
+    ///
+    /// let mut decoder = Decoder::new(SliceReader::new(&file))?;
+    /// let tag = decoder.id3v1_tag()?.ok_or("the file has no tag")?;
+    /// assert_eq!(tag.title, b"Morning");
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn id3v1_tag(&mut self) -> Result<Option<Id3v1Tag>, DecodeError> {
         let Some(start) = self.index.id3.first_version else {
             return Ok(None);

@@ -18,8 +18,8 @@ const HISTORY_LEN: usize = 15 * STEP_LEN;
 #[derive(Debug)]
 pub(crate) struct SynthesisFilter {
     window: [[f32; SUBBAND_COUNT]; 16],
-    /// The factors of the differences in each step of [`transform`]. The ones of a step that divides
-    /// `2 * half` values start at `half - 1`.
+    /// The factors of the differences in each step of [`transform`]. The ones of a step that
+    /// divides `2 * half` values start at `half - 1`.
     factors: [f32; SUBBAND_COUNT - 1],
 }
 

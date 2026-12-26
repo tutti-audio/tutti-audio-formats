@@ -76,7 +76,10 @@ const SHORT_IDS: &[(&[u8; 3], &[u8; 4])] = &[
 
 /// The texts and pictures that describe an MP3 file, from its ID3v2 tag.
 ///
-/// [`Decoder::id3v2_tag`](crate::Decoder::id3v2_tag) returns that of a file.
+/// The tag is a list of items with four-letter names, such as `TIT2` for the title. The format
+/// calls these items *frames*; they are not the frames of the audio.
+///
+/// [`Decoder::id3v2_tag`](crate::Decoder::id3v2_tag) returns the tag of a file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Id3v2Tag {
@@ -88,7 +91,9 @@ pub struct Id3v2Tag {
     pub faults: Vec<Id3v2Fault>,
 }
 
-/// A part of an [`Id3v2Tag`], such as the title. It is not related to the frames of the audio.
+/// One item of an [`Id3v2Tag`], such as the title.
+///
+/// The format calls it a frame. It is not related to the frames of the audio.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[expect(
     clippy::exhaustive_structs,
@@ -97,11 +102,11 @@ pub struct Id3v2Tag {
 pub struct Id3v2Frame {
     /// The identifier, such as `*b"TIT2"` for the title.
     ///
-    /// Version 2.2 of the format has shorter identifiers, which are replaced by those of version 2.3
-    /// with the same meaning. Others of version 2.2 end with a space.
+    /// Version 2.2 of the format has shorter identifiers, which are replaced by those of version
+    /// 2.3 with the same meaning. Others of version 2.2 end with a space.
     ///
-    /// Some identifiers differ between versions. For example, the year of the recording is `TYER` in
-    /// version 2.3, and a part of `TDRC` in version 2.4.
+    /// Some identifiers differ between versions. For example, the year of the recording is `TYER`
+    /// in version 2.3, and a part of `TDRC` in version 2.4.
     pub id: [u8; 4],
     /// The contents.
     pub contents: Id3v2Contents,
@@ -110,8 +115,8 @@ pub struct Id3v2Frame {
 impl Id3v2Frame {
     /// Creates a frame with one text, such as `*b"TIT2"` for the title.
     ///
-    /// Other common identifiers are `TPE1` for the artist, `TALB` for the album, `TRCK` for the number
-    /// of the track and `TDRC` for the date of the recording.
+    /// Other common identifiers are `TPE1` for the artist, `TALB` for the album, `TRCK` for the
+    /// number of the track and `TDRC` for the date of the recording.
     ///
     /// # Examples
     ///
@@ -130,6 +135,16 @@ impl Id3v2Frame {
     }
 
     /// Creates a frame with a picture, such as the cover of an album.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_mp3::{Id3v2Frame, Picture, PictureKind};
+    ///
+    /// # let image = [0u8; 10];
+    /// let cover = Picture::new(PictureKind::FrontCover, "image/png", image);
+    /// assert_eq!(Id3v2Frame::picture(cover).id, *b"APIC");
+    /// ```
     #[must_use]
     pub fn picture(picture: Picture) -> Self {
         Self {
@@ -255,6 +270,8 @@ impl Id3v2Tag {
     /// Other common identifiers are `TPE1` for the artist, `TALB` for the album and `TRCK` for the
     /// number of the track. Returns `None` for frames that are not
     /// [`Id3v2Contents::Text`].
+    ///
+    /// See [`Decoder::id3v2_tag`](crate::Decoder::id3v2_tag) for an example.
     #[must_use]
     pub fn text(&self, id: [u8; 4]) -> Option<&str> {
         self.frames.iter().find_map(|frame| match &frame.contents {
@@ -547,7 +564,8 @@ fn skip_extended_header(body: &[u8], version: u8) -> Option<&[u8]> {
     body.get(usize::try_from(len).ok()?..)
 }
 
-/// Removes the zeros that were inserted after bytes of 0xFF, so that no decoder takes them for audio.
+/// Removes the zeros that were inserted after bytes of 0xFF, so that no decoder takes them for
+/// audio.
 fn synchronize(bytes: &[u8]) -> Cow<'_, [u8]> {
     if !bytes.windows(2).any(|pair| pair == [0xFF, 0]) {
         return Cow::Borrowed(bytes);

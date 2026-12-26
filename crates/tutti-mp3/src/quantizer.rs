@@ -16,8 +16,8 @@ use crate::side_info::{BlockType, Granule};
 
 /// The number that is added to a value before removing its fractional digits.
 ///
-/// The values are farther apart when they are larger, so that the middle between two of them is below
-/// a half in the scale of the numbers.
+/// The values are farther apart when they are larger, so that the middle between two of them is
+/// below a half in the scale of the numbers.
 const ROUNDING: f32 = 0.4054;
 /// The range of the step sizes, which are the fourth roots of powers of two with this exponent.
 const EXPONENTS: core::ops::RangeInclusive<i32> = -140..=45;
@@ -224,7 +224,8 @@ impl Quantizer {
         }
     }
 
-    /// Returns the largest exponent whose noise is at most `limit`, or `None` if zeros are sufficient.
+    /// Returns the largest exponent whose noise is at most `limit`, or `None` if zeros are
+    /// sufficient.
     fn find_exponent(
         &self,
         values: &[f32],

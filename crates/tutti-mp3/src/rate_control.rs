@@ -8,8 +8,8 @@ use crate::masking::power_ratio;
 use crate::quantizer::{MAX_GRANULE_BITS, QuantizedGranule, Quantizer, Spectrum};
 use crate::{BitRate, Quality};
 
-/// The largest noise, in half decibels relative to the limit of the masking. With it, no spectrum of
-/// valid samples has values other than zero.
+/// The largest noise, in half decibels relative to the limit of the masking. With it, no spectrum
+/// of valid samples has values other than zero.
 const MAX_NOISE: i32 = 400;
 const MIN_NOISE: i32 = -80;
 /// The noise for the lowest quality, and its difference to the highest one, in half decibels.
@@ -26,8 +26,8 @@ pub(crate) enum Rate {
 }
 
 impl Rate {
-    /// Returns the number from 0 to 100 that the first frame states for the quality, or 0 for a constant
-    /// bit rate.
+    /// Returns the number from 0 to 100 that the first frame states for the quality, or 0 for a
+    /// constant bit rate.
     pub(crate) fn quality_percent(self) -> u32 {
         match self {
             Self::Constant(_) => 0,
@@ -37,8 +37,8 @@ impl Rate {
         }
     }
 
-    /// Returns the rate for a sample rate below 32 kHz or another one, or the bit rate that the format
-    /// does not have.
+    /// Returns the rate for a sample rate below 32 kHz or another one, or the bit rate that the
+    /// format does not have.
     pub(crate) fn new(bit_rate: Option<BitRate>, format: &FrameFormat) -> Result<Self, u32> {
         let bit_rates = format.bit_rates();
         let find = |bit_rate: u32| bit_rates.iter().position(|rate| rate * 1000 == bit_rate);

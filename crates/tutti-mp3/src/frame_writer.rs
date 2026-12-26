@@ -8,8 +8,8 @@ use crate::frame_decoder::MAX_RESERVOIR_LEN;
 use crate::header::{HEADER_LEN, Header, Version};
 use crate::side_info::{BlockType, Granule};
 
-/// The number of bytes that a decoder must be able to keep, which is the size of the largest frame at
-/// 48 kHz.
+/// The number of bytes that a decoder must be able to keep, which is the size of the largest frame
+/// at 48 kHz.
 const DECODER_BUFFER_LEN: usize = 960;
 
 /// The number of the block type in the configuration of a granule.
@@ -45,8 +45,8 @@ impl FrameWriter {
     /// Adds a frame, and appends the frames that are complete to `buf`.
     ///
     /// `configuration` contains the header and the configuration of the granules. `data` starts
-    /// `reservoir_len` bytes before the frame, and must fit in them and in the frame. The other bytes
-    /// that are free in the previous frames stay unused.
+    /// `reservoir_len` bytes before the frame, and must fit in them and in the frame. The other
+    /// bytes that are free in the previous frames stay unused.
     pub(crate) fn add(
         &mut self,
         header: &Header,

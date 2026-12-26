@@ -7,12 +7,12 @@ pub(crate) const ID3V1_LEN: usize = 128;
 
 /// The texts that describe an MP3 file, from its ID3v1 tag.
 ///
-/// [`Decoder::id3v1_tag`](crate::Decoder::id3v1_tag) returns that of a file. Most files with this tag
-/// also have an [`Id3v2Tag`](crate::Id3v2Tag), whose texts are not limited to 30 characters.
+/// [`Decoder::id3v1_tag`](crate::Decoder::id3v1_tag) returns that of a file. Most files with this
+/// tag also have an [`Id3v2Tag`](crate::Id3v2Tag), whose texts are not limited to 30 characters.
 ///
-/// The texts are the bytes in the file, without the padding at their end. They are
-/// intended to be ISO-8859-1, but programs also store other encodings. [`String::from_utf8_lossy`](alloc::string::String::from_utf8_lossy) converts ASCII
-/// and UTF-8.
+/// The texts are the bytes in the file, without the padding at their end. They are intended to be
+/// ISO-8859-1, but programs also store other encodings.
+/// [`String::from_utf8_lossy`](alloc::string::String::from_utf8_lossy) converts ASCII and UTF-8.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[expect(
     clippy::exhaustive_structs,

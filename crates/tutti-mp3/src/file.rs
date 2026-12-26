@@ -11,21 +11,33 @@ const FRAMES_PER_BLOCK: usize = 4096;
 /// file can have any value.
 const MAX_RESERVED_SAMPLES: usize = 1 << 24;
 
-/// Decodes an MP3 file.
+/// Decodes a whole MP3 file.
+///
+/// The samples are `f32`, one plane for each channel. The silence that the encoder added is removed
+/// if the file states it; see [the crate page](crate#why-a-decoded-file-can-start-with-silence).
 ///
 /// # Errors
 ///
-/// Returns an error if `file` is not an MP3 file, is not supported, or is invalid or
-/// incomplete. Returns [`DecodeError::PartEnd`] if it has several parts, which can have different
-/// sample rates. To decode the valid part of a file or all of its parts, or to limit the memory for the samples, use
-/// [`Decoder`]. The samples can be much larger than the file.
+/// Returns an error if `file` is not an MP3 file, is not supported, or is invalid or incomplete.
+/// Returns [`DecodeError::PartEnd`] if it has several parts, which can have different sample rates.
+///
+/// To decode the valid part of such a file or all of its parts, use [`Decoder`]. Use it also to
+/// limit the memory for the samples, which can be much larger than the file.
 ///
 /// # Examples
 ///
-/// ```no_run
-/// let file = std::fs::read("music.mp3")?;
-/// let audio = tutti_mp3::decode(&file)?;
-/// println!("{} frames", audio.frames().get());
+/// ```
+/// use tutti_buffers::{AudioBuf, ChannelMap};
+/// use tutti_mp3::DecodeError;
+/// use tutti_units::SampleRate;
+///
+/// # let file = tutti_mp3::encode(&AudioBuf::from_mono(SampleRate::HZ_48000, &[0.0; 4800]))?;
+/// let audio = tutti_mp3::decode(&file)?; // `file` holds the bytes of an MP3 file
+/// assert_eq!(audio.spec().channels, ChannelMap::MONO);
+/// assert_eq!(audio.frames().get(), 4800); // a tenth of a second
+///
+/// let error = tutti_mp3::decode(b"not audio").unwrap_err();
+/// assert!(matches!(error, DecodeError::NotMp3));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[expect(

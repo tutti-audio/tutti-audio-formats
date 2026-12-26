@@ -64,8 +64,8 @@ pub enum MetadataError {
     ///
     /// Most texts and URLs can only be there once. Several texts can be in the same frame. Comments
     /// and lyrics need different languages or descriptions, and other frames with a description,
-    /// such as pictures, different descriptions. The description of a `GEOB` frame and the fields of a
-    /// `SYLT` frame are not compared.
+    /// such as pictures, different descriptions. The description of a `GEOB` frame and the fields
+    /// of a `SYLT` frame are not compared.
     #[error("the frame `{}` is repeated", .0.escape_ascii())]
     RepeatedFrame([u8; 4]),
     /// A frame, or all of them together, has 256 MiB or more.
@@ -161,8 +161,8 @@ fn can_be_together(contents: &Id3v2Contents, other: &Id3v2Contents, id: [u8; 4])
     }
 }
 
-/// Returns the part of the contents of a frame that must be different in others, or `None` if this is
-/// unknown.
+/// Returns the part of the contents of a frame that must be different in others, or `None` if this
+/// is unknown.
 fn key(id: [u8; 4], contents: &[u8]) -> Option<&[u8]> {
     let until_null = |bytes: &'_ [u8]| bytes.iter().position(|&byte| byte == 0);
     match &id {

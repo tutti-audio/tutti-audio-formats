@@ -178,8 +178,8 @@ impl HuffmanDecoder {
     }
 }
 
-/// Takes the sign of a value from the start of `next`, and returns the signed value and the number of
-/// used bits. A value of zero has no sign.
+/// Takes the sign of a value from the start of `next`, and returns the signed value and the number
+/// of used bits. A value of zero has no sign.
 ///
 /// This has no branches, because the processor cannot predict the signs.
 #[inline(always)]

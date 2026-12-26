@@ -26,6 +26,27 @@ impl Picture {
     /// Creates a picture from an image file, without a description.
     ///
     /// `media_type` is the type of the image, such as `image/png`.
+    ///
+    /// # Examples
+    ///
+    /// Storing a cover in a file and reading it back:
+    ///
+    /// ```
+    /// use tutti_buffers::AudioBuf;
+    /// use tutti_mp3::{Decoder, EncoderOptions, Id3v2Frame, Picture, PictureKind, SliceReader};
+    /// use tutti_units::SampleRate;
+    ///
+    /// # let image = b"\x89PNG\r\n\x1A\n";
+    /// let cover = Picture::new(PictureKind::FrontCover, "image/png", image);
+    /// let audio = AudioBuf::from_mono(SampleRate::HZ_48000, &[0.0; 4800]);
+    /// let file = EncoderOptions::new()
+    ///     .id3v2_frames(&[Id3v2Frame::picture(cover.clone())])?
+    ///     .encode(&audio)?;
+    ///
+    /// let tag = Decoder::new(SliceReader::new(&file))?.id3v2_tag()?.ok_or("no tag")?;
+    /// assert!(tag.pictures().eq([&cover]));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     #[must_use]
     pub fn new(kind: PictureKind, media_type: impl Into<String>, data: impl Into<Vec<u8>>) -> Self {
         Self {

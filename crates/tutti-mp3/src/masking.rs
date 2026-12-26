@@ -16,7 +16,8 @@ use crate::header::GRANULE_LEN;
 const PART_WIDTH: f64 = 0.33;
 /// The distance between a tone and the noise that it masks, in decibels. Noise masks more.
 const TONE_DISTANCE: f32 = 15.0;
-/// The smallest distances at each multiple of 6 Bark. The ear distinguishes more at low frequencies.
+/// The smallest distances at each multiple of 6 Bark. The ear distinguishes more at low
+/// frequencies.
 const MIN_DISTANCES: [f32; 5] = [19.0, 19.0, 12.0, 6.0, 1.0];
 /// The additional distance in short blocks, in which tones are not recognized.
 const SHORT_DISTANCE: f32 = 10.0;
@@ -136,8 +137,8 @@ impl Parts {
         }
     }
 
-    /// Adds the masking of all parts. `energies` contains the energy of each one, weighted by what it
-    /// masks.
+    /// Adds the masking of all parts. `energies` contains the energy of each one, weighted by what
+    /// it masks.
     fn spread(&self, energies: &[f32]) -> Vec<f32> {
         self.spreading
             .iter()
@@ -163,7 +164,8 @@ impl Parts {
 /// The previous values for a channel.
 #[derive(Clone, Debug)]
 struct History {
-    /// The amplitudes and the phases, as numbers with an absolute value of 1, of the last two blocks.
+    /// The amplitudes and the phases, as numbers with an absolute value of 1, of the last two
+    /// blocks.
     blocks: [Vec<(f32, [f32; 2])>; 2],
     /// The noise of the last two blocks.
     noise: [Vec<f32>; 2],

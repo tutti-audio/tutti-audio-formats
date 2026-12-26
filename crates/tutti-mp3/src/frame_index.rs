@@ -356,8 +356,8 @@ fn find_start<R: Read + Seek>(
     single_frame.ok_or(StartError::NoFrames)
 }
 
-/// Returns whether `bytes` are probably a text in UTF-16, whose byte order mark is also the start of a
-/// header of Layer I. Such a frame has a checksum.
+/// Returns whether `bytes` are probably a text in UTF-16, whose byte order mark is also the start
+/// of a header of Layer I. Such a frame has a checksum.
 fn is_text(bytes: &[u8], header: &Header) -> bool {
     if !bytes.starts_with(b"\xFF\xFE") {
         return false;
