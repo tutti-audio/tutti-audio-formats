@@ -75,6 +75,8 @@ impl<W: Write + Seek, S: WavSample> Writer<W, S> {
     /// Returns [`WriteError::Encode`] if a WAV file cannot represent `spec` exactly, or
     /// [`WriteError::Io`] if the header cannot be written.
     ///
+    /// # Examples
+    ///
     /// See [`Writer`](Self#examples) for an example.
     pub fn new(writer: W, spec: SignalSpec) -> Result<Self, WriteError> {
         Self::with_encoder(writer, Encoder::new(spec)?)
@@ -90,6 +92,8 @@ impl<W: Write + Seek, S: WavSample> Writer<W, S> {
     ///
     /// Returns [`WriteError::Encode`] if a WAV file cannot represent `spec` exactly, or
     /// [`WriteError::Io`] if the header cannot be written.
+    ///
+    /// # Examples
     ///
     /// See [`Encoder::new_rf64`] for an example of when the file changes to RF64.
     pub fn new_rf64(writer: W, spec: SignalSpec) -> Result<Self, WriteError> {
@@ -149,6 +153,8 @@ impl<W: Write + Seek, S: WavSample> Writer<W, S> {
     /// Returns [`WriteError::Encode`] if a WAV file cannot represent `spec` exactly or cannot hold
     /// `position` frames, or [`WriteError::Io`] if the header cannot be written.
     ///
+    /// # Examples
+    ///
     /// See [`resume`](Self::resume) for an example.
     pub fn resume_rf64(writer: W, spec: SignalSpec, position: Frame) -> Result<Self, WriteError> {
         Self::with_encoder(writer, Encoder::resume_rf64(spec, position)?)
@@ -178,6 +184,8 @@ impl<W: Write + Seek, S: WavSample> Writer<W, S> {
     /// memory, and the next call of any method that writes tries to write them again. Do not encode
     /// the same block again.
     ///
+    /// # Examples
+    ///
     /// See [`Writer`](Self#examples) for an example.
     pub fn encode(&mut self, block: Interleaved<'_, S>) -> Result<(), WriteError> {
         self.encoder.encode(block, &mut self.output.buffer)?;
@@ -195,6 +203,8 @@ impl<W: Write + Seek, S: WavSample> Writer<W, S> {
     /// Returns an error if a WAV file cannot represent `instrument`, or if the file has not enough
     /// space for it. The writer is then unchanged.
     ///
+    /// # Examples
+    ///
     /// See [`Encoder::set_instrument`] for an example.
     pub fn set_instrument(&mut self, instrument: &Instrument) -> Result<(), MetadataError> {
         self.encoder.set_instrument(instrument)
@@ -210,6 +220,8 @@ impl<W: Write + Seek, S: WavSample> Writer<W, S> {
     /// Returns an error if a WAV file cannot represent `markers`, or if the file has not enough
     /// space for them. The writer is then unchanged.
     ///
+    /// # Examples
+    ///
     /// See [`Encoder::set_instrument`] for an example, which also sets a marker.
     pub fn set_markers(&mut self, markers: &[Marker]) -> Result<(), MetadataError> {
         self.encoder.set_markers(markers)
@@ -224,6 +236,8 @@ impl<W: Write + Seek, S: WavSample> Writer<W, S> {
     ///
     /// Returns an error if a WAV file cannot represent `extension`, or if the file has not enough
     /// space for it. The writer is then unchanged.
+    ///
+    /// # Examples
     ///
     /// See [`Encoder::set_broadcast_extension`] for an example.
     pub fn set_broadcast_extension(
@@ -241,6 +255,8 @@ impl<W: Write + Seek, S: WavSample> Writer<W, S> {
     ///
     /// Returns an error if a text contains a null character, if an identifier is not printable
     /// ASCII, or if the file has not enough space for the texts. The writer is then unchanged.
+    ///
+    /// # Examples
     ///
     /// See [`Info`](crate::Info#examples) for an example.
     pub fn set_info(&mut self, texts: &[InfoText]) -> Result<(), MetadataError> {
@@ -272,6 +288,8 @@ impl<W: Write + Seek, S: WavSample> Writer<W, S> {
     /// [`position`](Self::position) before this call, or the number that fits in the size of the
     /// file if that is less. A larger file also contains metadata, which is not a part of the
     /// samples.
+    ///
+    /// # Examples
     ///
     /// See [`Writer`](Self#examples) for an example.
     pub fn finish(mut self) -> Result<W, WriteError> {

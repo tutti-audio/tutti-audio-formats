@@ -214,6 +214,8 @@ impl Instrument {
     /// if the `smpl` chunk is too short. An invalid field is not an error, but one of the
     /// [`faults`](Self::faults).
     ///
+    /// # Examples
+    ///
     /// See [`Instrument`](Self#examples) for an example.
     pub fn parse(file: &[u8]) -> Result<Option<Self>, InstrumentError> {
         if !is_wav(file) {

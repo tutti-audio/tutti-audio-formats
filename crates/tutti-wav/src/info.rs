@@ -172,6 +172,8 @@ impl Info {
     /// Returns an error if `file` is not a WAV file, or if it ends inside another chunk or a chunk
     /// of the texts.
     ///
+    /// # Examples
+    ///
     /// See [`Info`](Self#examples) for an example.
     pub fn parse(file: &[u8]) -> Result<Option<Self>, ChunkError> {
         if !is_wav(file) {

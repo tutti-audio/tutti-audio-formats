@@ -162,6 +162,8 @@ impl Markers {
     /// Returns an error if `file` is not an AIFF file, or if it is incomplete. An invalid marker is
     /// not an error, but one of the [`faults`](Self::faults).
     ///
+    /// # Examples
+    ///
     /// See [`Markers`](Self#examples) for an example.
     pub fn parse(file: &[u8]) -> Result<Option<Self>, MarkerError> {
         if !is_aiff(file) {

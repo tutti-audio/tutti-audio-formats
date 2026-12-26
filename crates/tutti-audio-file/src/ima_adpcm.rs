@@ -42,6 +42,8 @@ impl ImaAdpcm {
     ///
     /// Panics if `bits_per_code` is not 3 or 4.
     ///
+    /// # Examples
+    ///
     /// See [`ImaAdpcm`](Self#examples) for an example.
     #[must_use]
     pub fn new(previous: i16, step_index: u8, bits_per_code: u32) -> Option<Self> {

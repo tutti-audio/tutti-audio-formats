@@ -152,6 +152,8 @@ impl<S: WavSample> Decoder<S> {
     /// `block`, or [`DecodeError::InvalidBlock`] if a compressed file is damaged. If an error is
     /// returned, `block` is unchanged.
     ///
+    /// # Examples
+    ///
     /// See [`Decoder`](Self#examples) for an example.
     pub fn decode(
         &self,

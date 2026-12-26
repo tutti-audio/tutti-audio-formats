@@ -12,6 +12,10 @@
 //! A small file in memory, written out chunk by chunk, with two samples of one channel:
 //!
 //! ```
+//! use tutti_buffers::{AnyAudioBuf, AudioBuf, ChannelMap, SampleFormat};
+//! use tutti_units::{Frame, SampleRate};
+//! use tutti_wav::Header;
+//!
 //! // The file starts with its size and type.
 //! let mut file = b"RIFF\x28\0\0\0WAVE".to_vec();
 //! // The `fmt ` chunk: integers, 1 channel, 48000 frames and 96000 bytes per second,
@@ -19,10 +23,7 @@
 //! file.extend_from_slice(b"fmt \x10\0\0\0\x01\0\x01\0\x80\xBB\0\0\0\x77\x01\0\x02\0\x10\0");
 //! // The `data` chunk: the samples 1000 and -1000.
 //! file.extend_from_slice(b"data\x04\0\0\0\xE8\x03\x18\xFC");
-//! # use tutti_buffers::{AnyAudioBuf, AudioBuf, ChannelMap, SampleFormat};
-//! # use tutti_units::{Frame, SampleRate};
-//! # use tutti_wav::Header;
-//! #
+//!
 //! // The header says what is in the file, without decoding any samples.
 //! let header = Header::parse(&file)?;
 //! assert_eq!(header.spec().sample_rate, SampleRate::HZ_48000);

@@ -13,6 +13,10 @@
 //! A small file in memory, written out chunk by chunk, with two samples of one channel:
 //!
 //! ```
+//! use tutti_aiff::Header;
+//! use tutti_buffers::{AnyAudioBuf, AudioBuf, ChannelMap, SampleFormat};
+//! use tutti_units::{Frame, SampleRate};
+//!
 //! // The file starts with its size and type.
 //! let mut file = b"FORM\0\0\0\x32AIFF".to_vec();
 //! // The `COMM` chunk: 1 channel, 2 frames, 16 bits per sample, and 48000 frames per second as an
@@ -20,10 +24,7 @@
 //! file.extend_from_slice(b"COMM\0\0\0\x12\0\x01\0\0\0\x02\0\x10\x40\x0E\xBB\x80\0\0\0\0\0\0");
 //! // The `SSND` chunk: 8 bytes that are zero in most files, then the samples 1000 and -1000.
 //! file.extend_from_slice(b"SSND\0\0\0\x0C\0\0\0\0\0\0\0\0\x03\xE8\xFC\x18");
-//! # use tutti_aiff::Header;
-//! # use tutti_buffers::{AnyAudioBuf, AudioBuf, ChannelMap, SampleFormat};
-//! # use tutti_units::{Frame, SampleRate};
-//! #
+//!
 //! // The header says what is in the file, without decoding any samples.
 //! let header = Header::parse(&file)?;
 //! assert_eq!(header.spec().sample_rate, SampleRate::HZ_48000);

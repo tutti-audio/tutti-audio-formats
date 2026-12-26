@@ -106,6 +106,8 @@ impl TextChunks {
     /// Returns an error if `file` is not an AIFF file, or if it ends inside another chunk or a
     /// text chunk.
     ///
+    /// # Examples
+    ///
     /// See [`TextChunks`](Self#examples) for an example.
     pub fn parse(file: &[u8]) -> Result<Option<Self>, ChunkError> {
         if !is_aiff(file) {

@@ -221,6 +221,8 @@ impl<S: WavSample> Encoder<S> {
     ///
     /// Returns an error if a WAV file cannot represent `spec` exactly.
     ///
+    /// # Examples
+    ///
     /// See [`Encoder`](Self#examples) for an example.
     ///
     /// A sample rate with a fraction is one thing that a WAV file cannot state:
@@ -362,6 +364,8 @@ impl<S: WavSample> Encoder<S> {
     /// Returns [`EncodeError::Spec`] if a WAV file cannot represent `spec` exactly, or
     /// [`EncodeError::TooLong`] if the file cannot hold `position` frames.
     ///
+    /// # Examples
+    ///
     /// See [`new_rf64`](Self::new_rf64) for an example.
     pub fn resume_rf64(spec: SignalSpec, position: Frame) -> Result<Self, EncodeError> {
         let mut encoder = Self::new_rf64(spec)?;
@@ -377,6 +381,8 @@ impl<S: WavSample> Encoder<S> {
     /// counts, or [`EncodeError::TooLong`] if `block` has more than
     /// [`remaining_frames`](Self::remaining_frames) frames. If an error is returned, `buf` and the
     /// encoder are unchanged.
+    ///
+    /// # Examples
     ///
     /// See [`Encoder`](Self#examples) for an example.
     ///
@@ -469,6 +475,8 @@ impl<S: WavSample> Encoder<S> {
     /// Returns an error if a WAV file cannot represent `markers`, or if the file has not enough
     /// space for them. The encoder is then unchanged.
     ///
+    /// # Examples
+    ///
     /// See [`set_instrument`](Self::set_instrument) for an example, which also sets a marker.
     pub fn set_markers(&mut self, markers: &[Marker]) -> Result<(), MetadataError> {
         let chunks = encode_markers(markers, self.has_size_chunk)?;
@@ -533,6 +541,8 @@ impl<S: WavSample> Encoder<S> {
     ///
     /// Returns an error if a text contains a null character, if an identifier is not printable
     /// ASCII, or if the file has not enough space for the texts. The encoder is then unchanged.
+    ///
+    /// # Examples
     ///
     /// See [`Info`](crate::Info#examples) for an example.
     pub fn set_info(&mut self, texts: &[InfoText]) -> Result<(), MetadataError> {

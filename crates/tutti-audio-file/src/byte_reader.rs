@@ -48,6 +48,8 @@ impl<R: Read + Seek> ByteReader<R> {
     ///
     /// Returns an error if the size of the file cannot be read.
     ///
+    /// # Examples
+    ///
     /// See [`ByteReader`](Self#examples) for an example.
     pub fn new(mut reader: R) -> io::Result<Self> {
         let len = reader.seek(SeekFrom::End(0))?;
@@ -87,6 +89,8 @@ impl<R: Read + Seek> ByteReader<R> {
     ///
     /// Returns an error if the file cannot be read.
     ///
+    /// # Examples
+    ///
     /// See [`ByteReader`](Self#examples) for an example.
     pub fn fill(&mut self, len: usize) -> io::Result<&[u8]> {
         let available = self.buffer.len() - self.consumed;
@@ -109,6 +113,8 @@ impl<R: Read + Seek> ByteReader<R> {
     ///
     /// Panics if fewer bytes are in the buffer.
     ///
+    /// # Examples
+    ///
     /// See [`ByteReader`](Self#examples) for an example.
     pub fn consume(&mut self, len: usize) {
         assert!(
@@ -123,6 +129,8 @@ impl<R: Read + Seek> ByteReader<R> {
     /// # Errors
     ///
     /// Returns an error if the file cannot be read.
+    ///
+    /// # Examples
     ///
     /// See [`ByteReader`](Self#examples) for an example.
     pub fn seek(&mut self, offset: u64) -> io::Result<()> {

@@ -150,6 +150,8 @@ impl<S: AiffSample> Decoder<S> {
     /// `block`, or [`DecodeError::InvalidPacket`] if a compressed file is damaged. If an error is
     /// returned, `block` is unchanged.
     ///
+    /// # Examples
+    ///
     /// See [`Decoder`](Self#examples) for an example.
     pub fn decode(
         &self,

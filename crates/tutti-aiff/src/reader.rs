@@ -85,6 +85,8 @@ impl<R: Read + Seek> Reader<R> {
     /// Returns [`ReadError::Decode`] if the header is invalid or not supported, or
     /// [`ReadError::Io`] if it cannot be read.
     ///
+    /// # Examples
+    ///
     /// See [`Reader`](Self#examples) for an example.
     pub fn new(reader: R) -> Result<Self, ReadError> {
         let mut reader = BufReader::with_capacity(READ_LEN, reader);

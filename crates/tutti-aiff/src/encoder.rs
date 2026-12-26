@@ -158,6 +158,8 @@ impl<S: AiffSample> Encoder<S> {
     ///
     /// Returns an error if an AIFF file cannot represent `spec` exactly.
     ///
+    /// # Examples
+    ///
     /// See [`Encoder`](Self#examples) for an example. A signal needs at least one channel:
     ///
     /// ```
@@ -266,6 +268,8 @@ impl<S: AiffSample> Encoder<S> {
     /// [`remaining_frames`](Self::remaining_frames) frames. If an error is returned, `buf` and the
     /// encoder are unchanged.
     ///
+    /// # Examples
+    ///
     /// See [`Encoder`](Self#examples) for an example. A block with the wrong number of channels is
     /// refused, and nothing is written:
     ///
@@ -350,6 +354,8 @@ impl<S: AiffSample> Encoder<S> {
     /// Returns an error if an AIFF file cannot represent `markers`, or if the file has not enough
     /// space for them. The encoder is then unchanged.
     ///
+    /// # Examples
+    ///
     /// See [`set_instrument`](Self::set_instrument) for an example, which also sets a marker.
     pub fn set_markers(&mut self, markers: &[Marker]) -> Result<(), MetadataError> {
         let chunks = metadata::encode(self.instrument.as_ref(), markers)?;
@@ -367,6 +373,8 @@ impl<S: AiffSample> Encoder<S> {
     ///
     /// Returns an error if a text ends with a null character, or if the file has not enough space
     /// for `texts`. The encoder is then unchanged.
+    ///
+    /// # Examples
     ///
     /// See [`TextChunks`](crate::TextChunks#examples) for an example.
     pub fn set_text_chunks(&mut self, texts: &TextChunks) -> Result<(), MetadataError> {

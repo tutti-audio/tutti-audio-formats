@@ -74,6 +74,8 @@ impl<W: Write + Seek, S: AiffSample> Writer<W, S> {
     /// Returns [`WriteError::Encode`] if an AIFF file cannot represent `spec` exactly, or
     /// [`WriteError::Io`] if the header cannot be written.
     ///
+    /// # Examples
+    ///
     /// See [`Writer`](Self#examples) for an example.
     pub fn new(writer: W, spec: SignalSpec) -> Result<Self, WriteError> {
         Self::with_encoder(writer, Encoder::new(spec)?)
@@ -145,6 +147,8 @@ impl<W: Write + Seek, S: AiffSample> Writer<W, S> {
     /// memory, and the next call of any method that writes tries to write them again. Do not encode
     /// the same block again.
     ///
+    /// # Examples
+    ///
     /// See [`Writer`](Self#examples) for an example.
     pub fn encode(&mut self, block: Interleaved<'_, S>) -> Result<(), WriteError> {
         self.encoder.encode(block, &mut self.output.buffer)?;
@@ -162,6 +166,8 @@ impl<W: Write + Seek, S: AiffSample> Writer<W, S> {
     /// Returns an error if an AIFF file cannot represent `instrument`, or if the file has not
     /// enough space for it. The writer is then unchanged.
     ///
+    /// # Examples
+    ///
     /// See [`Encoder::set_instrument`] for an example.
     pub fn set_instrument(&mut self, instrument: &Instrument) -> Result<(), MetadataError> {
         self.encoder.set_instrument(instrument)
@@ -177,6 +183,8 @@ impl<W: Write + Seek, S: AiffSample> Writer<W, S> {
     /// Returns an error if an AIFF file cannot represent `markers`, or if the file has not enough
     /// space for them. The writer is then unchanged.
     ///
+    /// # Examples
+    ///
     /// See [`Encoder::set_instrument`] for an example, which also sets a marker.
     pub fn set_markers(&mut self, markers: &[Marker]) -> Result<(), MetadataError> {
         self.encoder.set_markers(markers)
@@ -191,6 +199,8 @@ impl<W: Write + Seek, S: AiffSample> Writer<W, S> {
     ///
     /// Returns an error if a text ends with a null character, or if the file has not enough space
     /// for `texts`. The writer is then unchanged.
+    ///
+    /// # Examples
     ///
     /// See [`TextChunks`](crate::TextChunks#examples) for an example.
     pub fn set_text_chunks(&mut self, texts: &TextChunks) -> Result<(), MetadataError> {
@@ -222,6 +232,8 @@ impl<W: Write + Seek, S: AiffSample> Writer<W, S> {
     /// [`position`](Self::position) before this call, or the number that fits in the size of the
     /// file if that is less. A larger file also contains metadata, which is not a part of the
     /// samples.
+    ///
+    /// # Examples
     ///
     /// See [`Writer`](Self#examples) for an example.
     pub fn finish(mut self) -> Result<W, WriteError> {
