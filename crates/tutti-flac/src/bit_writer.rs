@@ -45,8 +45,8 @@ impl<'a> BitWriter<'a> {
         self.write(value & ((1 << bits) - 1), bits);
     }
 
-    /// Writes `value` with the parameter `parameter`: the upper bits as a number of zeros and a one,
-    /// followed by the lowest `parameter` bits.
+    /// Writes `value` with the parameter `parameter`: the upper bits as a number of zeros and a
+    /// one, followed by the lowest `parameter` bits.
     pub(crate) fn write_rice(&mut self, value: u32, parameter: u32) {
         let mut zeros = value >> parameter;
         while zeros > 31 {

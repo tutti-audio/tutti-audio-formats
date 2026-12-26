@@ -78,8 +78,8 @@ fn extreme_signals() -> Vec<Vec<i32>> {
     ]
 }
 
-/// Signals with large differences between all samples. An encoder whose estimates overflow can store
-/// them with a prediction that is much larger.
+/// Signals with large differences between all samples. An encoder whose estimates overflow can
+/// store them with a prediction that is much larger.
 #[test]
 fn file_is_not_larger_than_uncompressed_samples() {
     for step in 1..=128 {
@@ -174,8 +174,8 @@ fn smallest_sample_between_quiet_ones() {
 
 /// The encoder uses 32-bit arithmetic if the values are small enough. An overflow is a panic here.
 ///
-/// The predictor is made for the tones, because the ends of a block hardly count. So the noise after
-/// them has the signs that cause the largest sums.
+/// The predictor is made for the tones, because the ends of a block hardly count. So the noise
+/// after them has the signs that cause the largest sums.
 #[test]
 fn tones_and_noise_of_all_amplitudes() {
     let signs = noise(32, 4096);

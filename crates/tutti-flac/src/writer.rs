@@ -26,7 +26,10 @@ impl From<SpecError> for WriteError {
     }
 }
 
-/// Writes a FLAC file in blocks.
+/// Writes a FLAC file block by block.
+///
+/// Use it while recording, or when the audio is too long to hold in memory. For a whole buffer,
+/// [`encode`](crate::encode) is simpler.
 ///
 /// The file can be any seekable writer, such as a [`File`](std::fs::File). It starts at the first
 /// byte of the writer, which should be empty: bytes after the end of the new file are not removed.
@@ -40,6 +43,8 @@ impl From<SpecError> for WriteError {
 /// Use [`Encoder`] to write the bytes in another way, for example without seeking.
 ///
 /// # Examples
+///
+/// Writing two blocks of stereo, then finishing:
 ///
 /// ```
 /// use std::io::Cursor;
@@ -70,6 +75,8 @@ impl<W: Write + Seek, S: FlacSample> Writer<W, S> {
     ///
     /// Returns [`WriteError::Encode`] if a FLAC file cannot represent `spec` exactly, or
     /// [`WriteError::Io`] if the header cannot be written.
+    ///
+    /// See [`Writer`](Self#examples) for an example.
     pub fn new(writer: W, spec: SignalSpec) -> Result<Self, WriteError> {
         Self::with_encoder(writer, Encoder::new(spec)?)
     }
@@ -81,6 +88,22 @@ impl<W: Write + Seek, S: FlacSample> Writer<W, S> {
     ///
     /// Returns [`WriteError::Encode`] if a FLAC file cannot represent `spec` exactly, or
     /// [`WriteError::Io`] if the header cannot be written.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::io::Cursor;
+    /// use tutti_buffers::{ChannelMap, SignalSpec};
+    /// use tutti_flac::{CompressionLevel, Writer};
+    /// use tutti_units::SampleRate;
+    ///
+    /// let spec = SignalSpec::new(ChannelMap::MONO, SampleRate::HZ_48000);
+    /// let file = Cursor::new(Vec::new());
+    /// let writer =
+    ///     Writer::<_, i16>::with_compression_level(file, spec, CompressionLevel::Fast)?;
+    /// writer.finish()?;
+    /// # Ok::<(), tutti_flac::WriteError>(())
+    /// ```
     pub fn with_compression_level(
         writer: W,
         spec: SignalSpec,
@@ -115,6 +138,24 @@ impl<W: Write + Seek, S: FlacSample> Writer<W, S> {
     /// Returns [`WriteError::Io`] if writing fails. The writer then keeps the bytes of `block` in
     /// memory, and the next call of any method that writes tries to write them again. Do not encode
     /// the same block again.
+    ///
+    /// # Examples
+    ///
+    /// A block with the wrong number of channels is refused, and the file stays as it was:
+    ///
+    /// ```
+    /// use std::io::Cursor;
+    /// use tutti_buffers::{ChannelMap, Interleaved, SignalSpec};
+    /// use tutti_flac::{EncodeError, WriteError, Writer};
+    /// use tutti_units::{Frame, SampleRate};
+    ///
+    /// let spec = SignalSpec::new(ChannelMap::STEREO, SampleRate::HZ_48000);
+    /// let mut writer = Writer::<_, i16>::new(Cursor::new(Vec::new()), spec)?;
+    /// let error = writer.encode(Interleaved::mono(&[1, 2])).unwrap_err();
+    /// assert!(matches!(error, WriteError::Encode(EncodeError::ChannelCountMismatch { .. })));
+    /// assert_eq!(writer.position(), Frame::new(0));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn encode(&mut self, block: Interleaved<'_, S>) -> Result<(), WriteError> {
         self.encoder.encode(block, &mut self.output.buffer)?;
         self.output.write_buffer()?;
@@ -123,13 +164,15 @@ impl<W: Write + Seek, S: FlacSample> Writer<W, S> {
 
     /// Finishes the file, and returns the writer that contains it.
     ///
-    /// This writes the final header and flushes the file. The position of the returned writer is not
-    /// the end of the file.
+    /// This writes the final header and flushes the file. The position of the returned writer is
+    /// not the end of the file.
     ///
     /// # Errors
     ///
     /// Returns [`WriteError::Io`] if writing fails. The frames that were not written are lost.
     /// The others can still be decoded, unless the header was partly overwritten.
+    ///
+    /// See [`Writer`](Self#examples) for an example.
     pub fn finish(mut self) -> Result<W, WriteError> {
         let header = self.encoder.finish(&mut self.output.buffer);
         self.output.write_buffer()?;

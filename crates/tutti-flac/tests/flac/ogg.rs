@@ -142,8 +142,8 @@ fn seek() {
     }
 }
 
-/// Streams that follow each other, also with the same number, and with a change of the format in one
-/// of them.
+/// Streams that follow each other, also with the same number, and with a change of the format in
+/// one of them.
 #[test]
 fn several_parts() {
     let parts = [FIRST, OTHERS[0], OTHERS[2]];
@@ -403,8 +403,8 @@ fn missing_pages_between_streams() {
     check_next_stream(&file);
 }
 
-/// The pages of the metadata alternate with those of another stream, as in the files of FFmpeg, or are
-/// damaged.
+/// The pages of the metadata alternate with those of another stream, as in the files of FFmpeg, or
+/// are damaged.
 #[test]
 fn invalid_pages_of_metadata() {
     let [first, second] = [1, 2].map(|serial| to_pages(I8, serial, 1));

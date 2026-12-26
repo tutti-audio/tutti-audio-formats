@@ -9,7 +9,8 @@ use tutti_audio_file::io::{self, Read, Seek, SeekFrom};
 /// The minimum number of bytes to read at a time.
 const READ_LEN: usize = 1 << 15;
 
-/// The maximum number of unused bytes of the buffer to keep, which is more than reading frames needs.
+/// The maximum number of unused bytes of the buffer to keep, which is more than reading frames
+/// needs.
 const MAX_UNUSED_LEN: usize = 4 * READ_LEN;
 
 /// A reader of a file, or of the contents of a stream in an Ogg file, whose buffer can hold any
@@ -18,7 +19,8 @@ const MAX_UNUSED_LEN: usize = 4 * READ_LEN;
 pub(crate) struct ByteReader<R> {
     /// The reader of the file.
     reader: R,
-    /// Whether `reader` is at the end of `buffer`. It is not after an error, or at the end of a page.
+    /// Whether `reader` is at the end of `buffer`. It is not after an error, or at the end of a
+    /// page.
     is_reader_at_end: bool,
     /// The size of the file.
     file_len: u64,

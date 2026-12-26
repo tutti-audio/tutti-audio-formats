@@ -11,11 +11,27 @@ mod sealed {
 
 pub(crate) use sealed::Sealed;
 
-/// A sample format that this crate can encode without conversion.
+/// A sample type that a FLAC file can store as it is.
 ///
-/// This trait is sealed, and implemented for `i8`, `i16`, [`I24`] and `i32`. FLAC cannot store
-/// floats or unsigned integers, so other formats must first be converted with
+/// It is implemented for `i8`, `i16`, [`I24`] and `i32`, and for no other types. FLAC cannot store
+/// floats or unsigned integers, so convert those first with
 /// [`convert`](tutti_buffers::convert).
+///
+/// # Examples
+///
+/// Encoding audio that is in floats, as 16-bit samples:
+///
+/// ```
+/// use tutti_buffers::AudioBuf;
+/// use tutti_units::SampleRate;
+///
+/// let floats = AudioBuf::from_mono(SampleRate::HZ_48000, &[0.5f32, -1.0]);
+/// // This rounds each sample. Full scale, 1.0, becomes the largest integer.
+/// let integers: AudioBuf<i16> = floats.map(|sample| (sample * 32_768.0) as i16);
+/// let file = tutti_flac::encode(&integers)?;
+/// assert_eq!(integers.as_planes().plane(0), [16_384, -32_768]);
+/// # Ok::<(), tutti_flac::EncodeError>(())
+/// ```
 pub trait FlacSample: Sample + Sealed {}
 
 impl Sealed for i8 {

@@ -44,8 +44,8 @@ pub struct CueSheet {
     pub catalog_number: String,
     /// The number of frames on the CD before the first index point of the first track.
     ///
-    /// These frames are usually not in the file. The number has no meaning if the audio is not from a
-    /// CD, and should then be zero.
+    /// These frames are usually not in the file. The number has no meaning if the audio is not from
+    /// a CD, and should then be zero.
     pub lead_in_frames: u64,
     /// Whether the cue sheet describes an audio CD.
     pub is_cd: bool,
@@ -66,8 +66,8 @@ pub struct CueTrack {
     pub number: u8,
     /// The position in the file to which the index points are relative.
     ///
-    /// This should be the position of the first index point, whose offset is then zero. In the table of contents of a CD, the track
-    /// starts at the index point with number 1 instead.
+    /// This should be the position of the first index point, whose offset is then zero. In the
+    /// table of contents of a CD, the track starts at the index point with number 1 instead.
     pub position: Frame,
     /// The International Standard Recording Code, or an empty string if there is none.
     ///
@@ -75,7 +75,8 @@ pub struct CueTrack {
     pub isrc: String,
     /// Whether the track has audio, and not other data.
     pub is_audio: bool,
-    /// Whether the high frequencies of the track were raised, and must be lowered for playback.
+    /// Whether the high frequencies of the track were raised (*pre-emphasis*), and must be lowered
+    /// for playback.
     ///
     /// [`Decoder::decode`](crate::Decoder::decode) does not do this.
     pub has_pre_emphasis: bool,
@@ -101,6 +102,18 @@ pub struct IndexPoint {
 
 impl CueTrack {
     /// Creates an audio track with one index point, which has the number 1 and is at `position`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_flac::CueTrack;
+    /// use tutti_units::Frame;
+    ///
+    /// // The second track starts 3 seconds into a 48 kHz file.
+    /// let track = CueTrack::new(2, Frame::new(3 * 48_000));
+    /// assert!(track.is_audio);
+    /// assert_eq!(track.index_points[0].offset, 0);
+    /// ```
     #[must_use]
     pub fn new(number: u8, position: Frame) -> Self {
         Self {
@@ -177,6 +190,10 @@ impl CueTrack {
 
 impl CueSheet {
     /// Creates a cue sheet for audio that is not from a CD, without a catalog number.
+    ///
+    /// `lead_out` is where the last track ends.
+    ///
+    /// See [`EncoderOptions::cue_sheet`](crate::EncoderOptions::cue_sheet) for an example.
     #[must_use]
     pub fn new(tracks: impl Into<Vec<CueTrack>>, lead_out: Frame) -> Self {
         Self {

@@ -1,7 +1,7 @@
 //! Tests of the application metadata blocks.
 //!
-//! The files were created with `flac --keep-foreign-metadata` 1.5.0 from a WAV and an AIFF file with
-//! 100 samples and a loop from frame 20 to 80.
+//! The files were created with `flac --keep-foreign-metadata` 1.5.0 from a WAV and an AIFF file
+//! with 100 samples and a loop from frame 20 to 80.
 
 use tutti_flac::{ApplicationBlock, DecodeError, Decoder, SliceReader};
 use tutti_units::Frame;

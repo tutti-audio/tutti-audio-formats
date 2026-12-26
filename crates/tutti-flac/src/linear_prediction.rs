@@ -159,8 +159,8 @@ pub(crate) struct PredictorFinder {
 }
 
 impl PredictorFinder {
-    /// Returns the predictor for one of `part_count` parts of a block that probably needs the fewest
-    /// bits for the whole block, or `None` if there is none.
+    /// Returns the predictor for one of `part_count` parts of a block that probably needs the
+    /// fewest bits for the whole block, or `None` if there is none.
     ///
     /// Parts are useful for blocks in which the signal changes. The order is up to `max_order`.
     pub(crate) fn find(

@@ -11,10 +11,19 @@ use crate::subframe::{Effort, Subframe, SubframeEncoder};
 /// The number of samples per channel in every block except for the last.
 pub(crate) const BLOCK_SIZE: usize = 4096;
 
-/// The trade-off between encoding speed and file size.
+/// How hard the encoder works to make the file small.
 ///
-/// Compression is lossless at every level. A higher level usually creates a smaller file, but this
-/// is not guaranteed for every signal.
+/// Every level is lossless: the decoded samples are the same. A higher level usually creates a
+/// smaller file and takes longer, but the smaller size is not guaranteed for every signal.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_flac::{CompressionLevel, EncoderOptions};
+///
+/// assert_eq!(CompressionLevel::default(), CompressionLevel::Standard);
+/// EncoderOptions::new().compression_level(CompressionLevel::Fast);
+/// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
@@ -122,7 +131,8 @@ impl FrameEncoder {
 
     /// Computes the average and the difference of the two channels of interleaved `samples`.
     ///
-    /// Returns `false` if a difference is too large, which is only possible with 32 bits per sample.
+    /// Returns `false` if a difference is too large, which is only possible with 32 bits per
+    /// sample.
     fn set_mid_and_side(&mut self, samples: &[i32]) -> bool {
         let pairs = samples.as_chunks::<2>().0;
         let mid = self.subframes[MID].samples_mut();

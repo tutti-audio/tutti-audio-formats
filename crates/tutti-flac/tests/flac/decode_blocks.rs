@@ -298,7 +298,8 @@ fn damaged_file() {
     assert!(block == expected[next as usize * 2..][..200]);
 }
 
-/// Some software adds a tag to the start of a file. The most significant bits of its size are ignored.
+/// Some software adds a tag to the start of a file. The most significant bits of its size are
+/// ignored.
 #[test]
 fn id3_tag() {
     let tag = [b"ID3\x04\0\0\0\0\x81\x02".as_slice(), &[0xFF; 130]].concat();

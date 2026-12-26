@@ -49,7 +49,8 @@ pub(crate) struct OggStream {
 }
 
 impl OggStream {
-    /// Reads all pages of the stream at the position of `reader`, which reads the bytes of the file.
+    /// Reads all pages of the stream at the position of `reader`, which reads the bytes of the
+    /// file.
     ///
     /// Returns an error if the first page is not that of a supported FLAC stream.
     pub(crate) fn read<R: Read + Seek>(reader: &mut ByteReader<R>) -> Result<Self, DecodeError> {
@@ -164,8 +165,8 @@ impl OggStream {
         self.len
     }
 
-    /// Returns the position in the file of the contents at `position`, and the number of consecutive
-    /// bytes from there. Returns `None` at the end.
+    /// Returns the position in the file of the contents at `position`, and the number of
+    /// consecutive bytes from there. Returns `None` at the end.
     pub(crate) fn find(&self, position: u64) -> Option<(u64, u64)> {
         if position >= self.len {
             return None;

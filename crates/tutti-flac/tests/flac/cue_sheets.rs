@@ -9,7 +9,8 @@ use tutti_units::Frame;
 
 use crate::{spec, test_audio};
 
-/// A file with a sector for each of six positions, whose cue sheet `flac` 1.5.0 created from a text file.
+/// A file with a sector for each of six positions, whose cue sheet `flac` 1.5.0 created from a text
+/// file.
 const CUE_SHEET_FLAC: &[u8] = include_bytes!("../data/cue_sheet.flac");
 
 fn cue_sheets(file: &[u8]) -> Result<Vec<CueSheet>, DecodeError> {

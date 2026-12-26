@@ -63,12 +63,13 @@ pub enum EncodeError {
     },
 }
 
-/// Encodes blocks of samples as the bytes of a FLAC file.
+/// Encodes a FLAC file block by block, as bytes that you write.
 ///
-/// The encoder performs no I/O. With the feature `std`, `Writer` writes to a file directly. A file
-/// consists of the [`header`](Self::header), followed by the bytes from each call to
-/// [`encode`](Self::encode), followed by the bytes from [`finish`](Self::finish). Splitting the
-/// samples into different blocks does not change the bytes of the file.
+/// The encoder reads and writes nothing itself. With the feature `std`, `Writer` writes to a file
+/// for you, which is simpler. A file consists of the [`header`](Self::header), followed by the
+/// bytes from each call to [`encode`](Self::encode), followed by the bytes from
+/// [`finish`](Self::finish). Splitting the samples into different blocks does not change the bytes
+/// of the file.
 ///
 /// The header stores the length and the checksum of the samples, which are not known until the
 /// end. Write the initial header first, then overwrite it with the one that `finish` returns. A
@@ -77,6 +78,8 @@ pub enum EncodeError {
 /// [`EncoderOptions`](crate::EncoderOptions) creates an encoder that stores metadata.
 ///
 /// # Examples
+///
+/// Writing the header, the blocks and then the final header:
 ///
 /// ```
 /// use std::io::{Cursor, Seek, Write};
@@ -121,9 +124,27 @@ pub struct Encoder<S: FlacSample> {
 impl<S: FlacSample> Encoder<S> {
     /// Creates an encoder with the default compression level.
     ///
+    /// The type `S` is the sample type of the file, as in `Encoder::<i16>`.
+    ///
     /// # Errors
     ///
     /// Returns an error if a FLAC file cannot represent `spec` exactly.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::{ChannelCount, ChannelMap, SignalSpec};
+    /// use tutti_flac::{Encoder, SpecError};
+    /// use tutti_units::SampleRate;
+    ///
+    /// let spec = SignalSpec::new(ChannelMap::STEREO, SampleRate::HZ_48000);
+    /// assert!(Encoder::<i16>::new(spec).is_ok());
+    ///
+    /// // FLAC has at most 8 channels.
+    /// let nine = ChannelCount::from(9u16);
+    /// let spec = SignalSpec::new(ChannelMap::Discrete(nine), SampleRate::HZ_48000);
+    /// assert_eq!(Encoder::<i16>::new(spec).unwrap_err(), SpecError::TooManyChannels(nine));
+    /// ```
     pub fn new(spec: SignalSpec) -> Result<Self, SpecError> {
         Self::with_compression_level(spec, CompressionLevel::default())
     }
@@ -133,6 +154,18 @@ impl<S: FlacSample> Encoder<S> {
     /// # Errors
     ///
     /// Returns an error if a FLAC file cannot represent `spec` exactly.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::{ChannelMap, SignalSpec};
+    /// use tutti_flac::{CompressionLevel, Encoder};
+    /// use tutti_units::SampleRate;
+    ///
+    /// let spec = SignalSpec::new(ChannelMap::MONO, SampleRate::HZ_48000);
+    /// let encoder = Encoder::<i16>::with_compression_level(spec, CompressionLevel::Best)?;
+    /// # Ok::<(), tutti_flac::SpecError>(())
+    /// ```
     pub fn with_compression_level(
         spec: SignalSpec,
         level: CompressionLevel,
@@ -178,8 +211,9 @@ impl<S: FlacSample> Encoder<S> {
 
     /// Encodes `block` and appends the bytes to `buf`.
     ///
-    /// FLAC compresses 4096 frames at a time. The encoder keeps any remaining frames until the
-    /// next call, so a call with a short block may not append any bytes.
+    /// `block` holds the channels of each frame side by side (*interleaved*). FLAC compresses 4096
+    /// frames at a time. The encoder keeps any remaining frames until the next call, so a call with
+    /// a short block may not append any bytes.
     ///
     /// # Errors
     ///
@@ -187,6 +221,28 @@ impl<S: FlacSample> Encoder<S> {
     /// counts, or [`EncodeError::TooLong`] if `block` has more than
     /// [`remaining_frames`](Self::remaining_frames) frames. If an error is returned, `buf` and the
     /// encoder are unchanged.
+    ///
+    /// # Examples
+    ///
+    /// Short blocks are kept until there are 4096 frames:
+    ///
+    /// ```
+    /// use tutti_buffers::{ChannelMap, Interleaved, SignalSpec};
+    /// use tutti_flac::Encoder;
+    /// use tutti_units::{Frame, SampleRate};
+    ///
+    /// let spec = SignalSpec::new(ChannelMap::MONO, SampleRate::HZ_48000);
+    /// let mut encoder = Encoder::<i16>::new(spec)?;
+    /// let mut bytes = Vec::new();
+    ///
+    /// encoder.encode(Interleaved::mono(&[0; 4000]), &mut bytes)?;
+    /// assert!(bytes.is_empty()); // not a full FLAC frame yet
+    ///
+    /// encoder.encode(Interleaved::mono(&[0; 100]), &mut bytes)?;
+    /// assert!(!bytes.is_empty()); // the first 4096 frames
+    /// assert_eq!(encoder.position(), Frame::new(4100));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn encode(
         &mut self,
         block: Interleaved<'_, S>,
@@ -227,6 +283,9 @@ impl<S: FlacSample> Encoder<S> {
     }
 
     /// Finishes the file, appending any remaining frames to `buf` and returning the final header.
+    ///
+    /// Write the returned header over the initial one. See [`Encoder`](Self#examples) for an
+    /// example.
     pub fn finish(mut self, buf: &mut Vec<u8>) -> HeaderBytes {
         if !self.pending.is_empty() {
             self.encode_pending(buf);

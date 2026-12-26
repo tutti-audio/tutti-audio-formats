@@ -2,12 +2,13 @@
 
 use alloc::vec::Vec;
 
-/// Data that an application stored in a FLAC file.
+/// Data of its own that a program stored in a FLAC file.
 ///
 /// The format does not define the data. Each application has an [`id`](Self::id), which is usually
 /// [registered] and tells how to read it.
 ///
-/// [`Decoder::application_blocks`](crate::Decoder::application_blocks) returns the blocks of a file.
+/// [`Decoder::application_blocks`](crate::Decoder::application_blocks) returns the blocks of a
+/// file.
 ///
 /// [registered]: https://www.iana.org/assignments/flac/flac.xhtml
 #[derive(Clone, Debug, PartialEq, Eq)]

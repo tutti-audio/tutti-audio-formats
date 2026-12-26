@@ -92,16 +92,15 @@ impl DecodeError {
     }
 }
 
-/// Decodes a FLAC file in blocks.
+/// Decodes a FLAC file block by block.
 ///
-/// The file can also be an Ogg file with FLAC streams (RFC 9639, section 10.1).
-///
-/// The decoder reads from any seekable reader, such as a [`File`] or a
-/// [`SliceReader`](crate::SliceReader). If no crate of the build enables the `std` feature, it only
-/// reads from a [`SliceReader`](crate::SliceReader). Buffering is not necessary. The decoder starts at the first
-/// frame, and each call to [`decode`](Self::decode) continues after the previous one.
+/// It starts at the first frame, and each call to [`decode`](Self::decode) continues after the
+/// previous one. Use it for a file that is too long to hold in memory, or to start in the middle.
+/// For a whole short file, [`decode`](crate::decode) is simpler.
 ///
 /// # Examples
+///
+/// Jumping to the second frame and reading two frames from there:
 ///
 /// ```
 /// use std::io::Cursor;
@@ -119,6 +118,14 @@ impl DecodeError {
 /// assert_eq!(block, [2, 3]);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Readers
+///
+/// The decoder reads from any seekable reader, such as a [`File`] or a
+/// [`SliceReader`](crate::SliceReader) over bytes in memory. If no crate of the build enables the
+/// feature `std`, it only reads from a `SliceReader`. Buffering is not necessary.
+///
+/// The file can also be an Ogg file with FLAC streams (RFC 9639, section 10.1).
 ///
 /// [`File`]: https://doc.rust-lang.org/std/fs/struct.File.html
 #[derive(Debug)]
@@ -241,18 +248,42 @@ impl Contents {
 }
 
 impl<R: Read + Seek> Decoder<R> {
-    /// Creates a decoder for the file in `reader`.
+    /// Creates a decoder that starts at the first frame of the file in `reader`.
+    ///
+    /// This only reads the metadata (what the file says about its audio), except for an Ogg file,
+    /// whose first stream is read to find its pages.
     ///
     /// The format can change within a file, and the decoder starts with the first part. See
     /// [`next_part`](Self::next_part).
-    ///
-    /// This only reads the metadata, except for an Ogg file, whose first stream is read to find its
-    /// pages.
     ///
     /// # Errors
     ///
     /// Returns [`DecodeError::NotFlac`] if the file has a different format, or another error if
     /// the metadata is invalid, not supported or cannot be read.
+    ///
+    /// # Examples
+    ///
+    /// Opening a file and asking what is in it:
+    ///
+    /// ```
+    /// use tutti_buffers::{AudioBuf, ChannelMap, SampleFormat};
+    /// use tutti_flac::{DecodeError, Decoder, SliceReader};
+    /// use tutti_units::{Frame, SampleRate};
+    ///
+    /// let audio = AudioBuf::from_mono(SampleRate::HZ_44100, &[0i16; 44_100]);
+    /// let file = tutti_flac::encode(&audio)?;
+    ///
+    /// let decoder = Decoder::new(SliceReader::new(&file))?;
+    /// assert_eq!(decoder.spec().channels, ChannelMap::MONO);
+    /// assert_eq!(decoder.spec().sample_rate, SampleRate::HZ_44100);
+    /// assert_eq!(decoder.sample_format(), SampleFormat::I16);
+    /// assert_eq!(decoder.frames(), Some(Frame::new(44_100))); // one second
+    ///
+    /// // A file of another format is refused.
+    /// let error = Decoder::new(SliceReader::new(b"RIFF\0\0\0\0WAVE")).unwrap_err();
+    /// assert!(matches!(error, DecodeError::NotFlac));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn new(reader: R) -> Result<Self, DecodeError> {
         let mut reader = ByteReader::new(reader)?;
         if reader
@@ -291,16 +322,16 @@ impl<R: Read + Seek> Decoder<R> {
         })
     }
 
-    /// Creates another decoder for the same part of the same file, which reads from `reader` and
-    /// starts at the first frame.
+    /// Creates a second decoder for the same file, which reads from `reader`.
     ///
-    /// The metadata is not read again.
+    /// It is for the same part of the file, and starts at its first frame. The metadata is not read
+    /// again.
     ///
     /// Each decoder has its own position, so that several threads can decode parts of a file at the
     /// same time. The samples are the same as when decoding the file with one decoder.
     ///
-    /// `reader` must have its own position. Clones of a [`File`] share theirs, so open
-    /// the file again instead. If `reader` contains a different file, the samples are unspecified or
+    /// `reader` must have its own position. Clones of a [`File`] share theirs, so open the file
+    /// again instead. If `reader` contains a different file, the samples are unspecified or
     /// decoding returns an error.
     ///
     /// # Errors
@@ -401,8 +432,8 @@ impl<R: Read + Seek> Decoder<R> {
     /// Returns the number of frames from the start of this part to the end of the file, or of the
     /// stream in an Ogg file. Returns `None` if the file does not store it.
     ///
-    /// This includes the parts after this one, because the file does not state where they start. Only
-    /// few files have several parts.
+    /// This includes the parts after this one, because the file does not state where they start.
+    /// Only few files have several parts.
     ///
     /// The length is unknown if the file is empty, or if its encoder was not finished.
     #[must_use]
@@ -410,7 +441,7 @@ impl<R: Read + Seek> Decoder<R> {
         self.metadata.frames.map(|frames| self.in_part(frames))
     }
 
-    /// Returns the position of the next frame to decode.
+    /// Returns the position of the next frame to decode, counted from the start of this part.
     #[must_use]
     pub fn position(&self) -> Frame {
         self.in_part(self.position)
@@ -421,14 +452,17 @@ impl<R: Read + Seek> Decoder<R> {
         Frame::new(position.saturating_sub(self.part_start.start))
     }
 
-    /// Decodes the next frames into `block`, and returns the number of frames.
+    /// Decodes the next frames into `block`, and returns how many it decoded.
     ///
-    /// If the file has more audio after the number of frames that it states, such as another FLAC file
-    /// that was appended, this is an error once all of those frames are decoded.
+    /// `block` holds the channels of each frame side by side (*interleaved*). The returned number
+    /// is only less than the length of `block` at the end of the file, and is 0 once everything is
+    /// read.
     ///
-    /// The returned number is only less than the length of `block` at the end of the file. At the end
-    /// of a part that another one follows, this method returns [`DecodeError::PartEnd`] instead. The
-    /// remaining samples in `block` are then unchanged.
+    /// At the end of a part that another one follows, this method returns [`DecodeError::PartEnd`]
+    /// instead. The remaining samples in `block` are then unchanged.
+    ///
+    /// If the file has more audio after the number of frames that it states, such as another FLAC
+    /// file that was appended, this is an error once all of those frames are decoded.
     ///
     /// # Errors
     ///
@@ -436,6 +470,48 @@ impl<R: Read + Seek> Decoder<R> {
     /// `block` does not match the file. Returns another error if the file is invalid, incomplete
     /// or cannot be read. The [`position`](Self::position) is then the first frame that was not
     /// decoded, and the frames before it are in `block`.
+    ///
+    /// # Examples
+    ///
+    /// Reading a file two frames at a time, until nothing is left:
+    ///
+    /// ```
+    /// use tutti_buffers::{AudioBuf, InterleavedMut};
+    /// use tutti_flac::{Decoder, SliceReader};
+    /// use tutti_units::SampleRate;
+    ///
+    /// let audio = AudioBuf::from_mono(SampleRate::HZ_48000, &[1i16, 2, 3, 4, 5]);
+    /// let file = tutti_flac::encode(&audio)?;
+    ///
+    /// let mut decoder = Decoder::new(SliceReader::new(&file))?;
+    /// let mut block = [0i16; 2];
+    /// let mut samples = Vec::new();
+    /// loop {
+    ///     let frames = decoder.decode(InterleavedMut::mono(&mut block))?.get();
+    ///     if frames == 0 {
+    ///         break;
+    ///     }
+    ///     // The last block is only partly filled.
+    ///     samples.extend_from_slice(&block[..frames]);
+    /// }
+    /// assert_eq!(samples, [1, 2, 3, 4, 5]);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// The block must have the sample type of the file:
+    ///
+    /// ```
+    /// # use tutti_buffers::{AudioBuf, InterleavedMut};
+    /// # use tutti_flac::{DecodeError, Decoder, SliceReader};
+    /// # use tutti_units::SampleRate;
+    /// # let audio = AudioBuf::from_mono(SampleRate::HZ_48000, &[1i16]);
+    /// # let file = tutti_flac::encode(&audio)?;
+    /// let mut decoder = Decoder::new(SliceReader::new(&file))?;
+    /// let mut block = [0i32; 1]; // the file has `i16` samples
+    /// let error = decoder.decode(InterleavedMut::mono(&mut block)).unwrap_err();
+    /// assert!(matches!(error, DecodeError::SampleFormatMismatch { .. }));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn decode<S: Sample>(
         &mut self,
         mut block: InterleavedMut<'_, S>,
@@ -480,21 +556,45 @@ impl<R: Read + Seek> Decoder<R> {
         Ok(Samples::new(frames))
     }
 
-    /// Moves the decoder to `position`.
+    /// Moves the decoder to `position`, so that the next [`decode`](Self::decode) starts there.
     ///
-    /// The following frames are the same as when decoding from the start, unless the file is damaged
-    /// so that several of its frames contain the samples at `position`. Seeking past the end is
-    /// allowed, and there are no frames to decode after it.
+    /// The following frames are the same as when decoding from the start, unless the file is
+    /// damaged so that several of its frames contain the samples at `position`. Seeking past the
+    /// end is allowed, and there are no frames to decode after it.
     ///
-    /// The position is found with a binary search in the file. Its seek table is not used. If another
-    /// FLAC file was appended to the file, which the format does not allow, the search can find a
-    /// position in that one. If the format changes and later changes back, seeking past the end of the
-    /// part can find the frames after that, unless the end of the part was decoded before.
+    /// The position is found with a binary search in the file. Its seek table is not used. If
+    /// another FLAC file was appended to the file, which the format does not allow, the search can
+    /// find a position in that one. If the format changes and later changes back, seeking past the
+    /// end of the part can find the frames after that, unless the end of the part was decoded
+    /// before.
     ///
     /// # Errors
     ///
     /// Returns an error if the file cannot be read. The next call to [`decode`](Self::decode) then
     /// tries to seek to `position` again.
+    ///
+    /// # Examples
+    ///
+    /// Jumping forward, and past the end:
+    ///
+    /// ```
+    /// use tutti_buffers::{AudioBuf, InterleavedMut};
+    /// use tutti_flac::{Decoder, SliceReader};
+    /// use tutti_units::{Frame, SampleRate};
+    ///
+    /// let audio = AudioBuf::from_mono(SampleRate::HZ_48000, &[1i16, 2, 3, 4]);
+    /// let file = tutti_flac::encode(&audio)?;
+    /// let mut decoder = Decoder::new(SliceReader::new(&file))?;
+    /// let mut block = [0i16; 1];
+    ///
+    /// decoder.seek(Frame::new(3))?;
+    /// decoder.decode(InterleavedMut::mono(&mut block))?;
+    /// assert_eq!(block, [4]);
+    ///
+    /// decoder.seek(Frame::new(100))?; // allowed, there is just nothing there
+    /// assert_eq!(decoder.decode(InterleavedMut::mono(&mut block))?.get(), 0);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn seek(&mut self, position: Frame) -> Result<(), DecodeError> {
         self.position = self.part_start.start.saturating_add(position.get());
         self.pending = 0..0;
@@ -506,8 +606,7 @@ impl<R: Read + Seek> Decoder<R> {
         Ok(())
     }
 
-    /// Moves the decoder to the first frame of the next part of the file, and returns `false` if there
-    /// is none.
+    /// Moves the decoder to the next part of the file, and returns `false` if there is none.
     ///
     /// A new part starts where the channel count, the sample rate or the number of bits per sample
     /// changes. Positions count from its start. The metadata is that of the whole file, but the
@@ -521,11 +620,12 @@ impl<R: Read + Seek> Decoder<R> {
     ///
     /// # Errors
     ///
-    /// Returns an error if the file cannot be read, if the next stream of an Ogg file is not a valid
-    /// FLAC stream, or if there is more audio after the last frame and [`decode`](Self::decode) did
-    /// not return that error before. The decoder is then still in the same part, at the same position. The next
-    /// call continues with the next stream whose first page is valid, and so skips one that has a
-    /// different format. If the file could not be read, the next call tries the same part again.
+    /// Returns an error if the file cannot be read, if the next stream of an Ogg file is not a
+    /// valid FLAC stream, or if there is more audio after the last frame and
+    /// [`decode`](Self::decode) did not return that error before. The decoder is then still in the
+    /// same part, at the same position. The next call continues with the next stream whose first
+    /// page is valid, and so skips one that has a different format. If the file could not be read,
+    /// the next call tries the same part again.
     ///
     /// # Examples
     ///
@@ -670,21 +770,22 @@ impl<R: Read + Seek> Decoder<R> {
         !self.has_next_part
     }
 
-    /// Decodes the whole file, and compares the samples with the MD5 checksum that the file stores.
+    /// Decodes the whole file, and checks the samples against the checksum that the file stores.
     ///
-    /// Each frame also has its own checksum, which [`decode`](Self::decode) always checks. This one
+    /// The checksum (MD5) is a short number computed from all samples by the encoder. Each FLAC
+    /// frame also has its own checksum, which [`decode`](Self::decode) always checks. This one
     /// additionally shows errors of the encoder, and frames that were replaced by others.
     ///
-    /// The [`position`](Self::position) stays the same. All parts of the file are checked, or those of
-    /// the current stream in an Ogg file. If the file states its length, data after the last frame is
-    /// ignored.
+    /// The [`position`](Self::position) stays the same. All parts of the file are checked, or those
+    /// of the current stream in an Ogg file. If the file states its length, data after the last
+    /// frame is ignored.
     ///
     /// # Errors
     ///
     /// Returns [`DecodeError::ChecksumMismatch`] if the samples are different, or
     /// [`DecodeError::MissingChecksum`] if the file stores no checksum, which is optional. Returns
-    /// another error if a frame is missing or invalid, or if the file cannot be read. Positions in the
-    /// error count from the start of the file, and not from that of the part.
+    /// another error if a frame is missing or invalid, or if the file cannot be read. Positions in
+    /// the error count from the start of the file, and not from that of the part.
     ///
     /// # Examples
     ///
@@ -696,6 +797,20 @@ impl<R: Read + Seek> Decoder<R> {
     /// let audio = AudioBuf::from_mono(SampleRate::HZ_48000, &[1i16, 2, 3]);
     /// let file = tutti_flac::encode(&audio)?;
     /// Decoder::new(SliceReader::new(&file))?.verify_checksum()?;
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// A header that was written before the samples has no checksum yet:
+    ///
+    /// ```
+    /// use tutti_buffers::{ChannelMap, SignalSpec};
+    /// use tutti_flac::{DecodeError, Decoder, Encoder, SliceReader};
+    /// use tutti_units::SampleRate;
+    ///
+    /// let spec = SignalSpec::new(ChannelMap::MONO, SampleRate::HZ_48000);
+    /// let file = Encoder::<i16>::new(spec)?.header().as_bytes().to_vec();
+    /// let error = Decoder::new(SliceReader::new(&file))?.verify_checksum().unwrap_err();
+    /// assert!(matches!(error, DecodeError::MissingChecksum));
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn verify_checksum(&mut self) -> Result<(), DecodeError> {
@@ -747,7 +862,7 @@ impl<R: Read + Seek> Decoder<R> {
         Ok(checksum.finalize().into())
     }
 
-    /// Reads the application blocks of the file, in their order.
+    /// Returns the data that other programs stored in the file, in the order of the file.
     ///
     /// They are read each time, and the [`position`](Self::position) stays the same.
     ///
@@ -758,9 +873,10 @@ impl<R: Read + Seek> Decoder<R> {
     ///
     /// # Examples
     ///
-    /// With the option `--keep-foreign-metadata`, the program `flac` keeps the chunks of a WAV file,
-    /// which contain for example its loops and markers. The first block with the identifier `riff` has the start of the file, and each of the
-    /// others has a chunk. Together they are a WAV file, except for the samples:
+    /// With the option `--keep-foreign-metadata`, the program `flac` keeps the chunks of a WAV
+    /// file, which contain for example its loops and markers. The first block with the identifier
+    /// `riff` has the start of the file, and each of the others has a chunk. Together they are a
+    /// WAV file, except for the samples:
     ///
     /// ```
     /// use std::io::Cursor;
@@ -784,54 +900,63 @@ impl<R: Read + Seek> Decoder<R> {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     ///
-    /// This is for WAV files that start with `RIFF`. RF64 files also have the identifier `riff`, but
-    /// store their size in another chunk. The chunks of an AIFF file have the identifier `aiff`. Their samples are in the `SSND` chunk,
-    /// and the size is big-endian.
+    /// This is for WAV files that start with `RIFF`. RF64 files also have the identifier `riff`,
+    /// but store their size in another chunk. The chunks of an AIFF file have the identifier
+    /// `aiff`. Their samples are in the `SSND` chunk, and the size is big-endian.
     pub fn application_blocks(&mut self) -> Result<Vec<ApplicationBlock>, DecodeError> {
         self.read_metadata(metadata::read_application_blocks)
     }
 
-    /// Reads the Vorbis comment, which describes the audio, for example with its title and artist.
+    /// Reads the Vorbis comment: the title, the artist and other texts about the audio.
     ///
-    /// Returns `None` if the file has no comment. The next call of [`decode`](Self::decode) continues
-    /// at the same [`position`](Self::position).
+    /// Returns `None` if the file has no comment. The next call of [`decode`](Self::decode)
+    /// continues at the same [`position`](Self::position).
     ///
-    /// Fields without a valid name are left out. So is the field `WAVEFORMATEXTENSIBLE_CHANNEL_MASK`,
-    /// which only determines the channel map of the [`spec`](Self::spec). This is also the case if its
-    /// mask is invalid, or has more speakers than the file has channels. Bytes that are not valid UTF-8 are replaced by U+FFFD.
+    /// Fields without a valid name are left out. So is the field
+    /// `WAVEFORMATEXTENSIBLE_CHANNEL_MASK`, which only determines the channel map of the
+    /// [`spec`](Self::spec). This is also the case if its mask is invalid, or has more speakers
+    /// than the file has channels. Bytes that are not valid UTF-8 are replaced by U+FFFD.
     ///
     /// # Errors
     ///
-    /// Returns [`DecodeError::InvalidData`] if the comment is incomplete, or `DecodeError::Io` if the
-    /// file cannot be read. The samples can still be decoded.
+    /// Returns [`DecodeError::InvalidData`] if the comment is incomplete, or `DecodeError::Io` if
+    /// the file cannot be read. The samples can still be decoded.
+    ///
+    /// See [`EncoderOptions`](crate::EncoderOptions#examples) for an example.
     pub fn vorbis_comment(&mut self) -> Result<Option<VorbisComment>, DecodeError> {
         self.read_metadata(metadata::read_vorbis_comment)
     }
 
-    /// Reads the cue sheets, which store the tracks of a CD or other positions, in the order of the
-    /// file.
+    /// Reads the cue sheets (lists of the tracks of a CD, or of other positions), in the order of
+    /// the file.
     ///
-    /// The next call of [`decode`](Self::decode) continues at the same [`position`](Self::position). The
-    /// values are not checked, so there can be some that the specification does not allow. Bytes in texts that are not valid
-    /// UTF-8 are replaced by U+FFFD.
+    /// The next call of [`decode`](Self::decode) continues at the same
+    /// [`position`](Self::position). The values are not checked, so there can be some that the
+    /// specification does not allow. Bytes in texts that are not valid UTF-8 are replaced by
+    /// U+FFFD.
     ///
     /// # Errors
     ///
     /// Returns [`DecodeError::InvalidData`] if a cue sheet is incomplete or has no lead-out, or
     /// `DecodeError::Io` if the file cannot be read. The samples can still be decoded.
+    ///
+    /// See [`EncoderOptions::cue_sheet`](crate::EncoderOptions::cue_sheet) for an example.
     pub fn cue_sheets(&mut self) -> Result<Vec<CueSheet>, DecodeError> {
         self.read_metadata(metadata::read_cue_sheets)
     }
 
     /// Reads the pictures, such as the cover of the album, in the order of the file.
     ///
-    /// The next call of [`decode`](Self::decode) continues at the same [`position`](Self::position).
-    /// Bytes in texts that are not valid UTF-8 are replaced by U+FFFD.
+    /// The next call of [`decode`](Self::decode) continues at the same
+    /// [`position`](Self::position). Bytes in texts that are not valid UTF-8 are replaced by
+    /// U+FFFD.
     ///
     /// # Errors
     ///
     /// Returns [`DecodeError::InvalidData`] if a picture is incomplete, or `DecodeError::Io` if the
     /// file cannot be read. The samples can still be decoded.
+    ///
+    /// See [`EncoderOptions`](crate::EncoderOptions#examples) for an example.
     pub fn pictures(&mut self) -> Result<Vec<Picture>, DecodeError> {
         self.read_metadata(metadata::read_pictures)
     }

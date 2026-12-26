@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use crate::DecodeError;
 use crate::metadata::SPEAKER_MASK_FIELD;
 
-/// Texts that describe the audio in a FLAC file, such as its title and artist.
+/// The texts that describe the audio in a FLAC file, such as its title and artist.
 ///
 /// They are also known as FLAC tags. [`Decoder::vorbis_comment`](crate::Decoder::vorbis_comment)
 /// returns those of a file, and `EncoderOptions::comment_fields` stores them in a new one.
@@ -45,6 +45,15 @@ pub struct CommentField {
 
 impl CommentField {
     /// Creates a field.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_flac::CommentField;
+    ///
+    /// let title = CommentField::new("TITLE", "Morning");
+    /// assert_eq!(title.name, "TITLE");
+    /// ```
     #[must_use]
     pub fn new(name: impl Into<String>, contents: impl Into<String>) -> Self {
         Self {
@@ -55,13 +64,29 @@ impl CommentField {
 }
 
 impl VorbisComment {
-    /// Returns the contents of the first field with this name.
+    /// Returns the text of the first field with this name, ignoring upper and lower case.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_flac::{CommentField, VorbisComment};
+    ///
+    /// let comment = VorbisComment {
+    ///     vendor: String::new(),
+    ///     fields: vec![CommentField::new("ARTIST", "Ada"), CommentField::new("ARTIST", "Bo")],
+    /// };
+    /// assert_eq!(comment.get("artist"), Some("Ada"));
+    /// assert_eq!(comment.get("title"), None);
+    /// assert!(comment.get_all("artist").eq(["Ada", "Bo"]));
+    /// ```
     #[must_use]
     pub fn get(&self, name: &str) -> Option<&str> {
         self.get_all(name).next()
     }
 
-    /// Returns the contents of every field with this name, in the order of the file.
+    /// Returns the text of every field with this name, in the order of the file.
+    ///
+    /// See [`get`](Self::get) for an example.
     pub fn get_all<'a>(&'a self, name: &str) -> impl Iterator<Item = &'a str> {
         self.fields
             .iter()

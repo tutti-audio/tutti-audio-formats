@@ -70,11 +70,14 @@ pub(crate) struct EncodedMetadata {
     pub(crate) pictures: Vec<Vec<u8>>,
 }
 
-/// Options for encoding a FLAC file, such as its metadata.
+/// Settings for a new FLAC file: how hard to compress, and what to store beside the audio.
 ///
-/// The metadata precedes the samples, so it must be known before encoding starts.
+/// The texts and pictures (the *metadata*) come before the samples in the file, so set them before
+/// encoding starts.
 ///
 /// # Examples
+///
+/// Storing a title, an artist and a cover, and reading them back:
 ///
 /// ```
 /// use tutti_buffers::AudioBuf;
@@ -113,7 +116,24 @@ impl EncoderOptions {
         Self::default()
     }
 
-    /// Sets the compression level.
+    /// Sets how hard the encoder compresses.
+    ///
+    /// # Examples
+    ///
+    /// The level changes the size of the file, never the samples:
+    ///
+    /// ```
+    /// use tutti_buffers::AudioBuf;
+    /// use tutti_flac::{CompressionLevel, EncoderOptions};
+    /// use tutti_units::SampleRate;
+    ///
+    /// let audio = AudioBuf::from_mono(SampleRate::HZ_48000, &[100i16, -200, 300]);
+    /// let file = EncoderOptions::new()
+    ///     .compression_level(CompressionLevel::Best)
+    ///     .encode(&audio)?;
+    /// assert_eq!(tutti_flac::decode(&file)?, audio.into());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn compression_level(&mut self, level: CompressionLevel) -> &mut Self {
         self.level = level;
         self
@@ -127,6 +147,21 @@ impl EncoderOptions {
     ///
     /// Returns an error if a name is invalid or reserved, or if the fields have more than about
     /// 16 MiB. The options are then unchanged.
+    ///
+    /// # Examples
+    ///
+    /// A name cannot contain `=`, which separates it from the text:
+    ///
+    /// ```
+    /// use tutti_flac::{CommentField, EncoderOptions, MetadataError};
+    ///
+    /// let mut options = EncoderOptions::new();
+    /// options.comment_fields(&[CommentField::new("TITLE", "A=B")])?; // `=` in the text is fine
+    ///
+    /// let error = options.comment_fields(&[CommentField::new("A=B", "x")]).unwrap_err();
+    /// assert_eq!(error, MetadataError::InvalidFieldName("A=B".into()));
+    /// # Ok::<(), MetadataError>(())
+    /// ```
     pub fn comment_fields(&mut self, fields: &[CommentField]) -> Result<&mut Self, MetadataError> {
         let mut len = 0usize;
         for CommentField { name, contents } in fields {
@@ -153,17 +188,19 @@ impl EncoderOptions {
         Ok(self)
     }
 
-    /// Adds a cue sheet, after those of earlier calls.
+    /// Adds a cue sheet (a list of tracks), after those of earlier calls.
     ///
     /// The positions are not compared with the length of the audio, which is not known yet.
     ///
     /// # Errors
     ///
-    /// Returns [`MetadataError::InvalidCueSheet`] if the specification does not allow the cue sheet. For
-    /// a CD, for example, all positions must be multiples of 588 frames, and the lead-in must be at least
-    /// two seconds long. The options are then unchanged.
+    /// Returns [`MetadataError::InvalidCueSheet`] if the specification does not allow the cue
+    /// sheet. For a CD, for example, all positions must be multiples of 588 frames, and the lead-in
+    /// must be at least two seconds long. The options are then unchanged.
     ///
     /// # Examples
+    ///
+    /// Marking two tracks in one file:
     ///
     /// ```
     /// use tutti_buffers::AudioBuf;
@@ -190,9 +227,22 @@ impl EncoderOptions {
     ///
     /// # Errors
     ///
-    /// Returns an error if the media type is invalid or does not fit the kind, if the kind is reserved, if there is already
-    /// an icon of the same kind, or if the picture has more than about 16 MiB. The options are then
-    /// unchanged.
+    /// Returns an error if the media type is invalid or does not fit the kind, if the kind is
+    /// reserved, if there is already an icon of the same kind, or if the picture has more than
+    /// about 16 MiB. The options are then unchanged.
+    ///
+    /// # Examples
+    ///
+    /// The small icon of a file must be a PNG image:
+    ///
+    /// ```
+    /// use tutti_flac::{EncoderOptions, MetadataError, Picture, PictureKind};
+    ///
+    /// # let image = [0u8; 10];
+    /// let icon = Picture::new(PictureKind::PngFileIcon, "image/jpeg", image);
+    /// let error = EncoderOptions::new().picture(&icon).unwrap_err();
+    /// assert_eq!(error, MetadataError::IconNotPng("image/jpeg".into()));
+    /// ```
     pub fn picture(&mut self, picture: &Picture) -> Result<&mut Self, MetadataError> {
         let kind = picture.kind;
         if let PictureKind::Reserved(number) = kind {
@@ -237,6 +287,20 @@ impl EncoderOptions {
     /// # Errors
     ///
     /// Returns an error if a FLAC file cannot represent `spec` exactly.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::{ChannelMap, SignalSpec};
+    /// use tutti_flac::{CompressionLevel, Encoder, EncoderOptions};
+    /// use tutti_units::SampleRate;
+    ///
+    /// let spec = SignalSpec::new(ChannelMap::MONO, SampleRate::HZ_48000);
+    /// let mut options = EncoderOptions::new();
+    /// options.compression_level(CompressionLevel::Fast);
+    /// let encoder: Encoder<i16> = options.encoder(spec)?;
+    /// # Ok::<(), tutti_flac::SpecError>(())
+    /// ```
     pub fn encoder<S: FlacSample>(&self, spec: SignalSpec) -> Result<Encoder<S>, SpecError> {
         Encoder::with_metadata(spec, self.level, self.metadata.clone())
     }
@@ -247,6 +311,23 @@ impl EncoderOptions {
     ///
     /// Returns [`WriteError::Encode`] if a FLAC file cannot represent `spec` exactly, or
     /// [`WriteError::Io`] if the header cannot be written.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::io::Cursor;
+    /// use tutti_buffers::{ChannelMap, SignalSpec};
+    /// use tutti_flac::{CommentField, EncoderOptions, Writer};
+    /// use tutti_units::SampleRate;
+    ///
+    /// let spec = SignalSpec::new(ChannelMap::MONO, SampleRate::HZ_48000);
+    /// let mut options = EncoderOptions::new();
+    /// options.comment_fields(&[CommentField::new("TITLE", "Morning")])?;
+    /// let file = Cursor::new(Vec::new()); // or a `std::fs::File`
+    /// let writer: Writer<_, i16> = options.writer(file, spec)?;
+    /// writer.finish()?;
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     #[cfg(feature = "std")]
     pub fn writer<W: Write + Seek, S: FlacSample>(
         &self,
@@ -262,6 +343,8 @@ impl EncoderOptions {
     ///
     /// Returns [`EncodeError::Spec`] if a FLAC file cannot represent the channel map or sample rate
     /// of `audio`.
+    ///
+    /// See [`EncoderOptions`](Self#examples) for an example.
     pub fn encode<S: FlacSample>(&self, audio: &AudioBuf<S>) -> Result<Vec<u8>, EncodeError> {
         crate::file::encode_with(self.encoder(audio.spec())?, audio)
     }

@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 /// The name of the software that encoded the file, which a Vorbis comment requires.
 const VENDOR: &str = concat!("tutti-flac ", env!("CARGO_PKG_VERSION"));
 
-/// The encoded header of a FLAC file, which contains every byte before the first frame.
+/// The start of a FLAC file: every byte before the first frame of audio.
 ///
 /// The header stores the length and the checksum of the samples, which are not known until the
 /// end. Its length does not change, so the final header can overwrite the initial one at the start

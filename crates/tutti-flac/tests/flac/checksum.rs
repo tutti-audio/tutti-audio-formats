@@ -72,7 +72,8 @@ fn wrong_checksum() {
     assert!(matches!(error, DecodeError::MissingChecksum));
 }
 
-/// Returns stereo audio in which every sample is different, so that no other frame has the same ones.
+/// Returns stereo audio in which every sample is different, so that no other frame has the same
+/// ones.
 fn different_samples() -> (Vec<i16>, AudioBuf<i16>) {
     let samples: Vec<i16> = (-10_000..10_000).collect();
     let block = Interleaved::new(&samples, ChannelCount::STEREO).unwrap();
@@ -81,8 +82,8 @@ fn different_samples() -> (Vec<i16>, AudioBuf<i16>) {
     (samples, audio)
 }
 
-/// Decoding continues with the next samples, also if seeking would find those of an appended file, or
-/// if a later frame is damaged or missing.
+/// Decoding continues with the next samples, also if seeking would find those of an appended file,
+/// or if a later frame is damaged or missing.
 #[test]
 fn decode_after_verifying_an_unusual_file() {
     let (samples, audio) = different_samples();

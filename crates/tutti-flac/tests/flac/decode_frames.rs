@@ -344,8 +344,8 @@ fn contradictory_files() {
     assert_eq!(error, "a frame has the wrong position");
 }
 
-/// The samples after the fixed block size would be those of the next frame. Decoding from the start and
-/// seeking would then return different ones.
+/// The samples after the fixed block size would be those of the next frame. Decoding from the start
+/// and seeking would then return different ones.
 #[test]
 fn larger_than_fixed_block_size() {
     let frames = [16u16, 24, 16].map(|block_size| (block_size, vec![1; block_size.into()]));

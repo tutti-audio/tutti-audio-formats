@@ -15,7 +15,10 @@ const FRAMES_PER_BLOCK: usize = 4096;
 /// stores is not trusted.
 const MAX_RESERVED_SAMPLES: usize = 1 << 20;
 
-/// Encodes a buffer as a FLAC file, with the default compression level.
+/// Encodes a buffer as a FLAC file.
+///
+/// The file is compressed at [`CompressionLevel::Standard`](crate::CompressionLevel::Standard).
+/// [`EncoderOptions`](crate::EncoderOptions) chooses another level, and stores a title or a cover.
 ///
 /// # Errors
 ///
@@ -32,6 +35,19 @@ const MAX_RESERVED_SAMPLES: usize = 1 << 20;
 /// let file = tutti_flac::encode(&audio)?;
 /// assert!(file.starts_with(b"fLaC"));
 /// # Ok::<(), tutti_flac::EncodeError>(())
+/// ```
+///
+/// A sample rate that is not a whole number of hertz is refused:
+///
+/// ```
+/// use tutti_buffers::AudioBuf;
+/// use tutti_flac::{EncodeError, SpecError};
+/// use tutti_units::SampleRate;
+///
+/// let rate = SampleRate::new(44_100.5).unwrap();
+/// let audio = AudioBuf::from_mono(rate, &[0i16]);
+/// let error = tutti_flac::encode(&audio).unwrap_err();
+/// assert_eq!(error, EncodeError::Spec(SpecError::InvalidSampleRate(rate)));
 /// ```
 pub fn encode<S: FlacSample>(audio: &AudioBuf<S>) -> Result<Vec<u8>, EncodeError> {
     encode_with(Encoder::new(audio.spec())?, audio)
@@ -63,16 +79,19 @@ pub(crate) fn encode_with<S: FlacSample>(
     Ok(file)
 }
 
-/// Decodes a FLAC file.
+/// Decodes a whole FLAC file.
 ///
-/// The returned buffer has the [`sample_format`](Decoder::sample_format) of the file.
+/// The returned buffer has the [`sample_format`](Decoder::sample_format) of the file. Use
+/// [`into_audio_buf`](AnyAudioBuf::into_audio_buf) to convert it to the sample type you work with,
+/// such as `f32`.
 ///
 /// # Errors
 ///
 /// Returns an error if `file` is not a FLAC file, or is invalid or incomplete. Returns
-/// [`DecodeError::PartEnd`] if it has several parts, which can have different formats. To decode the
-/// valid part of a file or all of its parts, or to limit the memory for the samples, use [`Decoder`]. The samples can be
-/// thousands of times larger than the file.
+/// [`DecodeError::PartEnd`] if it has several parts, which can have different formats.
+///
+/// To decode the valid part of such a file or all of its parts, use [`Decoder`]. Use it also to
+/// limit the memory for the samples, which can be thousands of times larger than the file.
 ///
 /// # Examples
 ///
@@ -83,6 +102,20 @@ pub(crate) fn encode_with<S: FlacSample>(
 /// let audio = AudioBuf::from_mono(SampleRate::HZ_44100, &[100i16, -200]);
 /// let file = tutti_flac::encode(&audio)?;
 /// assert_eq!(tutti_flac::decode(&file)?, audio.into());
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+///
+/// Converting the samples to floats, where full scale is 1.0:
+///
+/// ```
+/// use tutti_buffers::AudioBuf;
+/// use tutti_units::SampleRate;
+///
+/// // 16-bit samples go from -32768 to 32767.
+/// let audio = AudioBuf::from_mono(SampleRate::HZ_44100, &[16_384i16, -32_768]);
+/// let file = tutti_flac::encode(&audio)?;
+/// let floats = tutti_flac::decode(&file)?.into_audio_buf::<f32>();
+/// assert_eq!(floats.as_planes().plane(0), [0.5, -1.0]);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub fn decode(file: &[u8]) -> Result<AnyAudioBuf, DecodeError> {
