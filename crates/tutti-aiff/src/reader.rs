@@ -84,6 +84,8 @@ impl<R: Read + Seek> Reader<R> {
     ///
     /// Returns [`ReadError::Decode`] if the header is invalid or not supported, or
     /// [`ReadError::Io`] if it cannot be read.
+    ///
+    /// See [`Reader`](Self#examples) for an example.
     pub fn new(reader: R) -> Result<Self, ReadError> {
         let mut reader = BufReader::with_capacity(READ_LEN, reader);
         let file_len = reader.seek(SeekFrom::End(0))?;
@@ -119,6 +121,32 @@ impl<R: Read + Seek> Reader<R> {
     ///
     /// Returns [`ReadError::DifferentFile`] if the size of the file is different, or
     /// [`ReadError::Io`] if the file cannot be read.
+    ///
+    /// # Examples
+    ///
+    /// Two readers of one file, each at its own position:
+    ///
+    /// ```
+    /// use std::io::Cursor;
+    /// use tutti_aiff::{ReadError, Reader};
+    /// use tutti_buffers::{AudioBuf, InterleavedMut};
+    /// use tutti_units::{Frame, SampleRate};
+    ///
+    /// let file = tutti_aiff::encode(&AudioBuf::from_mono(SampleRate::HZ_48000, &[1i16, 2, 3, 4]))?;
+    /// let mut first = Reader::new(Cursor::new(&file[..]))?;
+    /// let mut second = first.with_reader(Cursor::new(&file[..]))?;
+    /// second.seek(Frame::new(2))?;
+    ///
+    /// let (mut start, mut end) = ([0i16; 2], [0i16; 2]);
+    /// first.decode(InterleavedMut::mono(&mut start))?;
+    /// second.decode(InterleavedMut::mono(&mut end))?;
+    /// assert_eq!((start, end), ([1, 2], [3, 4]));
+    ///
+    /// // A reader of a file with another size is refused.
+    /// let other = first.with_reader(Cursor::new(&file[..56]));
+    /// assert!(matches!(other, Err(ReadError::DifferentFile)));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn with_reader<T: Read + Seek>(&self, reader: T) -> Result<Reader<T>, ReadError> {
         let mut reader = BufReader::with_capacity(READ_LEN, reader);
         if reader.seek(SeekFrom::End(0))? != self.file_len {
@@ -147,9 +175,9 @@ impl<R: Read + Seek> Reader<R> {
 
     /// Returns the number of frames in the file, or `None` if the file is not complete.
     ///
-    /// A file is not complete if its header states more frames than it has. Programs that write to a
-    /// pipe often create such files, because they cannot update the header. All frames in them can be
-    /// decoded.
+    /// A file is not complete if its header states more frames than it has. Programs that write to
+    /// a pipe often create such files, because they cannot update the header. All frames in them
+    /// can be decoded.
     #[must_use]
     pub fn frames(&self) -> Option<Frame> {
         let frames = self.header.frames();
@@ -253,6 +281,29 @@ impl<R: Read + Seek> Reader<R> {
     ///
     /// Returns [`ReadError::Io`] if the file cannot be read. The next call to
     /// [`decode`](Self::decode) then tries to seek to `position` again.
+    ///
+    /// # Examples
+    ///
+    /// At the end of the file, fewer frames are decoded than the block has room for:
+    ///
+    /// ```
+    /// use std::io::Cursor;
+    /// use tutti_aiff::Reader;
+    /// use tutti_buffers::{AudioBuf, InterleavedMut};
+    /// use tutti_units::{Frame, SampleRate, Samples};
+    ///
+    /// let file = tutti_aiff::encode(&AudioBuf::from_mono(SampleRate::HZ_48000, &[1i16, 2, 3, 4]))?;
+    /// let mut reader = Reader::new(Cursor::new(file))?;
+    /// let mut block = [0i16; 2];
+    ///
+    /// reader.seek(Frame::new(3))?;
+    /// let frames = reader.decode(InterleavedMut::mono(&mut block))?;
+    /// assert_eq!((frames, block), (Samples::new(1), [4, 0]));
+    ///
+    /// reader.seek(Frame::new(100))?;
+    /// assert_eq!(reader.decode(InterleavedMut::mono(&mut block))?, Samples::ZERO);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn seek(&mut self, position: Frame) -> Result<(), ReadError> {
         self.position = position.get();
         self.move_to_position()?;

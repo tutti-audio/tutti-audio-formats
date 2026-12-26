@@ -108,8 +108,8 @@ impl Encoding {
 
 /// The parsed header of an AIFF file.
 ///
-/// The header describes the samples and where they are in the file. Once it is parsed, frames can be
-/// read in any order with a [`Decoder`].
+/// The header describes the samples and where they are in the file. Once it is parsed, frames can
+/// be read in any order with a [`Decoder`].
 ///
 /// # Examples
 ///
@@ -142,13 +142,28 @@ impl Header {
     /// the samples and the `COMM` chunk is ignored.
     ///
     /// The size of the file that the header states only matters if a chunk is missing: it shows
-    /// whether `bytes` should continue. If the size is too small, `bytes` should therefore be the whole
-    /// file. [`stated_file_len`](Self::stated_file_len) returns the size.
+    /// whether `bytes` should continue. If the size is too small, `bytes` should therefore be the
+    /// whole file. [`stated_file_len`](Self::stated_file_len) returns the size.
     ///
     /// # Errors
     ///
     /// Returns [`HeaderError::Truncated`] if `bytes` ends before the header does. Returns another
     /// error if the header is invalid or not supported.
+    ///
+    /// # Examples
+    ///
+    /// A file that is cut off inside its header, and data of another format:
+    ///
+    /// ```
+    /// use tutti_aiff::{Header, HeaderError};
+    /// use tutti_buffers::AudioBuf;
+    /// use tutti_units::SampleRate;
+    ///
+    /// let file = tutti_aiff::encode(&AudioBuf::from_mono(SampleRate::HZ_48000, &[1i16, 2, 3]))?;
+    /// assert!(matches!(Header::parse(&file[..20]), Err(HeaderError::Truncated { .. })));
+    /// assert_eq!(Header::parse(b"RIFF"), Err(HeaderError::NotAiff));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn parse(bytes: &[u8]) -> Result<Self, HeaderError> {
         // Compare the bytes that are present, so that other files are rejected early.
         let form_id = &bytes[..bytes.len().min(4)];
@@ -240,6 +255,25 @@ impl Header {
     ///
     /// Use this method to read an incomplete file, whose header describes more samples than the
     /// file contains.
+    ///
+    /// # Examples
+    ///
+    /// Reading a file that lost its last frame:
+    ///
+    /// ```
+    /// use tutti_aiff::Header;
+    /// use tutti_buffers::AudioBuf;
+    /// use tutti_units::{Frame, SampleRate};
+    ///
+    /// let file = tutti_aiff::encode(&AudioBuf::from_mono(SampleRate::HZ_48000, &[1i16, 2, 3]))?;
+    /// let cut = &file[..file.len() - 2];
+    /// let header = Header::parse(cut)?;
+    /// assert_eq!(header.frames(), Frame::new(3)); // what the header says
+    /// assert!(tutti_aiff::decode(cut).is_err());
+    ///
+    /// assert_eq!(header.with_file_len(cut.len() as u64).frames(), Frame::new(2));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     #[must_use]
     pub fn with_file_len(mut self, file_len: u64) -> Self {
         let data_len = file_len.saturating_sub(self.data_start);
@@ -251,8 +285,8 @@ impl Header {
     /// Returns the size of the file that the header states, in bytes.
     ///
     /// This is the size of the `FORM` chunk with its header. It differs from the size of the actual
-    /// file if the file is incomplete, if a program appended data without updating the header, or if
-    /// the size was not known when the header was written.
+    /// file if the file is incomplete, if a program appended data without updating the header, or
+    /// if the size was not known when the header was written.
     #[must_use]
     pub const fn stated_file_len(&self) -> u64 {
         self.stated_file_len
@@ -294,7 +328,8 @@ impl Header {
     ///
     /// The header of an ADPCM file states this number according to the specification, but many
     /// programs store the number of packets instead. If the stated number is not that of a frame in
-    /// the last packet, or is the number of packets, this method returns the number of frames in all packets.
+    /// the last packet, or is the number of packets, this method returns the number of frames in
+    /// all packets.
     #[must_use]
     pub const fn frames(&self) -> Frame {
         Frame::new(self.frames)
@@ -302,8 +337,8 @@ impl Header {
 
     /// Returns the number of frames that can only be decoded together.
     ///
-    /// This is 1, except for ADPCM. Each packet of ADPCM needs to be decoded from its start, so it is
-    /// faster to decode a multiple of this number of frames, starting at a multiple of it.
+    /// This is 1, except for ADPCM. Each packet of ADPCM needs to be decoded from its start, so it
+    /// is faster to decode a multiple of this number of frames, starting at a multiple of it.
     #[must_use]
     pub const fn frames_per_packet(&self) -> Samples {
         Samples::new(self.encoding.frames_per_packet())
@@ -315,6 +350,20 @@ impl Header {
     ///
     /// Returns [`DecodeError::SampleFormatMismatch`] if `S` is not the
     /// [`sample_format`](Self::sample_format) of the file.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_aiff::Header;
+    /// use tutti_buffers::AudioBuf;
+    /// use tutti_units::SampleRate;
+    ///
+    /// let file = tutti_aiff::encode(&AudioBuf::from_mono(SampleRate::HZ_48000, &[1i16]))?;
+    /// let header = Header::parse(&file)?;
+    /// assert!(header.decoder::<i16>().is_ok());
+    /// assert!(header.decoder::<f32>().is_err()); // nothing converts the samples
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn decoder<S: AiffSample>(&self) -> Result<Decoder<S>, DecodeError> {
         Decoder::new(*self)
     }

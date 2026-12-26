@@ -3,21 +3,26 @@
 [![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
 [![rust 1.100+](https://img.shields.io/badge/rust-1.100%2B-orange.svg)](../../Cargo.toml)
 
-Encoding and decoding of AIFF files.
+Read and write AIFF files, the common format for uncompressed audio on Apple computers.
 
-Samples are stored and loaded exactly, without conversion or dither. The crate works with files, sockets and buffers alike, and supports `no_std` with `alloc`.
-
-- `encode` and `decode` convert a whole file.
-- `Reader` and `Writer` read and write a file block by block, with any `Read + Seek` or `Write + Seek`.
-- `Encoder`, `Header` and `Decoder` do the same with bytes, without I/O: `Encoder` encodes blocks, `Header` parses the start of a file, and `Decoder` decodes any range of its frames.
-- `Instrument` parses the base note, the loops and other settings for a sampler, from the `INST` and `MARK` chunks.
-- `Markers` parses named positions, from the `MARK` and `COMT` chunks.
-- `TextChunks` parses the name, author, copyright and annotations, from the chunks for them.
-- `chunks` returns all chunks with their contents, also those that this crate does not parse.
-
-`Encoder` and `Writer` can also store an instrument, markers and texts, after the samples.
+- Read the sample rate, channels and length of a recording, and its samples.
+- Write a file at once, or a block at a time while recording.
+- Read and write markers, loops, titles and the other information in a file.
+- Read AIFF-C files with floating-point, A-law, µ-law or ADPCM samples.
+- Works without the standard library (`no_std` with `alloc`).
 
 ## Example
+
+```toml
+[dependencies]
+tutti-aiff = { git = "https://github.com/tutti-audio/tutti-audio-formats" }
+tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "c7a169b9d93cc75959d4bd389025eefb3ce7f18a" }
+tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "3c1b1b05e59207b4966eac702d26c956ed9b8d39" }
+```
+
+The `rev`s must be the ones in [`Cargo.toml`](../../Cargo.toml), or the types do not match.
+
+Writing three samples of one channel, and reading them back:
 
 ```rust
 use tutti_buffers::{AnyAudioBuf, AudioBuf, ChannelMap};
@@ -32,31 +37,17 @@ assert_eq!(read, AnyAudioBuf::from(audio));
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-## Without `std`
+The [documentation of the crate](src/lib.rs) says which type to use for what, and which files are
+supported. Build it with `cargo doc --open -p tutti-aiff`.
 
-The feature `std` is enabled by default, and adds `Reader` and `Writer`. Without it, the crate needs only `alloc`:
-
-```toml
-tutti-aiff = { version = "0.1", default-features = false }
-```
-
-## Supported files
-
-- **Sample formats:** `i8`, `i16`, `I24`, `i32`, `f32` and `f64`. Floats are stored in the AIFF-C variant of the format. Files of the `sowt` type, which have little-endian samples, can be decoded.
-- **Compressed formats:** A-law, µ-law and IMA ADPCM can be decoded as `i16`, but not encoded.
-- **Channel maps:** speakers in any order, `ChannelMap::Discrete`, and first-order Furse-Malham ambisonics. Other ambisonics return an error.
-- **Sample rates:** any positive number, including fractions.
-- **File size:** up to 2 GiB when encoding, because AIFF stores sizes as signed 32-bit integers.
-
-A channel map that is not the default for its channel count is stored in a `CHAN` chunk, which Apple added to the format. When decoding, a channel whose label is not for a speaker, such as those of a mid-side recording, is a `Speaker::Unknown` with its label in the Core Audio Format specification. A channel without a label is `Speaker::Unassigned`.
+The `std` feature is on by default. With `default-features = false` there is no `Reader` or
+`Writer`. It needs Rust 1.100 or later.
 
 ## Specifications
 
-- [Audio Interchange File Format, version 1.3](https://www.mmsp.ece.mcgill.ca/Documents/AudioFormats/AIFF/Docs/AIFF-1.3.pdf) (1989).
-- [Audio Interchange File Format AIFF-C](https://www.mmsp.ece.mcgill.ca/Documents/AudioFormats/AIFF/Docs/AIFF-C.9.26.91.pdf) (1991).
-- [Apple Core Audio Format Specification](https://developer.apple.com/library/archive/documentation/MusicAudio/Reference/CAFSpec/CAF_spec/CAF_spec.html): the contents of the `CHAN` chunk.
-- [Recommendation ITU-T G.711](https://www.itu.int/rec/T-REC-G.711) (1988): A-law and µ-law.
-- [Apple Technical Note TN1081](https://web.archive.org/web/20041011221853/http://developer.apple.com/technotes/tn/tn1081.html) (1996): the packets of IMA ADPCM.
+The crate follows [AIFF 1.3](https://www.mmsp.ece.mcgill.ca/Documents/AudioFormats/AIFF/Docs/AIFF-1.3.pdf)
+(1989) and [AIFF-C](https://www.mmsp.ece.mcgill.ca/Documents/AudioFormats/AIFF/Docs/AIFF-C.9.26.91.pdf)
+(1991).
 
 ## License
 

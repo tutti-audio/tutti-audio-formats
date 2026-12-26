@@ -13,7 +13,7 @@ use crate::{AiffSample, DecodeError, EncodeError, Encoder, Header, HeaderError};
 /// The number of frames to convert at a time, which is a multiple of those in a packet of ADPCM.
 const FRAMES_PER_BLOCK: usize = 1024;
 
-/// Encodes a buffer as an AIFF file.
+/// Encodes a buffer as the bytes of an AIFF file.
 ///
 /// Decoding the file with [`decode`] returns an equal buffer.
 ///

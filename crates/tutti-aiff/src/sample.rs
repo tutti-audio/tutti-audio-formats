@@ -6,10 +6,12 @@ mod sealed {
     pub trait Sealed {}
 }
 
-/// A sample format that an AIFF file can store without conversion.
+/// A type of sample that an AIFF file can store as it is.
 ///
-/// This trait is sealed, and implemented for `i8`, `i16`, [`I24`], `i32`, `f32` and `f64`. AIFF
-/// stores integers as signed, so `u8`, `u16` and `u32` must first be converted with
+/// The sample type sets the bit depth of the file: `i16` gives 16 bits. This trait is sealed, and
+/// implemented for `i8`, `i16`, [`I24`], `i32`, `f32` and `f64`.
+///
+/// AIFF stores integers as signed. So `u8`, `u16` and `u32` must first be converted with
 /// [`convert`](tutti_buffers::convert).
 pub trait AiffSample: Sample + sealed::Sealed {}
 

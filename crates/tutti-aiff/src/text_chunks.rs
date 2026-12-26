@@ -11,10 +11,9 @@ use crate::{ChunkError, MetadataError};
 ///
 /// This is the content of the `NAME`, `AUTH`, `(c) ` and `ANNO` chunks.
 ///
-/// The texts are the bytes in the file, without null characters at the end: some programs add them as
-/// padding. The specification allows only ASCII, but some programs write
-/// other encodings. [`String::from_utf8_lossy`](alloc::string::String::from_utf8_lossy) converts
-/// ASCII and UTF-8.
+/// The texts are the bytes in the file, without null characters at the end: some programs add them
+/// as padding. The specification allows only ASCII, but some programs write other encodings.
+/// [`String::from_utf8_lossy`](alloc::string::String::from_utf8_lossy) converts ASCII and UTF-8.
 ///
 /// # Examples
 ///
@@ -34,6 +33,10 @@ use crate::{ChunkError, MetadataError};
 /// let header = encoder.finish(&mut file);
 /// file[..header.as_bytes().len()].copy_from_slice(header.as_bytes());
 /// assert_eq!(TextChunks::parse(&file)?, Some(texts));
+///
+/// // A file without texts has none.
+/// let plain = Encoder::<i16>::new(SignalSpec::new(ChannelMap::MONO, SampleRate::HZ_48000))?;
+/// assert_eq!(TextChunks::parse(plain.header().as_bytes())?, None);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -86,21 +89,24 @@ impl TextChunks {
 
     /// Parses the texts that describe an AIFF or AIFF-C file.
     ///
-    /// `file` is the whole file, because the texts can follow the samples. Returns `None` if the file
-    /// has no text chunks.
+    /// `file` is the whole file, because the texts can follow the samples. Returns `None` if the
+    /// file has no text chunks.
     ///
     /// The chunks are read up to the end of `file`, even if the header states another size: some
     /// programs append chunks without updating it. A different size is a
-    /// [fault](TextChunkFault::FileLenMismatch). Incomplete chunks after the stated end are ignored,
-    /// except text chunks. If there are no texts, compare the size with
+    /// [fault](TextChunkFault::FileLenMismatch). Incomplete chunks after the stated end are
+    /// ignored, except text chunks. If there are no texts, compare the size with
     /// [`Header::stated_file_len`](crate::Header::stated_file_len).
     ///
-    /// Comments in a `COMT` chunk are not returned. [`Markers`](crate::Markers) has those of markers.
+    /// Comments in a `COMT` chunk are not returned. [`Markers`](crate::Markers) has those of
+    /// markers.
     ///
     /// # Errors
     ///
     /// Returns an error if `file` is not an AIFF file, or if it ends inside another chunk or a
     /// text chunk.
+    ///
+    /// See [`TextChunks`](Self#examples) for an example.
     pub fn parse(file: &[u8]) -> Result<Option<Self>, ChunkError> {
         if !is_aiff(file) {
             return Err(ChunkError::NotAiff);

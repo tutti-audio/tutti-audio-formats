@@ -4,7 +4,9 @@ use tutti_audio_file::ima_adpcm::ImaAdpcm;
 
 /// A compression format, whose samples are decoded as `i16`.
 ///
-/// All of them are lossy.
+/// All of them are *lossy*: the decoded samples are only close to the ones that were recorded.
+/// A-law and µ-law keep more detail for quiet samples. ADPCM stores the differences between
+/// samples, in *packets* that can each be decoded on their own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Compression {

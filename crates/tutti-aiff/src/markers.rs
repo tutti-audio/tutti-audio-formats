@@ -73,6 +73,8 @@ pub enum MarkerFault {
 
 /// The named positions in an AIFF file.
 ///
+/// A *marker* names one moment of the sound, such as the start of a verse.
+///
 /// This is the content of the `MARK` chunk, with the comments of the `COMT` chunk. The markers
 /// include the ones at the start and end of the loops of an [`Instrument`](crate::Instrument).
 ///
@@ -107,9 +109,9 @@ pub struct Markers {
 
 /// A named position in the samples.
 ///
-/// The format does not state the encoding of the texts. Most are ASCII. Others are usually UTF-8, or
-/// Mac OS Roman in old files. [`String::from_utf8_lossy`](alloc::string::String::from_utf8_lossy)
-/// converts the first two.
+/// The format does not state the encoding of the texts. Most are ASCII. Others are usually UTF-8,
+/// or Mac OS Roman in old files.
+/// [`String::from_utf8_lossy`](alloc::string::String::from_utf8_lossy) converts the first two.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Marker {
@@ -127,6 +129,8 @@ pub struct Marker {
 
 impl Marker {
     /// Creates a marker for a position, with a name that can be empty.
+    ///
+    /// See [`Encoder::set_instrument`](crate::Encoder::set_instrument) for an example.
     #[must_use]
     pub fn new(position: Frame, name: impl Into<Vec<u8>>) -> Self {
         Self {
@@ -141,8 +145,8 @@ impl Markers {
     /// Parses the markers in an AIFF file.
     ///
     /// `file` is the whole file, because the markers can follow the samples. Returns `None` if the
-    /// file has no `MARK` chunk, and no comments for markers. Only the first `MARK` and `COMT` chunks
-    /// are used.
+    /// file has no `MARK` chunk, and no comments for markers. Only the first `MARK` and `COMT`
+    /// chunks are used.
     ///
     /// The chunks are read up to the end of `file`, even if the header states another size: some
     /// programs append the markers without updating it. A different size is a
@@ -157,6 +161,8 @@ impl Markers {
     ///
     /// Returns an error if `file` is not an AIFF file, or if it is incomplete. An invalid marker is
     /// not an error, but one of the [`faults`](Self::faults).
+    ///
+    /// See [`Markers`](Self#examples) for an example.
     pub fn parse(file: &[u8]) -> Result<Option<Self>, MarkerError> {
         if !is_aiff(file) {
             return Err(MarkerError::NotAiff);
@@ -219,7 +225,8 @@ impl Markers {
     }
 }
 
-/// Parses the contents of a `COMT` chunk, and returns the comments by the identifier of their marker.
+/// Parses the contents of a `COMT` chunk, and returns the comments by the identifier of their
+/// marker.
 fn parse_comments<'a>(
     contents: &'a [u8],
     faults: &mut Vec<MarkerFault>,

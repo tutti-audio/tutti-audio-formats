@@ -80,9 +80,12 @@ pub enum LoopError {
 
 /// How a sampler plays an AIFF file as an instrument.
 ///
+/// A *sampler* is an instrument that plays a recording at the pitch of each note. It needs to know
+/// which note the recording is, and which part to *loop* (repeat) while a key is down.
+///
 /// This is the content of the `INST` chunk, with the positions of its loops from the `MARK` chunk.
-/// An invalid base note or loop is in [`faults`](Self::faults), and the other fields can be used. The
-/// remaining fields are never faults, even if they exceed the limits of the specification.
+/// An invalid base note or loop is in [`faults`](Self::faults), and the other fields can be used.
+/// The remaining fields are never faults, even if they exceed the limits of the specification.
 ///
 /// # Examples
 ///
@@ -112,15 +115,16 @@ pub enum LoopError {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Instrument {
-    /// The MIDI note that plays the samples without changing their pitch, from 0 to 127.
+    /// The MIDI note number that plays the samples without changing their pitch, from 0 to 127.
     ///
     /// Middle C is 60. The note is `None` if it is invalid.
     pub base_note: Option<u8>,
-    /// The interval by which to raise the pitch of the samples when playing them.
+    /// How much to raise the pitch of the samples when playing them, in cents (hundredths of a
+    /// semitone).
     ///
     /// It is negative to lower the pitch. This is the opposite of the pitch fraction in a WAV file,
-    /// which is how far the samples are above the base note. The specification limits the interval to
-    /// 50 cents up or down, but a file can exceed this.
+    /// which is how far the samples are above the base note. The specification limits the interval
+    /// to 50 cents up or down, but a file can exceed this.
     pub detune: Cents,
     /// The suggested MIDI notes for the samples, as stored in the file.
     pub note_range: RangeInclusive<u8>,
@@ -161,8 +165,10 @@ pub enum LoopKind {
 }
 
 impl Instrument {
-    /// Creates an instrument with a base note from 0 to 127, for all notes and velocities, and without
-    /// loops.
+    /// Creates an instrument with a base note from 0 to 127, for all notes and velocities, and
+    /// without loops.
+    ///
+    /// See [`Encoder::set_instrument`](crate::Encoder::set_instrument) for an example.
     #[must_use]
     pub const fn new(base_note: u8) -> Self {
         Self {
@@ -195,7 +201,10 @@ impl Instrument {
     /// # Errors
     ///
     /// Returns an error if `file` is not an AIFF file, if it ends before the instrument and its
-    /// markers are found, or if the `INST` chunk is too short. An invalid field is not an error, but one of the [`faults`](Self::faults).
+    /// markers are found, or if the `INST` chunk is too short. An invalid field is not an error,
+    /// but one of the [`faults`](Self::faults).
+    ///
+    /// See [`Instrument`](Self#examples) for an example.
     pub fn parse(file: &[u8]) -> Result<Option<Self>, InstrumentError> {
         if !is_aiff(file) {
             return Err(InstrumentError::NotAiff);
@@ -265,6 +274,8 @@ fn has_loops(fields: &[u8]) -> bool {
 
 impl Loop {
     /// Creates a loop of `frames` that is played forward.
+    ///
+    /// See [`Encoder::set_instrument`](crate::Encoder::set_instrument) for an example.
     #[must_use]
     pub const fn new(frames: Range<Frame>) -> Self {
         Self {

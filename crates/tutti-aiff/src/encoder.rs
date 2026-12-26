@@ -89,10 +89,12 @@ impl From<HeaderBytes> for Vec<u8> {
 
 /// Encodes blocks of samples as the bytes of an AIFF file.
 ///
-/// The encoder performs no I/O, and `Writer` writes to a file directly. A file consists of the [`header`](Self::header), followed by the
-/// bytes from each call to [`encode`](Self::encode), followed by the bytes from
-/// [`finish`](Self::finish). Splitting the samples into different blocks does not change the
-/// bytes.
+/// The encoder performs no I/O, and `Writer` writes to a file directly. A file consists of the
+/// [`header`](Self::header), followed by the bytes from each call to [`encode`](Self::encode),
+/// followed by the bytes from [`finish`](Self::finish). Splitting the samples into different blocks
+/// does not change the bytes.
+///
+/// A block is *interleaved*: the samples of one frame follow each other, then those of the next.
 ///
 /// The header stores the size of the file, which is not known until the end. Write the initial
 /// header first, then overwrite it with the one that `finish` returns. To keep an unfinished
@@ -155,6 +157,18 @@ impl<S: AiffSample> Encoder<S> {
     /// # Errors
     ///
     /// Returns an error if an AIFF file cannot represent `spec` exactly.
+    ///
+    /// See [`Encoder`](Self#examples) for an example. A signal needs at least one channel:
+    ///
+    /// ```
+    /// use tutti_aiff::{Encoder, SpecError};
+    /// use tutti_buffers::{ChannelCount, ChannelMap, SignalSpec};
+    /// use tutti_units::SampleRate;
+    ///
+    /// let channels = ChannelMap::Discrete(ChannelCount::EMPTY);
+    /// let result = Encoder::<i16>::new(SignalSpec::new(channels, SampleRate::HZ_48000));
+    /// assert_eq!(result.err(), Some(SpecError::NoChannels));
+    /// ```
     pub fn new(spec: SignalSpec) -> Result<Self, SpecError> {
         let channel_count = spec.channels.channels();
         match channel_count.count() {
@@ -186,8 +200,8 @@ impl<S: AiffSample> Encoder<S> {
         Ok(encoder)
     }
 
-    /// Returns the maximum number of frames in a file with `metadata_len` bytes after the samples, or
-    /// `None` if there is no space for them.
+    /// Returns the maximum number of frames in a file with `metadata_len` bytes after the samples,
+    /// or `None` if there is no space for them.
     fn max_frames_with(&self, metadata_len: usize) -> Option<u64> {
         // Reserve space for a padding byte.
         let max_form_len = i32::MAX as u64 - 1;
@@ -204,13 +218,39 @@ impl<S: AiffSample> Encoder<S> {
     ///
     /// The file must have been written by an encoder with the same `spec` and sample format. Write
     /// the next block directly after the existing frames, at `position * bytes_per_frame` bytes
-    /// after the header, not at the end of the file: a finished file can end with a padding byte, and
-    /// with chunks such as markers. The encoder does not keep those, so set them again.
+    /// after the header, not at the end of the file: a finished file can end with a padding byte,
+    /// and with chunks such as markers. The encoder does not keep those, so set them again.
     ///
     /// # Errors
     ///
     /// Returns [`EncodeError::Spec`] if an AIFF file cannot represent `spec` exactly, or
     /// [`EncodeError::TooLong`] if the file cannot hold `position` frames.
+    ///
+    /// # Examples
+    ///
+    /// A program stopped before it finished its file. The header still says there are no frames:
+    ///
+    /// ```
+    /// use tutti_aiff::{Encoder, Header};
+    /// use tutti_buffers::{AnyAudioBuf, AudioBuf, ChannelMap, Interleaved, SignalSpec};
+    /// use tutti_units::{Frame, SampleRate};
+    ///
+    /// let spec = SignalSpec::new(ChannelMap::MONO, SampleRate::HZ_48000);
+    /// let mut encoder = Encoder::<i16>::new(spec)?;
+    /// let mut file = encoder.header().as_bytes().to_vec();
+    /// encoder.encode(Interleaved::mono(&[1, 2]), &mut file)?;
+    /// assert_eq!(Header::parse(&file)?.frames(), Frame::ZERO);
+    ///
+    /// // Continue after the 2 frames that are there.
+    /// let mut encoder = Encoder::<i16>::resume(spec, Frame::new(2))?;
+    /// encoder.encode(Interleaved::mono(&[3]), &mut file)?;
+    /// let header = encoder.finish(&mut file);
+    /// file[..header.as_bytes().len()].copy_from_slice(header.as_bytes());
+    ///
+    /// let expected = AudioBuf::from_mono(SampleRate::HZ_48000, &[1i16, 2, 3]);
+    /// assert_eq!(tutti_aiff::decode(&file)?, AnyAudioBuf::from(expected));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn resume(spec: SignalSpec, position: Frame) -> Result<Self, EncodeError> {
         let mut encoder = Self::new(spec)?;
         encoder.add_frames(position.get())?;
@@ -225,6 +265,23 @@ impl<S: AiffSample> Encoder<S> {
     /// counts, or [`EncodeError::TooLong`] if `block` has more than
     /// [`remaining_frames`](Self::remaining_frames) frames. If an error is returned, `buf` and the
     /// encoder are unchanged.
+    ///
+    /// See [`Encoder`](Self#examples) for an example. A block with the wrong number of channels is
+    /// refused, and nothing is written:
+    ///
+    /// ```
+    /// use tutti_aiff::{EncodeError, Encoder};
+    /// use tutti_buffers::{ChannelMap, Interleaved, SignalSpec};
+    /// use tutti_units::{Frame, SampleRate};
+    ///
+    /// let spec = SignalSpec::new(ChannelMap::STEREO, SampleRate::HZ_48000);
+    /// let mut encoder = Encoder::<i16>::new(spec)?;
+    /// let mut bytes = Vec::new();
+    /// let result = encoder.encode(Interleaved::mono(&[1, 2]), &mut bytes);
+    /// assert!(matches!(result, Err(EncodeError::ChannelCountMismatch { .. })));
+    /// assert_eq!((bytes.len(), encoder.position()), (0, Frame::ZERO));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn encode(
         &mut self,
         block: Interleaved<'_, S>,
@@ -246,14 +303,14 @@ impl<S: AiffSample> Encoder<S> {
 
     /// Sets the instrument to store in the file, instead of any previous one.
     ///
-    /// Its [`faults`](Instrument::faults) are not stored. AIFF stores the start and end of a loop as
-    /// markers. If there is no [marker](Self::set_markers) at one of these positions, the file has an
-    /// additional one without a name after the others.
+    /// Its [`faults`](Instrument::faults) are not stored. AIFF stores the start and end of a loop
+    /// as markers. If there is no [marker](Self::set_markers) at one of these positions, the file
+    /// has an additional one without a name after the others.
     ///
     /// # Errors
     ///
-    /// Returns an error if an AIFF file cannot represent `instrument`, or if the file has not enough
-    /// space for it. The encoder is then unchanged.
+    /// Returns an error if an AIFF file cannot represent `instrument`, or if the file has not
+    /// enough space for it. The encoder is then unchanged.
     ///
     /// # Examples
     ///
@@ -292,6 +349,8 @@ impl<S: AiffSample> Encoder<S> {
     ///
     /// Returns an error if an AIFF file cannot represent `markers`, or if the file has not enough
     /// space for them. The encoder is then unchanged.
+    ///
+    /// See [`set_instrument`](Self::set_instrument) for an example, which also sets a marker.
     pub fn set_markers(&mut self, markers: &[Marker]) -> Result<(), MetadataError> {
         let chunks = metadata::encode(self.instrument.as_ref(), markers)?;
         self.set_metadata(chunks, self.texts.clone())?;
@@ -306,8 +365,10 @@ impl<S: AiffSample> Encoder<S> {
     ///
     /// # Errors
     ///
-    /// Returns an error if a text ends with a null character, or if the file has not enough space for
-    /// `texts`. The encoder is then unchanged.
+    /// Returns an error if a text ends with a null character, or if the file has not enough space
+    /// for `texts`. The encoder is then unchanged.
+    ///
+    /// See [`TextChunks`](crate::TextChunks#examples) for an example.
     pub fn set_text_chunks(&mut self, texts: &TextChunks) -> Result<(), MetadataError> {
         self.set_metadata(self.metadata.clone(), texts.encode()?)
     }
@@ -326,6 +387,8 @@ impl<S: AiffSample> Encoder<S> {
     ///
     /// The final bytes are a padding byte if the samples occupy an odd number of bytes, followed by
     /// the markers, instrument and texts. Without any of them, there are none.
+    ///
+    /// See [`Encoder`](Self#examples) for an example.
     pub fn finish(self, buf: &mut Vec<u8>) -> HeaderBytes {
         let padding_len = self.data_len() % 2;
         if padding_len == 1 {
