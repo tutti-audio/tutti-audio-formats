@@ -1,4 +1,8 @@
-//! The adaptive differential PCM (ADPCM) of the Interactive Multimedia Association.
+//! Decoding of IMA ADPCM, which stores a sample in 3 or 4 bits.
+//!
+//! ADPCM (adaptive differential PCM) stores how each sample differs from the one before it, in
+//! steps that grow when the sound changes quickly. The variant is that of the Interactive
+//! Multimedia Association.
 
 /// The step sizes of IMA ADPCM.
 const STEPS: [i32; 89] = [
@@ -16,8 +20,11 @@ const STEPS: [i32; 89] = [
 /// ```
 /// use tutti_audio_file::ima_adpcm::ImaAdpcm;
 ///
+/// // The sample before the first code is 100, and the step is the smallest one.
 /// let mut decoder = ImaAdpcm::new(100, 0, 4).unwrap();
 /// assert_eq!(decoder.decode(0x7), 111);
+///
+/// assert!(ImaAdpcm::new(0, 89, 4).is_none()); // the last step is 88
 /// ```
 #[derive(Clone, Debug)]
 pub struct ImaAdpcm {
@@ -34,6 +41,8 @@ impl ImaAdpcm {
     /// # Panics
     ///
     /// Panics if `bits_per_code` is not 3 or 4.
+    ///
+    /// See [`ImaAdpcm`](Self#examples) for an example.
     #[must_use]
     pub fn new(previous: i16, step_index: u8, bits_per_code: u32) -> Option<Self> {
         assert!(matches!(bits_per_code, 3 | 4), "a code has 3 or 4 bits");
@@ -45,6 +54,8 @@ impl ImaAdpcm {
     }
 
     /// Decodes the next sample. The bits of `code` after those of a code are ignored.
+    ///
+    /// See [`ImaAdpcm`](Self#examples) for an example.
     #[must_use = "this is the sample"]
     pub fn decode(&mut self, code: u32) -> i16 {
         let step = STEPS[usize::from(self.step_index)];

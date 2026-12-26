@@ -26,6 +26,17 @@ static TABLES: [[u32; 256]; CHUNK_LEN] = {
 };
 
 /// Returns the checksum of `bytes`, continuing from the checksum of the previous bytes.
+///
+/// Start with 0. See [`Page::parse`](super::Page::parse) for an example with a page.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_audio_file::ogg::crc32;
+///
+/// let parts = crc32(crc32(0, b"Ogg "), b"page");
+/// assert_eq!(parts, crc32(0, b"Ogg page"));
+/// ```
 #[must_use]
 pub fn crc32(crc: u32, bytes: &[u8]) -> u32 {
     let (chunks, rest) = bytes.as_chunks::<CHUNK_LEN>();

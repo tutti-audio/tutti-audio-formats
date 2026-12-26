@@ -1,4 +1,7 @@
-//! The A-law and the µ-law (Recommendation ITU-T G.711), with 8 bits per sample.
+//! Decoding of A-law and µ-law, which store a sample in 8 bits.
+//!
+//! Both keep more detail for quiet samples than for loud ones. WAV and AIFF files use them, as
+//! telephones do (Recommendation ITU-T G.711).
 
 use tutti_buffers::Sample;
 
@@ -35,7 +38,7 @@ const fn from_mu_law(code: u8) -> i16 {
     }
 }
 
-/// The samples of all A-law codes.
+/// The 16-bit sample of each A-law code.
 pub static A_LAW: [i16; 256] = {
     let mut samples = [0; 256];
     let mut code = 0;
@@ -46,7 +49,7 @@ pub static A_LAW: [i16; 256] = {
     samples
 };
 
-/// The samples of all µ-law codes.
+/// The 16-bit sample of each µ-law code.
 pub static MU_LAW: [i16; 256] = {
     let mut samples = [0; 256];
     let mut code = 0;

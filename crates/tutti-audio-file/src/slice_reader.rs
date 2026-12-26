@@ -26,6 +26,8 @@ pub struct SliceReader<'a>(Cursor<&'a [u8]>);
 
 impl<'a> SliceReader<'a> {
     /// Creates a reader at the start of `file`.
+    ///
+    /// See [`SliceReader`](Self#examples) for an example.
     #[must_use]
     pub fn new(file: &'a [u8]) -> Self {
         Self(Cursor::new(file))

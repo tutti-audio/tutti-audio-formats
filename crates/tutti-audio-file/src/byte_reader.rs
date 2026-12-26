@@ -8,6 +8,26 @@ use crate::io::{self, Read, Seek, SeekFrom};
 const READ_LEN: usize = 1 << 15;
 
 /// A reader whose buffer can hold any number of consecutive bytes.
+///
+/// A decoder uses it to see what comes next before it decides how much to read.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_audio_file::{ByteReader, SliceReader};
+///
+/// let mut reader = ByteReader::new(SliceReader::new(b"OggS and more"))?;
+/// assert_eq!(reader.len(), 13);
+/// assert!(reader.fill(4)?.starts_with(b"OggS"));
+/// assert_eq!(reader.offset(), 0); // looking consumes nothing
+///
+/// reader.consume(5);
+/// assert_eq!(reader.fill(3)?, b"and more"); // there can be more than asked for
+///
+/// reader.seek(11)?;
+/// assert_eq!(reader.fill(100)?, b"re"); // fewer only at the end of the file
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 #[derive(Debug)]
 pub struct ByteReader<R> {
     /// The reader, which is positioned at the end of `buffer`.
@@ -27,6 +47,8 @@ impl<R: Read + Seek> ByteReader<R> {
     /// # Errors
     ///
     /// Returns an error if the size of the file cannot be read.
+    ///
+    /// See [`ByteReader`](Self#examples) for an example.
     pub fn new(mut reader: R) -> io::Result<Self> {
         let len = reader.seek(SeekFrom::End(0))?;
         reader.rewind()?;
@@ -64,6 +86,8 @@ impl<R: Read + Seek> ByteReader<R> {
     /// # Errors
     ///
     /// Returns an error if the file cannot be read.
+    ///
+    /// See [`ByteReader`](Self#examples) for an example.
     pub fn fill(&mut self, len: usize) -> io::Result<&[u8]> {
         let available = self.buffer.len() - self.consumed;
         if available < len {
@@ -84,6 +108,8 @@ impl<R: Read + Seek> ByteReader<R> {
     /// # Panics
     ///
     /// Panics if fewer bytes are in the buffer.
+    ///
+    /// See [`ByteReader`](Self#examples) for an example.
     pub fn consume(&mut self, len: usize) {
         assert!(
             len <= self.buffer.len() - self.consumed,
@@ -97,6 +123,8 @@ impl<R: Read + Seek> ByteReader<R> {
     /// # Errors
     ///
     /// Returns an error if the file cannot be read.
+    ///
+    /// See [`ByteReader`](Self#examples) for an example.
     pub fn seek(&mut self, offset: u64) -> io::Result<()> {
         let index = offset
             .checked_sub(self.buffer_offset)

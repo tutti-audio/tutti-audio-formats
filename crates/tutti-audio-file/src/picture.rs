@@ -1,4 +1,4 @@
-//! The pictures in tags (RFC 9639, section 8.8).
+//! Pictures that belong to an audio file, such as cover art (RFC 9639, section 8.8).
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -7,8 +7,8 @@ use alloc::vec::Vec;
 ///
 /// It is the picture block of a FLAC file, which Ogg Vorbis files contain too.
 ///
-/// In `tutti-flac`, `Decoder::pictures` returns those of a file, and `EncoderOptions::picture` stores
-/// them in a new one. In `tutti-vorbis` it is `CommentHeader::pictures`, and
+/// In `tutti-flac`, `Decoder::pictures` returns those of a file, and `EncoderOptions::picture`
+/// stores them in a new one. In `tutti-vorbis` it is `CommentHeader::pictures`, and
 /// `CommentField::from_picture`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[expect(
@@ -45,8 +45,9 @@ pub enum PictureSource {
     Image {
         /// The media type, such as `image/png`.
         ///
-        /// It is empty or `image/` if the program that wrote the file did not know it. In an ID3v2.2
-        /// tag it can also be a name with three characters. Not every format can store every type.
+        /// It is empty or `image/` if the program that wrote the file did not know it. In an
+        /// ID3v2.2 tag it can also be a name with three characters. Not every format can store
+        /// every type.
         media_type: String,
         /// The image file.
         data: Vec<u8>,
@@ -176,6 +177,8 @@ impl Picture {
     /// Creates a picture from an image file, without a description and properties.
     ///
     /// `media_type` is the type of the image, such as `image/png`.
+    ///
+    /// See [`to_block`](Self::to_block) for an example.
     #[must_use]
     pub fn new(kind: PictureKind, media_type: impl Into<String>, data: impl Into<Vec<u8>>) -> Self {
         Self {
@@ -198,6 +201,8 @@ impl Picture {
     /// the format.
     ///
     /// Returns `None` if the block is incomplete.
+    ///
+    /// See [`to_block`](Self::to_block) for an example.
     #[must_use]
     pub fn parse(mut block: &[u8], decode_uri: fn(&[u8]) -> String) -> Option<Self> {
         let block = &mut block;
@@ -232,8 +237,8 @@ impl Picture {
 
     /// Returns the contents of a picture block of a FLAC file, with the `data` of the source.
     ///
-    /// `data` is the image, or the encoded URI. The format can restrict the kind and the media type,
-    /// which are not checked.
+    /// `data` is the image, or the encoded URI. The format can restrict the kind and the media
+    /// type, which are not checked.
     ///
     /// Returns `None` if a part has 4 GiB or more.
     ///

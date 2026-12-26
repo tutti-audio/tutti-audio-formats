@@ -25,7 +25,8 @@ pub enum SeekFrom {
     End(i64),
 }
 
-/// The part of [`std::io::Read`](https://doc.rust-lang.org/std/io/trait.Read.html) that decoders use.
+/// The part of [`std::io::Read`](https://doc.rust-lang.org/std/io/trait.Read.html) that decoders
+/// use.
 ///
 /// It is implemented only for [`SliceReader`](crate::SliceReader).
 pub trait Read: sealed::Sealed {
@@ -56,7 +57,8 @@ impl<R: Read> Read for &mut R {
     }
 }
 
-/// The part of [`std::io::Seek`](https://doc.rust-lang.org/std/io/trait.Seek.html) that decoders use.
+/// The part of [`std::io::Seek`](https://doc.rust-lang.org/std/io/trait.Seek.html) that decoders
+/// use.
 ///
 /// It is implemented only for [`SliceReader`](crate::SliceReader).
 pub trait Seek: sealed::Sealed {
@@ -81,6 +83,8 @@ pub struct Take<R> {
 
 impl<R: Read> Take<R> {
     /// Appends all bytes to `buffer`, and returns how many.
+    ///
+    /// See [`ByteReader`](crate::ByteReader#examples), which reads with it.
     #[expect(clippy::missing_errors_doc, reason = "there are no errors")]
     pub fn read_to_end(mut self, buffer: &mut Vec<u8>) -> Result<usize> {
         let start = buffer.len();
