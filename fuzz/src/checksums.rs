@@ -123,11 +123,12 @@ fn flac_header_len(bytes: &[u8]) -> Option<usize> {
     (len < bytes.len()).then_some(len)
 }
 
-/// Returns whether a FLAC file has several frames for the same samples, such as two files in a row, or
-/// a frame that is longer than the distance to the next one.
+/// Returns whether a FLAC file has several frames for the same samples, such as two files in a row,
+/// or a frame that is longer than the distance to the next one.
 ///
 /// Seeking then does not have to find the frame that decoding from the start returns. A frame only
-/// counts if the one before or after it confirms its position, because seeking has to ignore others.
+/// counts if the one before or after it confirms its position, because seeking has to ignore
+/// others.
 pub fn has_overlapping_frames(file: &[u8]) -> bool {
     // An ID3 tag can precede the file.
     let Some(file) = positions(file, b"fLaC")
