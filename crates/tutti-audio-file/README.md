@@ -20,9 +20,11 @@ Decoding two µ-law samples, one byte each:
 ```rust
 use tutti_audio_file::companding::{MU_LAW, decode_codes};
 
-let mut samples = [0i16; 2];
-decode_codes(&[0xFF, 0x80], &MU_LAW, &mut samples);
-assert_eq!(samples, [0, 32124]); // silence, and the loudest sample
+fn main() {
+    let mut samples = [0i16; 2];
+    decode_codes(&[0xFF, 0x80], &MU_LAW, &mut samples);
+    assert_eq!(samples, [0, 32124]); // silence, and the loudest sample
+}
 ```
 
 The [documentation of the crate](src/lib.rs) lists what is here. Build it with

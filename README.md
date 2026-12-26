@@ -29,13 +29,15 @@ Writing three samples of one channel to a WAV file, and reading them back:
 use tutti_buffers::{AnyAudioBuf, AudioBuf, ChannelMap};
 use tutti_units::SampleRate;
 
-let audio = AudioBuf::from_mono(SampleRate::HZ_48000, &[1000i16, -1000, 0]);
-let file: Vec<u8> = tutti_wav::encode(&audio)?; // `std::fs::write("a.wav", &file)`
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let audio = AudioBuf::from_mono(SampleRate::HZ_48000, &[1000i16, -1000, 0]);
+    let file: Vec<u8> = tutti_wav::encode(&audio)?; // `std::fs::write("a.wav", &file)`
 
-let read = tutti_wav::decode(&file)?;
-assert_eq!(read.spec().channels, ChannelMap::MONO);
-assert_eq!(read, AnyAudioBuf::from(audio));
-# Ok::<(), Box<dyn std::error::Error>>(())
+    let read = tutti_wav::decode(&file)?;
+    assert_eq!(read.spec().channels, ChannelMap::MONO);
+    assert_eq!(read, AnyAudioBuf::from(audio));
+    Ok(())
+}
 ```
 
 ## The crates

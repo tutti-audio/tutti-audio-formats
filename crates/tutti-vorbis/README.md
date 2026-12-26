@@ -29,12 +29,14 @@ use tutti_buffers::AudioBuf;
 use tutti_units::SampleRate;
 use tutti_vorbis::Quality;
 
-let audio = AudioBuf::from_mono(SampleRate::HZ_48000, &[0.0; 4800]);
-let file = tutti_vorbis::encode(&audio, Quality::default())?;
-let decoded = tutti_vorbis::decode(&file)?;
-// Vorbis is lossy, so the samples are only similar. The length is exact.
-assert_eq!(decoded.frames(), audio.frames());
-# Ok::<(), Box<dyn std::error::Error>>(())
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let audio = AudioBuf::from_mono(SampleRate::HZ_48000, &[0.0; 4800]);
+    let file = tutti_vorbis::encode(&audio, Quality::default())?;
+    let decoded = tutti_vorbis::decode(&file)?;
+    // Vorbis is lossy, so the samples are only similar. The length is exact.
+    assert_eq!(decoded.frames(), audio.frames());
+    Ok(())
+}
 ```
 
 The [documentation of the crate](https://github.com/tutti-audio/tutti-audio-formats/blob/main/crates/tutti-vorbis/src/lib.rs) says which type to use for what, and which files are supported. Build it with `cargo doc --open -p tutti-vorbis`. It needs Rust 1.100 or later.

@@ -28,11 +28,13 @@ Encoding 16-bit samples as a file in memory, and getting the same samples back:
 use tutti_buffers::AudioBuf;
 use tutti_units::SampleRate;
 
-// Three frames (one sample for each channel) of one channel.
-let audio = AudioBuf::from_mono(SampleRate::HZ_48000, &[100i16, -200, 300]);
-let file = tutti_flac::encode(&audio)?;
-assert_eq!(tutti_flac::decode(&file)?, audio.into());
-# Ok::<(), Box<dyn std::error::Error>>(())
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Three frames (one sample for each channel) of one channel.
+    let audio = AudioBuf::from_mono(SampleRate::HZ_48000, &[100i16, -200, 300]);
+    let file = tutti_flac::encode(&audio)?;
+    assert_eq!(tutti_flac::decode(&file)?, audio.into());
+    Ok(())
+}
 ```
 
 The [documentation of the crate](https://github.com/tutti-audio/tutti-audio-formats/blob/main/crates/tutti-flac/src/lib.rs) says which type to use for what, and which files are supported. Build it with `cargo doc --open -p tutti-flac`. It needs Rust 1.100 or later.
