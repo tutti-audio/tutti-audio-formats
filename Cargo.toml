@@ -32,6 +32,10 @@ tutti-audio-file = { path = "crates/tutti-audio-file", version = "0.1.0", defaul
 # revision `tutti-buffers` pins, or their types do not unify.
 tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "6b2d811f93f0cf020027a64a13b18f3296ab8834", version = "0.1.0", default-features = false }
 tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "07e77f48e05c94cc8afdfb6f98e0539a59d60da0", version = "0.1.0", default-features = false }
+# `Serialize` and `Deserialize` behind each crate's opt-in `serde` feature; `alloc` keeps the crates `no_std`.
+serde = { version = "1.0.230", default-features = false, features = ["derive", "alloc"] }
+# The round trip of the `serde` feature's tests; a dev-dependency only.
+serde_json = "1.0.100"
 # The mathematical functions that `core` does not have.
 libm = "0.2.15"
 # `no_std`: the `Error` derive of the crates' error types, with core's `Error`.

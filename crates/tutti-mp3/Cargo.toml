@@ -18,6 +18,8 @@ workspace = true
 default = ["std"]
 # Reading from and writing to `std::io`, and the mathematical functions of `std`.
 std = ["tutti-audio-file/std"]
+# `Serialize` and `Deserialize` of `Quality` and `BitRate`. Off by default, and it enables no `std`.
+serde = ["dep:serde"]
 
 [dependencies]
 # What the formats of audio files have in common.
@@ -29,7 +31,12 @@ tutti-buffers.workspace = true
 # `Frame`, `Samples` and `SampleRate`.
 tutti-units.workspace = true
 thiserror.workspace = true
+# `Serialize` and `Deserialize`, behind the `serde` feature.
+serde = { workspace = true, optional = true }
 
+[dev-dependencies]
+# The `serde` feature's round trip.
+serde_json.workspace = true
 
 [package.metadata.docs.rs]
 all-features = true

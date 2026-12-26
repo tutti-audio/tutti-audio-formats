@@ -53,6 +53,10 @@ let decoder = Decoder::new(SliceReader::new(file))?;
 
 The same code also works with `std`, for example if another crate enables the feature. The samples can differ by a rounding error, because the mathematical functions are the ones of `libm`.
 
+## Saving settings
+
+With the feature `serde`, which is off by default, `Quality` implements `Serialize` and `Deserialize`.
+
 ## Supported files
 
 - **Samples:** `f32`, which can be outside the range from -1 to 1. They are not clipped.

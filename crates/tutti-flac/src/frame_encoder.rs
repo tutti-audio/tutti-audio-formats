@@ -16,6 +16,7 @@ pub(crate) const BLOCK_SIZE: usize = 4096;
 /// Compression is lossless at every level. A higher level usually creates a smaller file, but this
 /// is not guaranteed for every signal.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub enum CompressionLevel {
     /// The fastest encoding, with the largest files.

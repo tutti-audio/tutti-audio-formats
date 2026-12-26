@@ -43,6 +43,10 @@ let decoder = Decoder::new(SliceReader::new(file))?;
 
 The same code also works with `std`, for example if another crate enables the feature.
 
+## Saving settings
+
+With the feature `serde`, which is off by default, `CompressionLevel` implements `Serialize` and `Deserialize`.
+
 ## Supported files
 
 - **Sample formats:** `i8`, `i16`, `I24` and `i32`. FLAC cannot store floats. Files with 4 to 32 bits per sample can be decoded, as the smallest integer that holds them.

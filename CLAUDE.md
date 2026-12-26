@@ -25,6 +25,7 @@ cargo deny check
 - One crate per format, named for it. A format crate depends on no other one. What several formats have in common is written once, in `tutti-audio-file`, and what samples have in common is in `tutti-buffers`. A trait over formats waits for a second generic user.
 - An encoder takes samples in the file's own format and never converts, dithers, resamples or reorders them.
 - Encoding works without I/O: an `Encoder` appends bytes and hands back the header. A `Writer` over `std::io` is a thin layer on it, behind the feature `std`. Nothing names a path.
+- A new settings type, one an app would save in a preset or its preferences, comes with serde behind the crate's opt-in `serde` feature, and is read back through its checked constructor.
 - What a format cannot state is an error, never a file that says something else.
 - What a format crate needs of a sample or a channel map is added to `tutti-buffers`.
 - `#![forbid(unsafe_code)]`, and `no_std` unless a dependency rules it out. What needs `std` is behind the feature `std`, which is enabled by default. Code for builds without it also compiles with it.
