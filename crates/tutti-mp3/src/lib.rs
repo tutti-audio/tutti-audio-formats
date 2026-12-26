@@ -17,8 +17,8 @@
 //!
 //! ```
 //! use core::f32::consts::TAU;
-//! use tutti_buffers::AudioBuf;
-//! use tutti_units::SampleRate;
+//! use tutti_mp3::tutti_buffers::AudioBuf;
+//! use tutti_mp3::tutti_units::SampleRate;
 //!
 //! let tone: Vec<f32> = (0..48_000)
 //!     .map(|n| 0.5 * (TAU * 440.0 * n as f32 / 48_000.0).sin())
@@ -173,6 +173,9 @@
 //!   samples can differ by a rounding error, because the functions are those of `libm`.
 //! - `serde` (off by default): `Serialize` and `Deserialize` for [`Quality`] and [`BitRate`].
 //!
+//! The other crates whose types appear here are re-exported, such as [`tutti_units`], so your
+//! `Cargo.toml` does not have to list them.
+//!
 //! The crate is `no_std` and needs `alloc`. It has no `unsafe` code.
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![no_std]
@@ -237,6 +240,16 @@ pub use tutti_audio_file::{PictureKind, PictureSource, SliceReader};
 #[cfg(feature = "std")]
 #[cfg_attr(docsrs, doc(cfg(feature = "std")))]
 pub use writer::{WriteError, Writer};
+
+/// The reading and seeking traits, [`io`](tutti_audio_file::io), that this crate's decoders take,
+/// re-exported.
+pub use tutti_audio_file;
+
+/// The audio buffers, sample types and channel maps this crate takes and returns, re-exported.
+pub use tutti_buffers;
+
+/// The sample rates, frame positions and levels this crate takes and returns, re-exported.
+pub use tutti_units;
 
 // The README's examples are compiled as tests.
 #[cfg(doctest)]

@@ -12,8 +12,8 @@
 //! Writing a short recording of one channel, and reading it back:
 //!
 //! ```
-//! use tutti_buffers::{AnyAudioBuf, AudioBuf};
-//! use tutti_units::SampleRate;
+//! use tutti_aiff::tutti_buffers::{AnyAudioBuf, AudioBuf};
+//! use tutti_aiff::tutti_units::SampleRate;
 //!
 //! let audio = AudioBuf::from_mono(SampleRate::HZ_48000, &[1000i16, -1000]);
 //! let file: Vec<u8> = tutti_aiff::encode(&audio)?; // then `std::fs::write("a.aiff", &file)`
@@ -135,6 +135,9 @@
 //! - `std` (on by default): `Reader` and `Writer`.
 //!
 //! Without it the crate is `no_std` and needs only `alloc`.
+//!
+//! The other crates whose types appear here are re-exported, such as [`tutti_units`], so your
+//! `Cargo.toml` does not have to list them.
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![no_std]
 #![forbid(unsafe_code)]
@@ -177,6 +180,12 @@ pub use sample::AiffSample;
 pub use text_chunks::{TextChunkFault, TextChunks};
 #[cfg(feature = "std")]
 pub use writer::{WriteError, Writer};
+
+/// The audio buffers, sample types and channel maps this crate takes and returns, re-exported.
+pub use tutti_buffers;
+
+/// The sample rates, frame positions and levels this crate takes and returns, re-exported.
+pub use tutti_units;
 
 // The README's examples are compiled as tests.
 #[cfg(doctest)]

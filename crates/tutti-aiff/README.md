@@ -16,17 +16,13 @@ Read and write AIFF files, the common format for uncompressed audio on Apple com
 ```toml
 [dependencies]
 tutti-aiff = { git = "https://github.com/tutti-audio/tutti-audio-formats" }
-tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "c7a169b9d93cc75959d4bd389025eefb3ce7f18a" }
-tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "3c1b1b05e59207b4966eac702d26c956ed9b8d39" }
 ```
-
-The `rev`s must be the ones in [`Cargo.toml`](../../Cargo.toml), or the types do not match.
 
 Writing three samples of one channel, and reading them back:
 
 ```rust
-use tutti_buffers::{AnyAudioBuf, AudioBuf, ChannelMap};
-use tutti_units::SampleRate;
+use tutti_aiff::tutti_buffers::{AnyAudioBuf, AudioBuf, ChannelMap};
+use tutti_aiff::tutti_units::SampleRate;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let audio = AudioBuf::from_mono(SampleRate::HZ_48000, &[1000i16, -1000, 0]);

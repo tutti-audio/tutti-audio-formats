@@ -55,6 +55,9 @@
 //! - `std` (on by default): [`io`] is `std::io`.
 //!
 //! Without it the crate is `no_std` and needs only `alloc`.
+//!
+//! [`tutti_buffers`], whose types appear here, is re-exported, so your `Cargo.toml` does not
+//! have to list it.
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![no_std]
 #![forbid(unsafe_code)]
@@ -76,6 +79,9 @@ mod slice_reader;
 pub use byte_reader::ByteReader;
 pub use picture::{Picture, PictureKind, PictureSource};
 pub use slice_reader::SliceReader;
+
+/// The sample types this crate converts to, re-exported.
+pub use tutti_buffers;
 
 // The README's examples are compiled as tests.
 #[cfg(doctest)]

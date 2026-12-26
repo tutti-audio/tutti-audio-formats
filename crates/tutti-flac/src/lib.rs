@@ -16,8 +16,8 @@
 //! Encoding 16-bit samples as a file in memory, and getting the same samples back:
 //!
 //! ```
-//! use tutti_buffers::AudioBuf;
-//! use tutti_units::SampleRate;
+//! use tutti_flac::tutti_buffers::AudioBuf;
+//! use tutti_flac::tutti_units::SampleRate;
 //!
 //! // Three frames of one channel, at 48 000 frames per second.
 //! let audio = AudioBuf::from_mono(SampleRate::HZ_48000, &[100i16, -200, 300]);
@@ -104,6 +104,9 @@
 //!   turns the feature on.
 //! - `serde` (off by default): `Serialize` and `Deserialize` for [`CompressionLevel`].
 //!
+//! The other crates whose types appear here are re-exported, such as [`tutti_units`], so your
+//! `Cargo.toml` does not have to list them.
+//!
 //! The crate is `no_std` and needs `alloc`. It has no `unsafe` code.
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![no_std]
@@ -150,6 +153,16 @@ pub use tutti_audio_file::{Picture, PictureKind, PictureSource, SliceReader};
 pub use vorbis_comment::{CommentField, VorbisComment};
 #[cfg(feature = "std")]
 pub use writer::{WriteError, Writer};
+
+/// The reading and seeking traits, [`io`](tutti_audio_file::io), that this crate's decoders take,
+/// re-exported.
+pub use tutti_audio_file;
+
+/// The audio buffers, sample types and channel maps this crate takes and returns, re-exported.
+pub use tutti_buffers;
+
+/// The sample rates, frame positions and levels this crate takes and returns, re-exported.
+pub use tutti_units;
 
 // The README's examples are compiled as tests.
 #[cfg(doctest)]

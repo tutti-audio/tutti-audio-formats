@@ -16,17 +16,13 @@ Read and write MP3 files: small audio files that play almost everywhere.
 ```toml
 [dependencies]
 tutti-mp3 = { git = "https://github.com/tutti-audio/tutti-audio-formats" }
-tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "c7a169b9d93cc75959d4bd389025eefb3ce7f18a" }
-tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "3c1b1b05e59207b4966eac702d26c956ed9b8d39" }
 ```
-
-Each `rev` must be the one in [`Cargo.toml`](https://github.com/tutti-audio/tutti-audio-formats/blob/main/Cargo.toml) of this repository, or Cargo builds two copies of a crate whose types do not match.
 
 Saving a tenth of a second of audio as an MP3 file in memory, and reading it back:
 
 ```rust
-use tutti_buffers::AudioBuf;
-use tutti_units::SampleRate;
+use tutti_mp3::tutti_buffers::AudioBuf;
+use tutti_mp3::tutti_units::SampleRate;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let audio = AudioBuf::from_mono(SampleRate::HZ_48000, &[0.0; 4800]);

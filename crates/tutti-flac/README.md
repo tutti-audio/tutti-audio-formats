@@ -16,17 +16,13 @@ Read and write FLAC files, which store audio in less space without changing a si
 ```toml
 [dependencies]
 tutti-flac = { git = "https://github.com/tutti-audio/tutti-audio-formats" }
-tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "c7a169b9d93cc75959d4bd389025eefb3ce7f18a" }
-tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "3c1b1b05e59207b4966eac702d26c956ed9b8d39" }
 ```
-
-Each `rev` must be the one in [`Cargo.toml`](https://github.com/tutti-audio/tutti-audio-formats/blob/main/Cargo.toml) of this repository, or Cargo builds two copies of a crate whose types do not match.
 
 Encoding 16-bit samples as a file in memory, and getting the same samples back:
 
 ```rust
-use tutti_buffers::AudioBuf;
-use tutti_units::SampleRate;
+use tutti_flac::tutti_buffers::AudioBuf;
+use tutti_flac::tutti_units::SampleRate;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Three frames (one sample for each channel) of one channel.
