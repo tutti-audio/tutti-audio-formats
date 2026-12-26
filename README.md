@@ -4,33 +4,63 @@
 [![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
 [![rust 1.100+](https://img.shields.io/badge/rust-1.100%2B-orange.svg)](Cargo.toml)
 
-Encoders and decoders for audio file formats, with one crate per format.
+Read and write audio files from Rust: WAV, AIFF, FLAC, MP3 and Ogg Vorbis.
 
-## Crates
+- Open a recording to get its sample rate, channels, length and samples.
+- Write one at once, or a block at a time while recording.
+- Read and write titles, cover art, markers and other information, where the format has it.
+- Each format is its own crate, so you take only what you need.
+- Works without the standard library (`no_std`).
 
-| Crate | Description |
+## Example
+
+```toml
+[dependencies]
+tutti-wav = { git = "https://github.com/tutti-audio/tutti-audio-formats" }
+tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "c7a169b9d93cc75959d4bd389025eefb3ce7f18a" }
+tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "3c1b1b05e59207b4966eac702d26c956ed9b8d39" }
+```
+
+The `rev`s must be the ones in [`Cargo.toml`](Cargo.toml), or the types do not match.
+
+Writing three samples of one channel to a WAV file, and reading them back:
+
+```rust
+use tutti_buffers::{AnyAudioBuf, AudioBuf, ChannelMap};
+use tutti_units::SampleRate;
+
+let audio = AudioBuf::from_mono(SampleRate::HZ_48000, &[1000i16, -1000, 0]);
+let file: Vec<u8> = tutti_wav::encode(&audio)?; // `std::fs::write("a.wav", &file)`
+
+let read = tutti_wav::decode(&file)?;
+assert_eq!(read.spec().channels, ChannelMap::MONO);
+assert_eq!(read, AnyAudioBuf::from(audio));
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+## The crates
+
+| Looking for | Use |
 |---|---|
-| [`tutti-aiff`](crates/tutti-aiff) | Encoding and decoding of AIFF and AIFF-C files. Supports `no_std`. |
-| [`tutti-audio-file`](crates/tutti-audio-file) | What the formats have in common, such as pictures and Ogg pages. The other crates export what an application needs of it. Supports `no_std`. |
-| [`tutti-flac`](crates/tutti-flac) | Encoding and decoding of FLAC files. Supports `no_std`. |
-| [`tutti-mp3`](crates/tutti-mp3) | Encoding and decoding of MP3 files, decoding of MPEG Audio Layers I and II, and ID3 tags. Supports `no_std`. |
-| [`tutti-vorbis`](crates/tutti-vorbis) | Encoding and decoding of Ogg Vorbis files. Supports `no_std`. |
-| [`tutti-wav`](crates/tutti-wav) | Encoding and decoding of WAV files. Supports `no_std`. |
+| WAV files, uncompressed, common on Windows and in studios | [`tutti-wav`](crates/tutti-wav) |
+| AIFF and AIFF-C files, uncompressed, common on Apple computers | [`tutti-aiff`](crates/tutti-aiff) |
+| FLAC files, compressed without losing anything | [`tutti-flac`](crates/tutti-flac) |
+| MP3 files and their ID3 tags, and decoding of MPEG Layers I and II | [`tutti-mp3`](crates/tutti-mp3) |
+| Ogg Vorbis files | [`tutti-vorbis`](crates/tutti-vorbis) |
+| Parts for writing a crate for another format | [`tutti-audio-file`](crates/tutti-audio-file) |
 
-## Design
-
-Each crate of a format converts between samples and the bytes of one file format, and guarantees that:
+## What every format crate promises
 
 1. Decoding an encoded buffer returns an equal buffer, if the format is lossless.
 2. Splitting the samples into different blocks does not change the encoded bytes.
 3. Decoding a range of frames returns the same samples as decoding the whole file.
 4. A signal that the format cannot represent returns an error.
 
-The crates do not open files or convert samples. Use [tutti-dsp](https://github.com/tutti-audio/tutti-dsp) for dither, resampling and channel conversion. The sample, channel map and buffer types are from [tutti-buffers](https://github.com/tutti-audio/tutti-buffers).
+A *frame* is one sample for each channel. The crates do not open files or convert samples. Use [tutti-dsp](https://github.com/tutti-audio/tutti-dsp) for dither, resampling and channel conversion. The sample, channel map and buffer types are from [tutti-buffers](https://github.com/tutti-audio/tutti-buffers).
 
 ## Supported features
 
-✅ supported, ❌ not supported. *Raw* means that the crate returns the bytes, and does not parse them. The README of each crate has the details.
+✅ supported, ❌ not supported. *Raw* means that the crate returns the bytes, and does not parse them. The documentation of each crate has the details.
 
 ### WAV
 
@@ -105,17 +135,9 @@ The crates do not open files or convert samples. Use [tutti-dsp](https://github.
 | Emphasis | Ignored | ❌ |
 | MPEG-2 multichannel | Only the stereo part | ❌ |
 
-## Tests
+## More
 
-The tests of each crate compare it with the specification and with other decoders. [`fuzz`](fuzz) checks the guarantees above with random files, every day.
-
-## Speed
-
-[`benchmarks`](benchmarks) measures the crates and compares them with FFmpeg.
-
-## Minimum Rust version
-
-Rust 1.100, the toolchain `rust-toolchain.toml` pins. Raising it is a minor release.
+Each crate has its own page: `cargo doc --open -p tutti-wav`, for example. It needs Rust 1.100 or later. The crates are not on crates.io yet. To work on this repository, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
