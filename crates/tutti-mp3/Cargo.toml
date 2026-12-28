@@ -19,7 +19,8 @@ default = ["std"]
 # Reading from and writing to `std::io`, and the mathematical functions of `std`.
 std = ["tutti-audio-file/std"]
 # `Serialize` and `Deserialize` of `Quality` and `BitRate`. Off by default, and it enables no `std`.
-serde = ["dep:serde"]
+# It turns on that of each crate re-exported here.
+serde = ["dep:serde", "tutti-buffers/serde", "tutti-units/serde"]
 
 [dependencies]
 # What the formats of audio files have in common.

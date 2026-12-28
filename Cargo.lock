@@ -283,6 +283,7 @@ source = "git+https://github.com/tutti-audio/tutti-buffers?rev=e9aa52f9bdbfaab3c
 dependencies = [
  "bytemuck",
  "libm",
+ "serde",
  "thiserror",
  "tutti-units",
 ]
@@ -321,6 +322,7 @@ source = "git+https://github.com/tutti-audio/tutti-units?rev=904b8f5c8c208befd57
 dependencies = [
  "bytemuck",
  "libm",
+ "serde",
  "thiserror",
  "tutti-units-derive",
 ]
