@@ -287,11 +287,13 @@ fn check_wav_segments(file: &[u8]) {
         assert_eq!(header, Err(tutti_wav::HeaderError::WaveList));
     }
     let mut end = 0;
+    let mut has_error = false;
     for segment in segments {
-        // Only the last item can be an error.
-        assert!(end < file.len() as u64);
+        // Only the last item can be an error. It can come after an empty part at the end of a file
+        // that was cut off.
+        assert!(!has_error);
         let Ok(segment) = segment else {
-            end = u64::MAX;
+            has_error = true;
             continue;
         };
         if let tutti_wav::Segment::Samples(header) = segment {

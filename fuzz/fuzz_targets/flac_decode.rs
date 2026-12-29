@@ -160,12 +160,19 @@ fn compare_with_ogg(file: &[u8]) {
         return;
     }
     assert_eq!(decoder.pictures().ok(), expected.pictures().ok());
+    // Without a length, only the first frame shows whether both start at the same position. A file
+    // without a container has to start at 0.
+    let has_no_length = expected.frames().is_none();
     for frames in [1, 5000, 100, 9000] {
         let samples = decode_integers(&mut decoder, frames);
         if samples.as_ref().is_err_and(is_rest_error) {
             return;
         }
-        assert!(samples.ok() == decode_integers(&mut expected, frames).ok());
+        let expected_samples = decode_integers(&mut expected, frames);
+        if has_no_length && expected_samples.is_err() && expected.position() == Frame::ZERO {
+            return;
+        }
+        assert!(samples.ok() == expected_samples.ok());
         assert_eq!(decoder.position(), expected.position());
     }
     let position = Frame::new(file.len() as u64 % 5000);
