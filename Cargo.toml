@@ -30,8 +30,8 @@ debug_assert_with_mut_call = "warn"
 tutti-audio-file = { path = "crates/tutti-audio-file", version = "0.1.0", default-features = false }
 # Pinned by revision of their repositories until they are on crates.io. `tutti-units` is the
 # revision `tutti-buffers` pins, or their types do not unify.
-tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "765206c9556367797281fd84a41c139a659fa195", version = "0.1.0", default-features = false }
-tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "f0a7c0fdd3444e0ad59b3afc95d71bbbfd9cc3ce", version = "0.1.0", default-features = false }
+tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "b28fc9a5ffcd74b8111ba8ce1a87e74abc8cf7b2", version = "0.1.0", default-features = false }
+tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "24ba525b9a434a57e5b8e8b2bfd4e7b78acabacd", version = "0.1.0", default-features = false }
 # `Serialize` and `Deserialize` behind each crate's opt-in `serde` feature; `alloc` keeps the crates `no_std`.
 serde = { version = "1.0.230", default-features = false, features = ["derive", "alloc"] }
 # The round trip of the `serde` feature's tests; a dev-dependency only.
